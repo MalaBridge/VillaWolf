@@ -1,0 +1,477 @@
+//! Reads the score the way a player would: follows repeats and jumps, shapes dynamics and
+//! tempo, realises ornaments. The result feeds the speakers, the MIDI file and the cursor.
+
+use crate::model::*;
+use std::collections::HashMap;
+
+#[derive(Clone, Debug)]
+pub struct Hit {
+    /// Seconds from the start at 100 % tempo.
+    pub at: f64,
+    pub dur: f64,
+    /// The same in unrolled ticks, for MIDI files.
+    pub tick: Tick,
+    pub ticks: Tick,
+    pub key: u8,
+    /// 0–1
+    pub vel: f32,
+    pub player: usize,
+    pub program: u8,
+}
+/// One bar as it is played; a repeated bar appears several times.
+#[derive(Clone, Debug)]
+pub struct Pass {
+    pub bar: usize,
+    pub tick: Tick,
+    pub len: Tick,
+    pub at: f64,
+    pub end: f64,
+}
+#[derive(Clone, Default, Debug)]
+pub struct Performance {
+    pub hits: Vec<Hit>,
+    pub passes: Vec<Pass>,
+    /// (unrolled tick, quarter notes per minute)
+    pub tempo: Vec<(Tick, f64)>,
+    /// Metronome clicks: time and whether it starts a bar.
+    pub clicks: Vec<(f64, bool)>,
+    pub len: f64,
+}
+
+/// Order in which bars are played.
+pub fn unroll(s: &Score) -> Vec<usize> {
+    let n = s.bars.len();
+    let voltas: Vec<(usize, usize, Vec<u32>)> = s
+        .spans
+        .iter()
+        .filter(|x| x.kind == SpanKind::Volta)
+        .map(|x| (x.b0, x.b1, x.text.split(|c: char| !c.is_ascii_digit()).filter_map(|t| t.parse().ok()).collect()))
+        .collect();
+    let has = |b: usize, j: Jump| s.bars[b].jumps.contains(&j);
+    let find = |j: Jump| (0..n).find(|&b| has(b, j));
+    let mut out = vec![];
+    let mut b = 0;
+    let mut start = 0;
+    let mut pass = 1u32;
+    let mut jumped = false;
+    let (mut to_fine, mut to_coda) = (false, false);
+    while b < n && out.len() < 20_000 {
+        if s.bars[b].repeat_start && start != b {
+            start = b;
+            pass = 1;
+        }
+        // Skip endings that belong to another time through. After a jump, take the last one.
+        if let Some(v) = voltas.iter().find(|v| v.0 == b) {
+            let max = voltas.iter().flat_map(|v| v.2.iter()).copied().max().unwrap_or(1);
+            let now = if jumped { max } else { pass };
+            if !v.2.is_empty() && !v.2.contains(&now) {
+                b = v.1 + 1;
+                continue;
+            }
+        }
+        out.push(b);
+        if to_fine && has(b, Jump::Fine) {
+            break;
+        }
+        if to_coda && has(b, Jump::ToCoda) {
+            if let Some(c) = (b + 1..n).find(|&c| has(c, Jump::Coda)) {
+                b = c;
+                to_coda = false;
+                continue;
+            }
+        }
+        let bar = &s.bars[b];
+        if bar.repeat_end > 0 && !jumped {
+            if pass < bar.repeat_end as u32 {
+                pass += 1;
+                b = start;
+                continue;
+            }
+            start = b + 1;
+            pass = 1;
+        }
+        if !jumped {
+            let j = bar.jumps.iter().find(|j| matches!(j, Jump::DaCapo | Jump::DaCapoFine | Jump::DaCapoCoda | Jump::DalSegno | Jump::DalSegnoFine | Jump::DalSegnoCoda));
+            if let Some(j) = j {
+                jumped = true;
+                to_fine = matches!(j, Jump::DaCapoFine | Jump::DalSegnoFine | Jump::DaCapo | Jump::DalSegno);
+                to_coda = matches!(j, Jump::DaCapoCoda | Jump::DalSegnoCoda);
+                b = if matches!(j, Jump::DalSegno | Jump::DalSegnoFine | Jump::DalSegnoCoda) { find(Jump::Segno).unwrap_or(0) } else { 0 };
+                continue;
+            }
+        }
+        b += 1;
+    }
+    out
+}
+
+/// Loudness of a dynamic mark, 0–1.
+pub fn dyn_level(t: &str) -> Option<f32> {
+    Some(match t {
+        "pppp" => 0.10,
+        "ppp" => 0.17,
+        "pp" => 0.27,
+        "p" => 0.39,
+        "mp" => 0.51,
+        "mf" => 0.63,
+        "f" => 0.76,
+        "ff" => 0.88,
+        "fff" => 0.95,
+        "ffff" => 1.0,
+        "fp" => 0.39,
+        "sf" | "sfz" | "fz" | "sffz" | "rf" | "rfz" => 0.76,
+        "n" => 0.02,
+        _ => return None,
+    })
+}
+
+/// Loudness over time for one staff, by (bar, tick).
+struct Shape {
+    points: Vec<((usize, Tick), f32)>,
+    ramps: Vec<((usize, Tick), (usize, Tick), f32, f32)>,
+}
+impl Shape {
+    fn new(s: &Score, staff: usize) -> Shape {
+        let mut points = vec![((0, 0), 0.6)];
+        // A keyboard player's hands share their dynamics.
+        let pid = s.staves[staff].player;
+        let ids: Vec<usize> = (0..s.staves.len()).filter(|&i| s.staves[i].player == pid && s.staves[i].mirror.is_none() && s.staves[i].ossia.is_none()).collect();
+        for &i in &ids {
+            for (b, c) in s.staves[i].cells.iter().enumerate() {
+                for m in &c.marks {
+                    if let MarkKind::Dynamic(t) = &m.kind {
+                        if let Some(v) = dyn_level(t) {
+                            points.push(((b, m.tick), v));
+                        }
+                    }
+                }
+            }
+        }
+        points.sort_by_key(|p| p.0);
+        let at = |p: (usize, Tick)| points.iter().rev().find(|x| x.0 <= p).map_or(0.6, |x| x.1);
+        let mut ramps = vec![];
+        for x in s.spans.iter().filter(|x| ids.iter().any(|&i| s.staves[i].id == x.staff)) {
+            let up = match x.kind {
+                SpanKind::Cresc => 1.0,
+                SpanKind::Dim => -1.0,
+                _ => continue,
+            };
+            let (a, z) = ((x.b0, x.t0), (x.b1, x.t1));
+            let v0 = at(a);
+            // Aim for the next mark if there is one close by, else about one step.
+            let next = points.iter().find(|p| p.0 > a && p.0 .0 <= z.0 + 1).map(|p| p.1).filter(|v| (v - v0) * up > 0.0);
+            ramps.push((a, z, v0, next.unwrap_or((v0 + 0.16 * up).clamp(0.08, 1.0))));
+        }
+        ramps.sort_by_key(|r| r.0);
+        Shape { points, ramps }
+    }
+    fn level(&self, s: &Score, p: (usize, Tick)) -> f32 {
+        let mark = self.points.iter().rev().find(|x| x.0 <= p);
+        let ramp = self.ramps.iter().rev().find(|r| r.0 <= p);
+        match (mark, ramp) {
+            (Some(m), Some(r)) if r.0 >= m.0 => {
+                let abs = |q: (usize, Tick)| s.bar_start(q.0) + q.1;
+                let (a, z, x) = (abs(r.0), abs(r.1), abs(p));
+                r.2 + (r.3 - r.2) * ((x - a) as f32 / (z - a).max(1) as f32).min(1.0)
+            }
+            (Some(m), _) => m.1,
+            _ => 0.6,
+        }
+    }
+}
+
+pub fn perform(s: &Score) -> Performance {
+    let order = unroll(s);
+    let starts: Vec<Tick> = {
+        let mut t = 0;
+        (0..s.bars.len()).map(|b| {
+            t += s.bar_len(b);
+            t - s.bar_len(b)
+        }).collect()
+    };
+    let mut p = Performance::default();
+
+    // Tempo: marks, gradual changes and fermatas, all by position in the written score.
+    let mut bpm = s.bars.iter().flat_map(|b| b.tempos.iter()).next().map_or(120.0, |t| t.quarter_bpm());
+    let grad: Vec<(Tick, Tick, f64)> = s
+        .spans
+        .iter()
+        .filter(|x| matches!(x.kind, SpanKind::Rit | SpanKind::Accel))
+        .map(|x| (starts[x.b0] + x.t0, starts[x.b1] + x.t1 + Q, if x.kind == SpanKind::Rit { 0.72 } else { 1.3 }))
+        .collect();
+    let mut holds: Vec<(Tick, Tick)> = vec![];
+    for st in s.staves.iter().filter(|x| x.mirror.is_none() && x.ossia.is_none()) {
+        for (b, c) in st.cells.iter().enumerate() {
+            for v in &c.voices {
+                let mut t = starts[b];
+                for e in v {
+                    if e.art & art::FERMATA != 0 {
+                        holds.push((t, t + e.ticks()));
+                    }
+                    t += e.ticks();
+                }
+            }
+        }
+    }
+    let mut swing = false;
+    let mut swung: Vec<bool> = vec![];
+    let (mut tick, mut at) = (0i64, 0.0f64);
+    // Seconds at a fine grid of each pass, so any note can look its time up.
+    let mut grids: Vec<Vec<(Tick, f64)>> = vec![];
+    for &b in &order {
+        let bar = &s.bars[b];
+        let len = s.bar_len(b);
+        let ts = s.time_at(b);
+        let mut cuts: Vec<Tick> = (0..=len / (Q / 4)).map(|i| i * Q / 4).collect();
+        cuts.push(len);
+        cuts.extend(bar.tempos.iter().map(|t| t.tick));
+        cuts.extend(holds.iter().flat_map(|h| [h.0 - starts[b], h.1 - starts[b]]));
+        cuts.retain(|t| *t >= 0 && *t <= len);
+        cuts.sort();
+        cuts.dedup();
+        let at0 = at;
+        let mut grid = vec![];
+        for w in cuts.windows(2) {
+            for t in bar.tempos.iter().filter(|t| t.tick == w[0]) {
+                bpm = t.quarter_bpm().max(5.0);
+                let low = t.text.to_lowercase();
+                if low.contains("swing") {
+                    swing = true;
+                } else if low.contains("straight") {
+                    swing = false;
+                }
+            }
+            let abs = starts[b] + w[0];
+            let mut now = bpm;
+            if let Some(g) = grad.iter().find(|g| g.0 <= abs && abs < g.1) {
+                now *= 1.0 + (g.2 - 1.0) * (abs - g.0) as f64 / (g.1 - g.0) as f64;
+            }
+            if holds.iter().any(|h| h.0 <= abs && abs < h.1) {
+                now /= 1.8;
+            }
+            if p.tempo.last().map_or(true, |t| (t.1 - now).abs() > 0.01) {
+                p.tempo.push((tick + w[0], now));
+            }
+            grid.push((w[0], at));
+            at += (w[1] - w[0]) as f64 / Q as f64 * 60.0 / now;
+        }
+        grid.push((len, at));
+        // Clicks on the beat.
+        let look = |t: Tick| lookup(&grid, t);
+        let mut c = 0;
+        while c < len {
+            p.clicks.push((look(c), c == 0 && bar.len.is_none()));
+            c += ts.beat();
+        }
+        p.passes.push(Pass { bar: b, tick, len, at: at0, end: at });
+        swung.push(swing);
+        grids.push(grid);
+        tick += len;
+    }
+    p.len = at;
+
+    for si in 0..s.staves.len() {
+        let st = &s.staves[si];
+        if st.mirror.is_some() || st.ossia.is_some() {
+            continue;
+        }
+        let pi = s.players.iter().position(|x| x.id == st.player).unwrap();
+        let shape = Shape::new(s, si);
+        let pedals: Vec<(Tick, Tick)> = s.spans.iter().filter(|x| matches!(x.kind, SpanKind::Pedal | SpanKind::LetRing) && s.staff_ix(x.staff).map_or(false, |i| s.staves[i].player == st.player)).map(|x| (starts[x.b0] + x.t0, starts[x.b1] + x.t1 + Q / 2)).collect();
+        let slurs: Vec<(Tick, Tick)> = s.spans.iter().filter(|x| x.kind == SpanKind::Slur && x.staff == st.id).map(|x| (starts[x.b0] + x.t0, starts[x.b1] + x.t1)).collect();
+        let glisses: Vec<&Span> = s.spans.iter().filter(|x| matches!(x.kind, SpanKind::GlissLine | SpanKind::GlissWavy) && x.staff == st.id).collect();
+        let trills: Vec<(Tick, Tick)> = s.spans.iter().filter(|x| x.kind == SpanKind::Trill && x.staff == st.id).map(|x| (starts[x.b0] + x.t0, starts[x.b1] + x.t1)).collect();
+        let mutes: Vec<(Tick, Tick)> = s.spans.iter().filter(|x| x.kind == SpanKind::PalmMute && x.staff == st.id).map(|x| (starts[x.b0] + x.t0, starts[x.b1] + x.t1)).collect();
+        for v in 0..4 {
+            // Notes still ringing because of a tie: key → index of the hit.
+            let mut open: HashMap<u8, usize> = HashMap::new();
+            for (k, pass) in p.passes.clone().iter().enumerate() {
+                let b = pass.bar;
+                let mut b_src = b;
+                // One-bar repeats play the last written-out bar.
+                while b_src > 0 && st.cells[b_src].simile {
+                    b_src -= 1;
+                }
+                let program = s.instr_at(si, b).program;
+                let grid = &grids[k];
+                let sec = |t: Tick| {
+                    let t = if swung[k] && t % Q == Q / 2 { t + Q / 6 } else { t };
+                    if t <= pass.len { lookup(grid, t) } else { pass.end + (t - pass.len) as f64 / Q as f64 * 0.5 }
+                };
+                let mut t = 0;
+                if st.cells[b_src].voices[v].is_empty() {
+                    open.clear();
+                }
+                for e in &st.cells[b_src].voices[v] {
+                    let len = e.ticks();
+                    let end = t + len;
+                    if t >= pass.len {
+                        break;
+                    }
+                    if e.is_rest() || e.cue {
+                        open.clear();
+                        t = end;
+                        continue;
+                    }
+                    let abs = starts[b] + t;
+                    let within = |r: &[(Tick, Tick)]| r.iter().find(|x| x.0 <= abs && abs <= x.1).copied();
+                    let mut vel = shape.level(s, (b, t));
+                    if e.art & art::ACCENT != 0 {
+                        vel += 0.13;
+                    }
+                    if e.art & art::MARCATO != 0 {
+                        vel += 0.2;
+                    }
+                    if s.cell(si, b).marks.iter().any(|m| m.tick == t && matches!(&m.kind, MarkKind::Dynamic(d) if d.contains('s') || d.contains("rf") || d == "fz" || d == "fp")) {
+                        vel += 0.15;
+                    }
+                    // A light sense of metre.
+                    if t == 0 {
+                        vel += 0.03;
+                    }
+                    let vel = vel.clamp(0.04, 1.0);
+                    let slurred = slurs.iter().any(|x| x.0 <= abs && abs < x.1);
+                    let mut gate = if slurred { 1.02 } else { 0.92 };
+                    if e.art & art::STACCATO != 0 { gate = 0.5 }
+                    if e.art & art::STACCATISSIMO != 0 { gate = 0.28 }
+                    if e.art & art::MARCATO != 0 { gate = 0.75 }
+                    if e.art & art::TENUTO != 0 { gate = 1.0 }
+                    if within(&mutes).is_some() { gate = 0.35 }
+                    let (a, z) = (sec(t), sec(end));
+                    let ring = within(&pedals).map(|x| (x.1 - starts[b]).max(end)).map(|t| sec(t.min(pass.len)));
+                    let keys: Vec<(u8, bool, &Note)> = e.notes.iter().map(|n| (if st.kind == StaffKind::Percussion { drum_midi(&n.pitch, n.head) } else { n.pitch.midi().clamp(0, 127) as u8 }, n.tie, n)).collect();
+                    let push = |p: &mut Performance, at: f64, dur: f64, key: u8, vel: f32, tk: Tick, tks: Tick| {
+                        p.hits.push(Hit { at: at.max(0.0), dur: dur.max(0.02), tick: pass.tick + tk, ticks: tks.max(Q / 64), key, vel, player: pi, program });
+                        p.hits.len() - 1
+                    };
+                    // Grace notes steal a little time before the beat.
+                    let gn = e.grace.len();
+                    for (gi, g) in e.grace.iter().enumerate() {
+                        let d = 0.075;
+                        let back = d * (gn - gi) as f64;
+                        for n in &g.notes {
+                            let tk = (t - (gn - gi) as i64 * Q / 8).max(-pass.tick);
+                            push(&mut p, a - back, d, n.pitch.midi().clamp(0, 127) as u8, vel * 0.85, tk, Q / 8);
+                        }
+                    }
+                    let was = std::mem::take(&mut open);
+                    let roll = if e.arpeggio { 0.035 } else { 0.0 };
+                    let mut order: Vec<usize> = (0..keys.len()).collect();
+                    order.sort_by_key(|i| keys[*i].0);
+                    for (ord, &i) in order.iter().enumerate() {
+                        let (key, tied, note) = keys[i];
+                        let stop = if tied { z } else { (a + (z - a) * gate).max(ring.unwrap_or(0.0)) };
+                        let tks = if tied { len } else { (len as f64 * gate.min(1.0)) as Tick };
+                        if let Some(&h) = was.get(&key) {
+                            // Tied over: lengthen what is already sounding.
+                            let hit = &mut p.hits[h];
+                            hit.dur = stop - hit.at;
+                            hit.ticks = pass.tick + t + tks - hit.tick;
+                            if tied {
+                                open.insert(key, h);
+                            }
+                            continue;
+                        }
+                        let fig = figure(e, note, s.key_at(b), trills.iter().any(|x| x.0 <= abs && abs <= x.1), z - a);
+                        if fig.len() > 1 {
+                            let n = fig.len() as i64;
+                            let total: f64 = fig.iter().map(|f| f.1).sum();
+                            let mut q = 0.0;
+                            for (j, (off, w)) in fig.iter().enumerate() {
+                                let x = a + (z - a) * q / total;
+                                q += w;
+                                let y = a + (z - a) * q / total;
+                                let ka = (key as i32 + off).clamp(0, 127) as u8;
+                                push(&mut p, x, (y - x) * 0.96, ka, vel * if j == 0 { 1.0 } else { 0.9 }, t + len * j as i64 / n, len / n);
+                            }
+                            continue;
+                        }
+                        let h = push(&mut p, a + roll * ord as f64, stop - a, key, vel, t, tks);
+                        if tied {
+                            open.insert(key, h);
+                        }
+                        // Slides run through the notes in between during the last third.
+                        if let Some(g) = glisses.iter().find(|g| (g.b0, g.t0) == (b, t)) {
+                            let to = s.cell(si, g.b1).voices[v].iter().scan(0, |q, e| { let r = (*q, e); *q += e.ticks(); Some(r) }).find(|x| x.0 == g.t1).and_then(|x| x.1.notes.first().map(|n| n.pitch.midi()));
+                            if let Some(to) = to {
+                                let from = key as i32;
+                                let n = (to - from).abs().max(1);
+                                let begin = a + (z - a) * 0.55;
+                                p.hits[h].dur = begin - a;
+                                for j in 1..n {
+                                    let x = begin + (z - begin) * j as f64 / n as f64;
+                                    push(&mut p, x, (z - begin) / n as f64, (from + (to - from).signum() * j) as u8, vel * 0.8, t + len * 11 / 20 + len * 9 / 20 * j as i64 / n as i64, len / 2 / n as i64);
+                                }
+                            }
+                        }
+                    }
+                    t = end;
+                }
+            }
+        }
+    }
+    p.hits.sort_by(|a, b| a.at.total_cmp(&b.at));
+    p
+}
+
+fn lookup(grid: &[(Tick, f64)], t: Tick) -> f64 {
+    let i = grid.partition_point(|g| g.0 <= t);
+    if i == 0 {
+        return grid[0].1;
+    }
+    if i >= grid.len() {
+        return grid.last().unwrap().1;
+    }
+    let (a, b) = (grid[i - 1], grid[i]);
+    a.1 + (b.1 - a.1) * (t - a.0) as f64 / (b.0 - a.0) as f64
+}
+
+/// Semitone offsets and relative lengths of an ornament; a single entry means a plain note.
+fn figure(e: &Event, n: &Note, key: i8, trill_line: bool, secs: f64) -> Vec<(i32, f64)> {
+    let up = {
+        let s = (n.pitch.step + 1) % 7;
+        let q = Pitch::new(s, key_alter(key, s), n.pitch.octave + (n.pitch.step == 6) as i8);
+        (q.midi() - n.pitch.midi()).clamp(1, 2)
+    };
+    let down = {
+        let s = (n.pitch.step + 6) % 7;
+        let q = Pitch::new(s, key_alter(key, s), n.pitch.octave - (n.pitch.step == 0) as i8);
+        (q.midi() - n.pitch.midi()).clamp(-2, -1)
+    };
+    let short = (0.07 / secs.max(0.1)).min(0.2);
+    if e.art & art::TRILL != 0 || trill_line {
+        let k = ((secs / 0.075) as usize / 2 * 2 + 1).max(3);
+        return (0..k).map(|i| (if i % 2 == 0 { 0 } else { up }, 1.0)).collect();
+    }
+    if e.trem > 0 {
+        let per = Dur::new(e.trem as i8 + 2 + (e.dur.base - 2).max(0), 0).ticks();
+        let k = (e.dur.ticks() / per).clamp(2, 64) as usize;
+        return vec![(0, 1.0); k];
+    }
+    if e.art & art::MORDENT != 0 {
+        return vec![(0, short), (down, short), (0, 1.0 - 2.0 * short)];
+    }
+    if e.art & art::PRALL != 0 {
+        return vec![(0, short), (up, short), (0, 1.0 - 2.0 * short)];
+    }
+    if e.art & art::TURN != 0 {
+        return vec![(0, 0.4), (up, short), (0, short), (down, short), (0, 0.6 - 3.0 * short)];
+    }
+    if e.art & art::TURN_INV != 0 {
+        return vec![(0, 0.4), (down, short), (0, short), (up, short), (0, 0.6 - 3.0 * short)];
+    }
+    vec![(0, 1.0)]
+}
+
+impl Performance {
+    /// When a written position is first played.
+    pub fn time_of(&self, bar: usize, tick: Tick) -> f64 {
+        self.passes.iter().find(|p| p.bar == bar).map_or(0.0, |p| p.at + (p.end - p.at) * tick as f64 / p.len.max(1) as f64)
+    }
+    /// Written position at a time.
+    pub fn place(&self, at: f64) -> Option<(usize, Tick)> {
+        let i = self.passes.partition_point(|p| p.end <= at);
+        let p = self.passes.get(i)?;
+        Some((p.bar, ((at - p.at) / (p.end - p.at).max(1e-9) * p.len as f64).max(0.0) as Tick))
+    }
+}

@@ -1,0 +1,47 @@
+[package]
+name = "villawolf"
+version = "0.1.0"
+edition = "2021"
+description = "VillaWolf - an offline, open music-notation editor"
+default-run = "villawolf"
+
+[features]
+default = ["audio", "midi-input"]
+audio = ["dep:cpal"]
+midi-input = ["dep:midir"]
+
+[dependencies]
+eframe = { version = "0.31.1", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
+tiny-skia = "0.11"
+ttf-parser = "0.25"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+roxmltree = "0.20"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+midly = "0.5"
+pdf-writer = "0.12"
+miniz_oxide = "0.8"
+rfd = "0.15"
+cpal = { version = "0.15", optional = true }
+midir = { version = "0.10", optional = true }
+
+[profile.dev]
+opt-level = 1
+debug = false
+
+[profile.dev.package."*"]
+opt-level = 1
+debug = false
+[profile.dev.package.tiny-skia]
+opt-level = 3
+[profile.dev.package.tiny-skia-path]
+opt-level = 3
+[profile.dev.package.ttf-parser]
+opt-level = 3
+[profile.dev.package.epaint]
+opt-level = 3
+[profile.dev.package.egui]
+opt-level = 2
+
+[profile.release]
+opt-level = 3

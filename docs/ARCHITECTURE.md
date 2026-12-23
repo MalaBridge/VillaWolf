@@ -1,0 +1,35 @@
+# How VillaWolf is put together
+
+Music flows one way: **score → layout → drawing list → screen, PNG, SVG or PDF**. The screen and the
+printed page use the same list, so they agree.
+
+| Files in `src/` | Job |
+| --- | --- |
+| `model` | the score, instrument catalogue, page set-up and style; no drawing or window code |
+| `edit` | changes to a score that keep every bar full |
+| `engrave`, `staffdraw`, `draw` | spacing and breaks; each staff's symbols; outlines and pixels |
+| `perform`, `sound` | repeats, tempo and dynamics turned into timed notes; the synthesizer |
+| `files`, `musicxml`, `midi_in` | projects, backups, recovery, PDF, SVG, PNG, MIDI and WAV; MusicXML; MIDI keyboards |
+| `guitar`, `check`, `sample` | chord shapes; score checks; sample score and templates |
+| `app`, `act`, `commands` | open score, undo and selection; what each command does; the command list |
+| `shell`, `canvas`, `panes`, `dialogs`, `look`, `help` | the window |
+| `selftest`, `tests` | scripted use of the real window; automatic tests |
+
+## Decisions
+
+- **Rust with egui.** One program without a browser inside. egui gives labels to screen readers through AccessKit and
+  supports Wayland, X11 and Windows. A game library would have been simpler, but has no screen-reader support.
+- **Undo keeps snapshots.** Bars and cells are shared (`Arc`), so a snapshot costs only what changed.
+- **Sounding pitch is stored.** Changing an instrument or viewing at concert pitch never alters the music.
+- **Parts are views.** A part has page settings and a list of players, not a copy of the notes.
+- **Manual adjustments belong to their object**, in staff spaces, so they survive re-spacing and a new page size.
+- **Every command is in one list** (`commands.rs`). Ribbon, search, shortcuts and tests all read it.
+- **Pages are drawn in tiles** of 512 pixels by the processor, so the graphics chip only has to show pictures.
+
+## Assumptions
+
+- A working OpenGL driver. File windows on Linux need a desktop portal.
+- MIDI import fits rhythms to sixteenths and triplets; it can't recover the original spelling.
+- MusicXML is read in its common "partwise" form.
+- A long score is laid out again as a whole after an edit. With 19,200 notes on 16 staves this took 0.15 to 0.25
+  seconds in the development build on the test computer.

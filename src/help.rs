@@ -1,0 +1,92 @@
+//! The words in the help window and the list of what works.
+
+pub const ARTICLES: &[(&str, &str)] = &[
+    (
+        "First steps",
+        "Choose New, pick a starting point and press Create score. The red caret shows where the next note goes.\nPress 3 for a quarter note, then type C D E F. That's all it takes: digits set the note value, letters write the notes, 0 writes a rest.\nPress Escape to stop writing. The arrow keys then walk through the music, and up and down change the pitch.\nPress Space to hear it. Save with Ctrl+S.",
+    ),
+    (
+        "Writing notes",
+        "Press N to start or stop. The caret appears at the selected note or bar.\nDigits 1 to 7 choose whole, half, quarter, eighth, 16th, 32nd and 64th. The full stop adds a dot.\nLetters pick the nearest octave to the last note. Ctrl+Up and Ctrl+Down move the note you just wrote by an octave.\n[ writes a flat, ] a sharp and \\ a natural on the next note. T ties the last note to the next.\nBackspace takes back the last note. R repeats what is selected.\nWith the mouse: click on the staff to write, click above or below a note to build a chord. Hold Alt to replace instead.",
+    ),
+    (
+        "Chords, voices and grace notes",
+        "Hold Shift and type a letter to add a note on top of the last one.\nV switches to the next of four voices. Voice 1 usually has stems up and voice 2 stems down when both are present.\nJ turns on grace notes with a slash, Shift+J without. Move the caret onto the main note, then type the letters. Press J again to return to normal notes.",
+    ),
+    (
+        "Tuplets",
+        "While writing, choose the value of one note, then Ctrl+3 for a triplet. Three places open up and you simply type into them.\nWith a note selected, Ctrl+3 divides that note into three.\nCtrl+2, 5, 6 and 7 work the same way. “Other tuplet” takes any ratio.\nA tuplet inside another tuplet isn't possible yet.",
+    ),
+    (
+        "Selecting and changing",
+        "Click a note to select it, Ctrl+click to add more. Click an empty part of a bar to select the bar; click twice for the whole line. Shift+click stretches the selection.\nShift with the arrow keys grows or shrinks a passage in time or over more staves.\nEverything in the ribbon and keypad works on the selection: note values, articulations, dynamics, slurs, transposition.\nDrag a note up or down to change its pitch. Drag a dynamic or a slur to place it by hand; “Put moved objects back” undoes that.",
+    ),
+    (
+        "Words, lyrics and chords",
+        "Select the first note and press L for lyrics. Space goes to the next note, a hyphen joins syllables, Enter finishes. Shift+L is verse 2.\nK writes a chord symbol above; Space goes to the next beat. Type them as you would say them: Dm7, F#m7b5, C/E, Bb13.\nCtrl+E or the Words workspace has technique and expression text, tempo marks and rehearsal letters.\nClick any text twice to change it.",
+    ),
+    (
+        "Listening",
+        "Space plays from the selection and stops again. The view follows the music.\nSet the speed in the status line, switch on the metronome with Alt+M, or loop the selection with Alt+L.\nThe mixer changes the sound, loudness and place of every player, also while playing. Edits are heard at once.\nThe instruments are made inside VillaWolf by a small synthesizer. They show you the notes, not a concert hall.",
+    ),
+    (
+        "Pages and layout",
+        "VillaWolf spaces the music, breaks the lines and keeps marks from colliding on its own.\nTo steer it: Ctrl+Enter ends a line after the selected bar, Ctrl+Shift+Enter ends a page. “Lock” freezes the lines as they are now.\n“Wider” and “Tighter” change the room given to the selected bars.\nThe House workspace sets the style of the whole score: thickness of lines, spacing, fonts.\nCtrl+Shift+P switches to one endless line, handy for writing.",
+    ),
+    (
+        "Parts",
+        "In the Players workspace choose Make parts. Each player gets their own pages with long rests joined.\nParts and score are the same music: change a note in either and both follow. Page set-up, breaks and staff size belong to each part alone.\n“Extract” saves a part as a separate score that no longer follows.",
+    ),
+    (
+        "Players and instruments",
+        "Press I for the list of players. You can add, rename, reorder and remove them at any time.\nTransposing instruments show their own key and notes; “Concert pitch” shows how they sound.\n“Change instrument” swaps the instrument from a certain bar on, for example from flute to piccolo.\nAn ossia is a small extra staff over the selected bars with an alternative version.\nTo write cue notes, copy a passage from another player and choose “Paste as cue notes”.",
+    ),
+    (
+        "Guitar and tablature",
+        "Choose a guitar with tablature and both staves show the same music. Write in either.\nOn the tablature staff, up and down choose the string, digits write the fret, and Shift with a digit sets the note value.\nAlt+Shift with up or down moves a note to another string at the same pitch.\nShift+K draws a chord diagram: type a name such as Am7, or frets such as x02210.\nBends, slides, palm mute and let ring are in the Sound workspace and on the Guitar page of the keypad.",
+    ),
+    (
+        "Drums",
+        "On a percussion staff each line and space is a drum. Move the mouse over the staff while writing to see the names.\nHi-hat and cymbals get cross noteheads by themselves. Use voice 1 for the hands and voice 2 for the feet.",
+    ),
+    (
+        "Opening and exporting files",
+        "Open reads VillaWolf scores, MusicXML (.musicxml, .xml, .mxl) and MIDI files. After an import you see what couldn't be read.\nExport writes PDF, PNG, SVG, MusicXML, MIDI and WAV.\nMusicXML carries the notes and most marks to other programs, but not hand-made placement, ossia staves or house style.\nMIDI carries only the performance. Imported MIDI is fitted to sixteenths and triplets, so expect to tidy it.\nVillaWolf's own files are plain text and their format is documented, so your music is never locked in.",
+    ),
+    (
+        "If something goes wrong",
+        "VillaWolf writes a recovery copy shortly after every change. After a crash or power cut it offers that copy at the next start.\nEvery time you save, the version is also kept as a backup: Review, then Backups.\nSaving writes a new file first and only then replaces the old one, so a full disk can't destroy your score.\nUndo goes back through everything since the score was opened. The History pane jumps to any point.",
+    ),
+    (
+        "Working without a mouse",
+        "F6 moves between the score, the ribbon and the panes; Tab moves inside them; Space or Enter presses a button. A red outline shows where you are.\nCtrl+Space finds any command by name and shows its shortcut.\nAlt+1 to Alt+8 switch workspaces.\nScreen readers hear the name of every control and a description of the selected note. Navigation by note is spoken; the page itself is a picture.\nPreferences change every shortcut, the colours and the size of the interface.",
+    ),
+    (
+        "Checking the score",
+        "The Check score pane lists notes outside an instrument's range, repeats and jumps that lead nowhere, unplayable tablature and similar things.\nClick a line to go there. These are suggestions. VillaWolf never changes your music by itself.",
+    ),
+];
+
+/// (state, feature, limits)
+pub const STATUS: &[(&str, &str, &str)] = &[
+    ("Works", "Writing and editing notes", "Keyboard and mouse, chords, four voices, ties, tuplets, grace notes, copy, repeat, transpose, undo and redo."),
+    ("Works", "Marks", "Articulations, ornaments, dynamics, hairpins, slurs, pedal, octave lines, tempo, rehearsal marks, repeats, endings and jumps."),
+    ("Works", "Words", "Lyrics in several verses, chord symbols, chord diagrams, technique and expression text, fingering."),
+    ("Works", "Automatic engraving", "Spacing, line and page breaks, stems, beams, accidentals, collision avoidance, multi-bar rests, page and staff settings, house style."),
+    ("Works", "Linked parts", "Parts follow the score and have their own page set-up and breaks. Extraction to a separate score."),
+    ("Works", "Players", "Sixty-eight instruments with transposition and ranges, instrument changes, ossia staves, hiding empty staves."),
+    ("Works", "Guitar tablature", "Linked or on its own, string choice, bends, slides, palm mute, let ring."),
+    ("Works", "Project files", "Documented plain-text format, safe saving, recovery copies, fifteen backups per score."),
+    ("Works", "PDF, PNG and SVG", "Exact page sizes and vector outlines."),
+    ("Basic", "Playback", "Built-in synthesized instruments with mixer, loop, metronome, speed, repeats, dynamics and gradual tempo changes. No sampled sounds or plug-ins."),
+    ("Basic", "MusicXML", "Reads and writes the common elements and lists what it skips. Files in the rarer “timewise” form are refused with an explanation."),
+    ("Basic", "MIDI files", "Export of the full performance. Import fits rhythms to sixteenths and triplets."),
+    ("Basic", "MIDI keyboard", "Step entry with chords. Checked with simulated keys only, not yet with real keyboards."),
+    ("Basic", "Cue notes", "Pasted in small size. They don't yet carry the name of the other player by themselves."),
+    ("Basic", "Screen readers", "Controls are labelled and the selection is described. Not yet tried by daily screen-reader users."),
+    ("Planned", "Tuplets inside tuplets", "One level only for now."),
+    ("Planned", "Beams across two staves", "Notes stay on the staff they are written on."),
+    ("Planned", "Recording in real time", "MIDI notes are entered one after another, not from a live performance."),
+    ("Planned", "Figured bass, quarter tones and early notation", "Not available."),
+    ("Planned", "Sampled instruments and plug-ins", "Not available."),
+];

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=VillaWolf
+GenericName=Music Notation Editor
+Comment=Write, play and print sheet music
+Exec=villawolf %f
+Icon=villawolf
+Terminal=false
+Categories=AudioVideo;Audio;Music;
+MimeType=application/x-villawolf;application/vnd.recordare.musicxml+xml;application/vnd.recordare.musicxml;audio/midi;
+Keywords=music;score;notation;sheet;tablature;
+StartupWMClass=villawolf

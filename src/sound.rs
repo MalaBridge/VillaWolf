@@ -1,0 +1,617 @@
+//! The built-in orchestra: a small synthesizer, so scores sound without any sample library.
+//! The same engine drives the speakers and writes WAV files.
+
+use crate::perform::{Hit, Performance};
+use std::collections::HashMap;
+use std::f32::consts::TAU;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
+
+const TABLE: usize = 2048;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    /// Looped tone with an envelope.
+    Hold,
+    /// Partials that die away by themselves.
+    Strike,
+    /// Plucked string.
+    Pluck,
+    Drum,
+}
+struct Patch {
+    kind: Kind,
+    /// Harmonic strengths.
+    harm: &'static [f32],
+    attack: f32,
+    release: f32,
+    vibrato: f32,
+    /// Number of slightly detuned copies.
+    crowd: usize,
+    gain: f32,
+    /// Seconds for a struck or plucked note to fade at middle C.
+    decay: f32,
+}
+const fn patch(kind: Kind, harm: &'static [f32], attack: f32, release: f32, vibrato: f32, crowd: usize, gain: f32, decay: f32) -> Patch {
+    Patch { kind, harm, attack, release, vibrato, crowd, gain, decay }
+}
+fn patch_for(program: u8) -> Patch {
+    use Kind::*;
+    match program {
+        0..=3 => patch(Strike, &[1.0, 0.55, 0.32, 0.22, 0.13, 0.1, 0.06, 0.04], 0.002, 0.18, 0.0, 1, 0.55, 2.6),
+        4 | 5 => patch(Strike, &[1.0, 0.18, 0.06, 0.22, 0.02], 0.002, 0.2, 0.0, 1, 0.55, 2.2),
+        6 | 7 => patch(Pluck, &[], 0.001, 0.06, 0.0, 1, 0.5, 1.6),
+        8..=10 | 14 | 15 => patch(Strike, &[1.0, 0.0, 0.0, 0.35, 0.0, 0.0, 0.12], 0.001, 0.8, 0.0, 1, 0.45, 2.2),
+        11 => patch(Strike, &[1.0, 0.0, 0.0, 0.25], 0.001, 0.5, 0.0, 1, 0.5, 2.8),
+        12 => patch(Strike, &[1.0, 0.0, 0.0, 0.3, 0.0, 0.0, 0.0, 0.0, 0.08], 0.001, 0.3, 0.0, 1, 0.7, 0.5),
+        13 => patch(Strike, &[1.0, 0.0, 0.5, 0.0, 0.0, 0.2], 0.001, 0.2, 0.0, 1, 0.6, 0.28),
+        16..=20 => patch(Hold, &[1.0, 0.7, 0.35, 0.5, 0.1, 0.2, 0.0, 0.3], 0.02, 0.09, 0.0, 1, 0.28, 0.0),
+        21..=23 | 109 => patch(Hold, &[1.0, 0.8, 0.7, 0.5, 0.45, 0.3, 0.25, 0.2, 0.12, 0.1], 0.04, 0.07, 0.0, 2, 0.24, 0.0),
+        24..=31 => patch(Pluck, &[], 0.001, 0.12, 0.0, 1, 0.75, 2.2),
+        32..=39 => patch(Pluck, &[], 0.001, 0.1, 0.0, 1, 0.95, 2.4),
+        45 => patch(Pluck, &[], 0.001, 0.2, 0.0, 1, 0.8, 0.45),
+        46 | 104..=108 => patch(Pluck, &[], 0.001, 0.6, 0.0, 1, 0.8, 2.6),
+        47 => patch(Strike, &[1.0, 0.45, 0.3, 0.15], 0.002, 0.5, 0.0, 1, 0.9, 0.9),
+        40..=43 => patch(Hold, &[1.0, 0.62, 0.45, 0.42, 0.28, 0.2, 0.16, 0.13, 0.1, 0.07, 0.05, 0.04], 0.06, 0.14, 0.0045, 1, 0.33, 0.0),
+        44 | 48..=51 => patch(Hold, &[1.0, 0.6, 0.42, 0.35, 0.22, 0.16, 0.12, 0.09, 0.06, 0.04], 0.09, 0.24, 0.003, 3, 0.32, 0.0),
+        52..=54 => patch(Hold, &[1.0, 0.75, 0.3, 0.12, 0.16, 0.08, 0.03], 0.08, 0.2, 0.004, 3, 0.36, 0.0),
+        56 | 59 => patch(Hold, &[0.8, 1.0, 0.9, 0.7, 0.55, 0.42, 0.3, 0.2, 0.14, 0.1], 0.025, 0.09, 0.002, 1, 0.24, 0.0),
+        57 | 58 | 61..=63 => patch(Hold, &[1.0, 0.95, 0.7, 0.5, 0.32, 0.2, 0.12, 0.08], 0.035, 0.1, 0.001, 1, 0.3, 0.0),
+        60 => patch(Hold, &[1.0, 0.7, 0.38, 0.2, 0.1, 0.05], 0.045, 0.12, 0.001, 1, 0.38, 0.0),
+        64..=67 => patch(Hold, &[1.0, 0.75, 0.6, 0.35, 0.3, 0.2, 0.12, 0.1, 0.06], 0.03, 0.09, 0.003, 1, 0.29, 0.0),
+        68 | 69 => patch(Hold, &[0.6, 0.9, 1.0, 0.6, 0.35, 0.25, 0.18, 0.1], 0.03, 0.08, 0.003, 1, 0.25, 0.0),
+        70 => patch(Hold, &[0.6, 1.0, 0.85, 0.6, 0.35, 0.2, 0.12], 0.03, 0.08, 0.001, 1, 0.3, 0.0),
+        71 => patch(Hold, &[1.0, 0.05, 0.6, 0.06, 0.35, 0.06, 0.18, 0.05, 0.08], 0.03, 0.08, 0.0, 1, 0.34, 0.0),
+        72..=79 => patch(Hold, &[1.0, 0.32, 0.1, 0.04], 0.045, 0.1, 0.0035, 1, 0.42, 0.0),
+        128 => patch(Drum, &[], 0.0, 0.0, 0.0, 1, 0.8, 0.0),
+        _ => patch(Hold, &[1.0, 0.5, 0.33, 0.25, 0.2, 0.16, 0.14, 0.12], 0.01, 0.1, 0.0, 2, 0.24, 0.0),
+    }
+}
+
+pub type Tables = HashMap<(u8, u8), Arc<Vec<f32>>>;
+/// One cycle of a tone with only the harmonics the pitch leaves room for.
+fn table(program: u8, key: u8, rate: f32) -> Arc<Vec<f32>> {
+    let p = patch_for(program);
+    let f = freq(key);
+    let mut t = vec![0.0f32; TABLE];
+    let mut norm = 0.0;
+    for (i, h) in p.harm.iter().enumerate() {
+        let n = (i + 1) as f32;
+        if f * n > rate * 0.45 {
+            break;
+        }
+        norm += h;
+        for (k, v) in t.iter_mut().enumerate() {
+            *v += h * (TAU * n * k as f32 / TABLE as f32 + i as f32 * 0.7).sin();
+        }
+    }
+    t.iter_mut().for_each(|v| *v /= norm.max(0.1) * 0.55);
+    Arc::new(t)
+}
+/// Prepare every tone a performance needs, away from the audio thread.
+pub fn tables(p: &Performance, rate: f32, have: &mut Tables) {
+    for h in &p.hits {
+        if patch_for(h.program).kind == Kind::Hold {
+            have.entry((h.program, h.key)).or_insert_with(|| table(h.program, h.key, rate));
+        }
+    }
+}
+fn freq(key: u8) -> f32 {
+    440.0 * 2f32.powf((key as f32 - 69.0) / 12.0)
+}
+
+struct Voice {
+    kind: Kind,
+    player: usize,
+    f: f32,
+    phase: [f32; 3],
+    tab: Option<Arc<Vec<f32>>>,
+    /// Struck partials: phase step, level, decay per sample.
+    parts: Vec<(f32, f32, f32, f32)>,
+    line: Vec<f32>,
+    pos: usize,
+    damp: f32,
+    key: u8,
+    t: u32,
+    end: u32,
+    env: f32,
+    gain: f32,
+    attack: f32,
+    release: f32,
+    vib: f32,
+    crowd: usize,
+    lp: f32,
+    bright: f32,
+    seed: u32,
+}
+impl Voice {
+    fn new(h: &Hit, tabs: &Tables, rate: f32, seed: u32) -> Voice {
+        let p = patch_for(h.program);
+        let f = freq(h.key);
+        let mut v = Voice {
+            kind: p.kind,
+            player: h.player,
+            f: f / rate,
+            phase: [0.0, 0.31, 0.67],
+            tab: None,
+            parts: vec![],
+            line: vec![],
+            pos: 0,
+            damp: 0.0,
+            key: h.key,
+            t: 0,
+            end: (h.dur as f32 * rate) as u32,
+            env: 0.0,
+            gain: p.gain * (0.15 + h.vel * 0.95).powf(1.4),
+            attack: 1.0 / (p.attack * rate).max(1.0),
+            release: (-6.0 / (p.release * rate).max(1.0)).exp(),
+            vib: p.vibrato,
+            crowd: p.crowd,
+            lp: 0.0,
+            // Louder notes are brighter, higher notes keep their top.
+            bright: ((0.06 + h.vel * 0.5) * (0.6 + f / 900.0)).clamp(0.05, 1.0),
+            seed: seed.wrapping_mul(2654435761).wrapping_add(h.key as u32) | 1,
+        };
+        match p.kind {
+            Kind::Hold => v.tab = Some(tabs.get(&(h.program, h.key)).cloned().unwrap_or_else(|| table(h.program, h.key, rate))),
+            Kind::Strike => {
+                let life = p.decay * (1.0 - (h.key as f32 - 60.0) / 75.0).clamp(0.25, 2.2);
+                let sum: f32 = p.harm.iter().sum();
+                for (i, a) in p.harm.iter().enumerate().filter(|x| *x.1 > 0.0) {
+                    let n = (i + 1) as f32;
+                    // Real strings and bars are a little sharp in their upper partials.
+                    let step = v.f * n * (1.0 + 0.0004 * n * n);
+                    if step < 0.45 {
+                        let soft = if i == 0 { 1.0 } else { 0.35 + 0.65 * h.vel };
+                        v.parts.push((0.0, step, a / sum * 1.7 * soft, (-1.0 / (life / (1.0 + 0.45 * i as f32) * rate)).exp()));
+                    }
+                }
+            }
+            Kind::Pluck => {
+                let n = ((1.0 / v.f) as usize).max(2);
+                let mut last = 0.0;
+                v.line = (0..n)
+                    .map(|_| {
+                        let x = v.noise();
+                        last += (x - last) * (0.25 + 0.6 * h.vel);
+                        last
+                    })
+                    .collect();
+                let mean = v.line.iter().sum::<f32>() / n as f32;
+                v.line.iter_mut().for_each(|x| *x -= mean);
+                v.damp = (-6.9 / (p.decay * f.max(60.0) * (220.0 / f.max(110.0)).sqrt())).exp();
+            }
+            Kind::Drum => v.end = u32::MAX,
+        }
+        v
+    }
+    fn noise(&mut self) -> f32 {
+        self.seed ^= self.seed << 13;
+        self.seed ^= self.seed >> 17;
+        self.seed ^= self.seed << 5;
+        self.seed as f32 / u32::MAX as f32 * 2.0 - 1.0
+    }
+    /// Next sample, or None when the note is over.
+    fn next(&mut self, rate: f32) -> Option<f32> {
+        let t = self.t;
+        self.t += 1;
+        if self.kind == Kind::Drum {
+            return self.drum(t as f32 / rate);
+        }
+        if t >= self.end {
+            self.env *= self.release;
+            if self.env < 0.0008 {
+                return None;
+            }
+        } else {
+            self.env = (self.env + self.attack).min(1.0);
+        }
+        let x = match self.kind {
+            Kind::Hold => {
+                let tab = self.tab.as_ref().unwrap().clone();
+                let s = t as f32 / rate;
+                // Vibrato grows in, as a player's does.
+                let vib = 1.0 + self.vib * (s * 3.0 - 0.6).clamp(0.0, 1.0) * (TAU * 5.4 * s).sin();
+                let mut sum = 0.0;
+                for i in 0..self.crowd {
+                    let det = 1.0 + (i as f32 - (self.crowd - 1) as f32 / 2.0) * 0.0035;
+                    self.phase[i] = (self.phase[i] + self.f * vib * det).fract();
+                    let q = self.phase[i] * TABLE as f32;
+                    let k = q as usize;
+                    let r = q - k as f32;
+                    sum += tab[k % TABLE] * (1.0 - r) + tab[(k + 1) % TABLE] * r;
+                }
+                let x = sum / (self.crowd as f32).sqrt();
+                self.lp += (x - self.lp) * self.bright.max(0.12);
+                self.lp
+            }
+            Kind::Strike => {
+                let mut sum = 0.0;
+                for p in &mut self.parts {
+                    p.0 = (p.0 + p.1).fract();
+                    sum += (p.0 * TAU).sin() * p.2;
+                    p.2 *= p.3;
+                }
+                if self.parts.iter().all(|p| p.2 < 0.0005) {
+                    return None;
+                }
+                sum
+            }
+            _ => {
+                let n = self.line.len();
+                let a = self.line[self.pos];
+                let b = self.line[(self.pos + 1) % n];
+                self.line[self.pos] = (a + b) * 0.5 * self.damp;
+                self.pos = (self.pos + 1) % n;
+                if t % 4096 == 4095 && self.line.iter().all(|x| x.abs() < 0.0006) {
+                    return None;
+                }
+                a * 1.6
+            }
+        };
+        Some(x * self.env * self.gain)
+    }
+    fn drum(&mut self, t: f32) -> Option<f32> {
+        let n = self.noise();
+        let hp = n - self.lp;
+        self.lp += (n - self.lp) * 0.35;
+        let tone = |f0: f32, f1: f32, d: f32| (TAU * (f1 * t + (f0 - f1) * d * (1.0 - (-t / d).exp()))).sin();
+        let e = |d: f32| (-t / d).exp();
+        let (x, len) = match self.key {
+            35 | 36 => (tone(150.0, 48.0, 0.03) * e(0.16) * 1.3 + n * e(0.004) * 0.3, 0.9),
+            37 => (tone(1700.0, 1600.0, 0.01) * e(0.02) * 0.8 + hp * e(0.01) * 0.6, 0.15),
+            38 | 40 => (tone(260.0, 185.0, 0.02) * e(0.08) * 0.6 + hp * e(0.11) * 0.8, 0.7),
+            42 | 44 => (hp * e(0.035) * 0.5, 0.3),
+            46 => (hp * e(0.25) * 0.5, 1.4),
+            41 | 43 | 45 | 47 | 48 | 50 => {
+                let f = 70.0 * 2f32.powf((self.key as f32 - 41.0) / 9.0);
+                (tone(f * 1.6, f, 0.05) * e(0.22) + n * e(0.01) * 0.15, 1.2)
+            }
+            49 | 55 | 57 | 52 => (hp * e(0.7) * 0.6, 3.0),
+            51 | 59 => (hp * e(0.3) * 0.22 + (tone(3300.0, 3300.0, 1.0) + tone(4710.0, 4710.0, 1.0)) * e(0.35) * 0.12, 2.0),
+            53 => ((tone(2700.0, 2700.0, 1.0) + tone(4050.0, 4050.0, 1.0)) * e(0.4) * 0.3, 2.0),
+            56 => ((tone(560.0, 560.0, 1.0).signum() + tone(845.0, 845.0, 1.0).signum()) * e(0.07) * 0.22, 0.5),
+            81 => ((tone(4300.0, 4300.0, 1.0) + tone(6200.0, 6200.0, 1.0)) * e(0.8) * 0.25, 3.0),
+            _ => (hp * e(0.08) * 0.5, 0.6),
+        };
+        (t < len).then_some(x * self.gain * 0.9)
+    }
+}
+
+/// Mixer settings for one player.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Channel {
+    pub gain: f32,
+    pub pan: f32,
+}
+pub enum Msg {
+    Load(Arc<Performance>, Tables),
+    Play(f64),
+    Stop,
+    Speed(f64),
+    Loop(Option<(f64, f64)>),
+    Metronome(bool),
+    Mix(Vec<Channel>, f32),
+    /// Sound one note now, for note entry.
+    Tap(Hit),
+}
+
+pub struct Engine {
+    rate: f32,
+    perf: Arc<Performance>,
+    tabs: Tables,
+    at: f64,
+    next: usize,
+    next_click: usize,
+    playing: bool,
+    speed: f64,
+    looped: Option<(f64, f64)>,
+    metro: bool,
+    mix: Vec<Channel>,
+    master: f32,
+    voices: Vec<Voice>,
+    count: u32,
+    // Room: four combs and two all-passes per side.
+    combs: [[(Vec<f32>, usize, f32); 4]; 2],
+    alls: [[(Vec<f32>, usize); 2]; 2],
+}
+impl Engine {
+    pub fn new(rate: f32) -> Engine {
+        let len = |n: usize, side: usize| ((n + side * 23) as f32 * rate / 44100.0) as usize;
+        Engine {
+            rate,
+            perf: Default::default(),
+            tabs: Tables::new(),
+            at: 0.0,
+            next: 0,
+            next_click: 0,
+            playing: false,
+            speed: 1.0,
+            looped: None,
+            metro: false,
+            mix: vec![],
+            master: 0.8,
+            voices: vec![],
+            count: 0,
+            combs: [0, 1].map(|s| [1557, 1617, 1491, 1422].map(|n| (vec![0.0; len(n, s)], 0, 0.0))),
+            alls: [0, 1].map(|s| [556, 225].map(|n| (vec![0.0; len(n, s)], 0))),
+        }
+    }
+    pub fn handle(&mut self, m: Msg) {
+        match m {
+            Msg::Load(p, t) => {
+                self.perf = p;
+                self.tabs = t;
+                self.seek(self.at);
+            }
+            Msg::Play(at) => {
+                self.voices.clear();
+                self.playing = true;
+                self.seek(at);
+            }
+            Msg::Stop => {
+                self.playing = false;
+                self.voices.iter_mut().for_each(|v| v.end = 0);
+            }
+            Msg::Speed(s) => self.speed = s,
+            Msg::Loop(l) => self.looped = l,
+            Msg::Metronome(m) => self.metro = m,
+            Msg::Mix(m, g) => {
+                self.mix = m;
+                self.master = g;
+            }
+            Msg::Tap(h) => {
+                self.voices.retain(|v| v.player != usize::MAX - 1);
+                let mut v = Voice::new(&h, &self.tabs, self.rate, 7);
+                v.player = usize::MAX - 1;
+                self.voices.push(v);
+            }
+        }
+    }
+    fn seek(&mut self, at: f64) {
+        self.at = at;
+        self.next = self.perf.hits.partition_point(|h| h.at < at - 1e-6);
+        self.next_click = self.perf.clicks.partition_point(|c| c.0 < at - 1e-6);
+    }
+    pub fn playing(&self) -> bool {
+        self.playing
+    }
+    /// Fill interleaved stereo.
+    pub fn render(&mut self, out: &mut [f32]) {
+        const BLOCK: usize = 64;
+        for chunk in out.chunks_mut(BLOCK * 2) {
+            let n = chunk.len() / 2;
+            if self.playing {
+                self.at += n as f64 / self.rate as f64 * self.speed;
+                if let Some((a, b)) = self.looped.filter(|l| l.1 > l.0 + 0.05) {
+                    if self.at >= b {
+                        self.voices.iter_mut().for_each(|v| v.end = 0);
+                        self.seek(a);
+                    }
+                }
+                while let Some(h) = self.perf.hits.get(self.next).filter(|h| h.at <= self.at) {
+                    self.count = self.count.wrapping_add(1);
+                    let h = Hit { dur: h.dur / self.speed, ..h.clone() };
+                    if self.voices.len() > 160 {
+                        self.voices.remove(0);
+                    }
+                    self.voices.push(Voice::new(&h, &self.tabs, self.rate, self.count));
+                    self.next += 1;
+                }
+                while let Some(c) = self.perf.clicks.get(self.next_click).filter(|c| c.0 <= self.at) {
+                    if self.metro {
+                        let h = Hit { at: 0.0, dur: 0.03, tick: 0, ticks: 0, key: 37, vel: if c.1 { 1.0 } else { 0.55 }, player: usize::MAX, program: 128 };
+                        self.voices.push(Voice::new(&h, &self.tabs, self.rate, 3));
+                    }
+                    self.next_click += 1;
+                }
+                if self.at > self.perf.len + 2.0 {
+                    self.playing = false;
+                }
+            }
+            let mut dry = [[0.0f32; 2]; BLOCK];
+            let (rate, mix) = (self.rate, &self.mix);
+            self.voices.retain_mut(|v| {
+                let c = mix.get(v.player).copied().unwrap_or(Channel { gain: 1.0, pan: 0.0 });
+                let a = (c.pan + 1.0) * std::f32::consts::FRAC_PI_4;
+                let (l, r) = (a.cos() * c.gain, a.sin() * c.gain);
+                for d in dry.iter_mut().take(n) {
+                    match v.next(rate) {
+                        Some(x) => {
+                            d[0] += x * l;
+                            d[1] += x * r;
+                        }
+                        None => return false,
+                    }
+                }
+                true
+            });
+            for i in 0..n {
+                let send = (dry[i][0] + dry[i][1]) * 0.018;
+                for side in 0..2 {
+                    let mut wet = 0.0;
+                    for (buf, p, lp) in &mut self.combs[side] {
+                        let x = buf[*p];
+                        *lp = x * 0.72 + *lp * 0.28;
+                        buf[*p] = send + *lp * 0.83;
+                        *p = (*p + 1) % buf.len();
+                        wet += x;
+                    }
+                    for (buf, p) in &mut self.alls[side] {
+                        let x = buf[*p];
+                        let y = -wet * 0.5 + x;
+                        buf[*p] = wet + x * 0.5;
+                        *p = (*p + 1) % buf.len();
+                        wet = y;
+                    }
+                    // Soft ceiling, so big tuttis never crackle.
+                    let x = (dry[i][side] * 0.34 + wet) * self.master * 1.4;
+                    chunk[i * 2 + side] = x / (1.0 + x.abs().max(0.6) - 0.6);
+                }
+            }
+        }
+    }
+}
+
+/// Render a whole performance to a stereo 16-bit WAV file.
+pub fn wav(p: Arc<Performance>, mix: Vec<Channel>, master: f32) -> Vec<u8> {
+    let rate = 44100u32;
+    let mut e = Engine::new(rate as f32);
+    let mut t = Tables::new();
+    tables(&p, rate as f32, &mut t);
+    let secs = p.len + 2.0;
+    e.handle(Msg::Mix(mix, master));
+    e.handle(Msg::Load(p, t));
+    e.handle(Msg::Play(0.0));
+    let mut buf = vec![0.0f32; (secs * rate as f64) as usize * 2];
+    e.render(&mut buf);
+    let bytes = (buf.len() * 2) as u32;
+    let mut o = Vec::with_capacity(bytes as usize + 44);
+    o.extend(b"RIFF");
+    o.extend((36 + bytes).to_le_bytes());
+    o.extend(b"WAVEfmt ");
+    o.extend(16u32.to_le_bytes());
+    for v in [1u16, 2] {
+        o.extend(v.to_le_bytes());
+    }
+    o.extend(rate.to_le_bytes());
+    o.extend((rate * 4).to_le_bytes());
+    for v in [4u16, 16] {
+        o.extend(v.to_le_bytes());
+    }
+    o.extend(b"data");
+    o.extend(bytes.to_le_bytes());
+    for x in buf {
+        o.extend(((x.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
+    }
+    o
+}
+
+/// The connection to the sound card. Without one, everything else keeps working.
+pub struct Player {
+    tx: Option<Sender<Msg>>,
+    at: Arc<AtomicU64>,
+    on: Arc<AtomicBool>,
+    rate: f32,
+    tabs: Tables,
+    pub problem: Option<String>,
+    #[cfg(feature = "audio")]
+    _stream: Option<cpal::Stream>,
+}
+impl Player {
+    /// A player that makes no sound, for checks that shouldn't be heard.
+    pub fn silent() -> Player {
+        Player {
+            tx: None,
+            at: Default::default(),
+            on: Default::default(),
+            rate: 44100.0,
+            tabs: Tables::new(),
+            problem: Some("Sound is switched off.".into()),
+            #[cfg(feature = "audio")]
+            _stream: None,
+        }
+    }
+    #[cfg(not(feature = "audio"))]
+    pub fn new() -> Player {
+        Player::silent()
+    }
+    #[cfg(feature = "audio")]
+    pub fn new() -> Player {
+        let mut p = Player::silent();
+        match open(p.at.clone(), p.on.clone()) {
+            Ok((s, tx, rate)) => {
+                p._stream = Some(s);
+                p.tx = Some(tx);
+                p.rate = rate;
+                p.problem = None;
+            }
+            Err(e) => p.problem = Some(format!("No sound output: {e}. Everything else still works; connect a sound device and restart to hear the score.")),
+        }
+        p
+    }
+    pub fn send(&self, m: Msg) {
+        if let Some(t) = &self.tx {
+            let _ = t.send(m);
+        }
+    }
+    pub fn load(&mut self, p: Arc<Performance>) {
+        tables(&p, self.rate, &mut self.tabs);
+        self.send(Msg::Load(p, self.tabs.clone()));
+    }
+    pub fn play(&self, at: f64) {
+        self.at.store(at.to_bits(), Ordering::Relaxed);
+        self.on.store(self.tx.is_some(), Ordering::Relaxed);
+        self.send(Msg::Play(at));
+    }
+    pub fn stop(&self) {
+        self.on.store(false, Ordering::Relaxed);
+        self.send(Msg::Stop);
+    }
+    pub fn playing(&self) -> bool {
+        self.on.load(Ordering::Relaxed)
+    }
+    pub fn at(&self) -> f64 {
+        f64::from_bits(self.at.load(Ordering::Relaxed))
+    }
+}
+
+#[cfg(feature = "audio")]
+fn open(at: Arc<AtomicU64>, on: Arc<AtomicBool>) -> Result<(cpal::Stream, Sender<Msg>, f32), String> {
+    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    let dev = cpal::default_host().default_output_device().ok_or("no output device was found")?;
+    let cfg = dev.default_output_config().map_err(|e| e.to_string())?;
+    if cfg.sample_format() != cpal::SampleFormat::F32 && cfg.sample_format() != cpal::SampleFormat::I16 {
+        return Err("the device uses an unusual sample format".into());
+    }
+    let rate = cfg.sample_rate().0 as f32;
+    let ch = cfg.channels() as usize;
+    let (tx, rx) = channel();
+    let mut run = runner(rate, rx, at, on);
+    let err = |_| {};
+    let stream = if cfg.sample_format() == cpal::SampleFormat::F32 {
+        dev.build_output_stream(&cfg.config(), move |o: &mut [f32], _: &_| run(o.len() / ch, &mut |i, l, r| spread(&mut o[i * ch..(i + 1) * ch], l, r)), err, None)
+    } else {
+        dev.build_output_stream(&cfg.config(), move |o: &mut [i16], _: &_| run(o.len() / ch, &mut |i, l, r| spread(&mut o[i * ch..(i + 1) * ch], (l * 32767.0) as i16, (r * 32767.0) as i16)), err, None)
+    }
+    .map_err(|e| e.to_string())?;
+    stream.play().map_err(|e| e.to_string())?;
+    Ok((stream, tx, rate))
+}
+#[cfg(feature = "audio")]
+fn spread<T: Copy + Default>(o: &mut [T], l: T, r: T) {
+    for (i, x) in o.iter_mut().enumerate() {
+        *x = match i {
+            0 => l,
+            1 => r,
+            _ => T::default(),
+        };
+    }
+}
+#[cfg(feature = "audio")]
+fn runner(rate: f32, rx: Receiver<Msg>, at: Arc<AtomicU64>, on: Arc<AtomicBool>) -> impl FnMut(usize, &mut dyn FnMut(usize, f32, f32)) + Send {
+    let mut e = Engine::new(rate);
+    let mut buf = vec![];
+    move |frames, put| {
+        while let Ok(m) = rx.try_recv() {
+            e.handle(m);
+        }
+        buf.resize(frames * 2, 0.0);
+        let was = e.playing();
+        e.render(&mut buf);
+        if e.playing() {
+            at.store(e.at.to_bits(), Ordering::Relaxed);
+        } else if was {
+            on.store(false, Ordering::Relaxed);
+        }
+        for i in 0..frames {
+            put(i, buf[i * 2], buf[i * 2 + 1]);
+        }
+    }
+}
+#[cfg(not(feature = "audio"))]
+#[allow(dead_code)]
+fn unused() -> (Sender<Msg>, Receiver<Msg>) {
+    channel()
+}

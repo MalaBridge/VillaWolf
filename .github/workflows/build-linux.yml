@@ -1,0 +1,105 @@
+name: Build Linux
+
+# Every push to main is built and checked. Pushing a tag such as v0.1.0 also publishes a release.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check that the tag matches Cargo.toml
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config dpkg-dev libasound2-dev \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev \
+            libgl1-mesa-dev libegl1-mesa-dev \
+            xvfb xauth libgl1-mesa-dri
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: linux-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Package
+        run: |
+          set -eu
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          mkdir -p dist
+          strip -o villawolf-stripped target/release/villawolf
+
+          # .tar.gz: the program and the installer for the user's own menu
+          root=villawolf-linux-x86_64
+          install -Dm755 villawolf-stripped "$root/villawolf"
+          cp -r packaging README.md CREDITS.md "$root/"
+          cp -r assets/fonts/licenses "$root/licenses"
+          tar -czf "dist/$root.tar.gz" "$root"
+
+          # .deb
+          pkg=deb-root
+          install -Dm755 villawolf-stripped $pkg/usr/bin/villawolf
+          install -Dm644 packaging/villawolf.desktop $pkg/usr/share/applications/villawolf.desktop
+          install -Dm644 packaging/villawolf.svg $pkg/usr/share/icons/hicolor/scalable/apps/villawolf.svg
+          install -Dm644 packaging/villawolf-symbolic.svg $pkg/usr/share/icons/hicolor/symbolic/apps/villawolf-symbolic.svg
+          install -Dm644 packaging/villawolf-mime.xml $pkg/usr/share/mime/packages/villawolf.xml
+          install -Dm644 CREDITS.md $pkg/usr/share/doc/villawolf/CREDITS.md
+          install -Dm644 -t $pkg/usr/share/doc/villawolf/licenses assets/fonts/licenses/*
+          mkdir -p debian $pkg/DEBIAN
+          printf 'Source: villawolf\n\nPackage: villawolf\nArchitecture: amd64\n' > debian/control
+          linked=$(dpkg-shlibdeps -O villawolf-stripped | sed -n 's/^shlibs:Depends=//p')
+          # The window libraries are loaded while running, so dpkg-shlibdeps can't see them.
+          cat > $pkg/DEBIAN/control <<EOF
+          Package: villawolf
+          Version: $version
+          Architecture: amd64
+          Maintainer: VillaWolf <noreply@github.com>
+          Section: sound
+          Priority: optional
+          Depends: $linked, libgl1, libegl1, libwayland-client0, libwayland-egl1, libwayland-cursor0, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxrandr2
+          Recommends: xdg-desktop-portal
+          Description: Offline, open music-notation editor
+           Write, play and print sheet music.
+          EOF
+          cat $pkg/DEBIAN/control
+          dpkg-deb --root-owner-group --build $pkg dist/villawolf-linux-x86_64.deb
+
+      - name: Install the packages and open the window
+        run: |
+          set -eu
+          sudo apt-get install -y --no-install-recommends ./dist/villawolf-linux-x86_64.deb
+          HOME=$(mktemp -d) sh villawolf-linux-x86_64/packaging/install.sh
+          LIBGL_ALWAYS_SOFTWARE=1 timeout 120 xvfb-run -a -s "-screen 0 1400x800x24" /usr/bin/villawolf --screenshot window.png
+          test -s window.png
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: villawolf-linux
+          path: |
+            dist/
+            window.png
+
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "VillaWolf $GITHUB_REF_NAME" --generate-notes

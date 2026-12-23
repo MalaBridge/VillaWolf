@@ -1,0 +1,559 @@
+//! The panes beside the page: keypad, inspector, mixer, parts, history and score check.
+
+use crate::app::*;
+use crate::commands::{get, keys_of};
+use crate::draw::Elem;
+use crate::look::{self, bold, chip, mono, narrow, Chip, Icon, Theme};
+use crate::model::Id;
+use crate::model::*;
+use crate::sound::Msg;
+use eframe::egui::{self, *};
+
+/// A ribbon-style button for a command, with its name and shortcut as the tip.
+pub fn button(ui: &mut Ui, app: &App, t: &Theme, id: &str, size: Vec2, label: bool) -> Response {
+    let c = get(id).unwrap_or_else(|| panic!("no command {id}"));
+    let key = keys_of(&app.prefs, c).into_iter().next();
+    let tip = match key {
+        Some(k) => format!("{}   [{k}]", c.name),
+        None => c.name.to_string(),
+    };
+    let icon = if id == "play.toggle" && app.speaker.playing() { Icon::Line("stop") } else { c.icon };
+    chip(ui, t, Chip { icon, label: if label { c.label } else { "" }, name: c.name, tip, on: app.is_on(id), enabled: app.can(id), size })
+}
+
+/// Draw a dock's panes one under another. Returns the id of the first control, for F6.
+pub fn dock(ui: &mut Ui, app: &mut App, t: &Theme, left: bool) -> Option<egui::Id> {
+    let list = if left { app.prefs.left.clone() } else { app.prefs.right.clone() };
+    let mut first = None;
+    ScrollArea::vertical().id_salt(("dock", left)).auto_shrink([false, true]).show(ui, |ui| {
+        for (i, p) in list.iter().enumerate() {
+            let mut r = None;
+            look::pane(t, false).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                r = Some(header(ui, app, t, *p, left, i, list.len()));
+                ui.push_id(p.name(), |ui| match p {
+                    Pane::Keypad => keypad(ui, app, t),
+                    Pane::Inspector => inspector(ui, app, t),
+                    Pane::Mixer => mixer(ui, app, t),
+                    Pane::Parts => parts(ui, app, t),
+                    Pane::History => history(ui, app, t),
+                    Pane::Checks => checks(ui, app, t),
+                });
+            });
+            first = first.or(r);
+        }
+    });
+    first
+}
+fn header(ui: &mut Ui, app: &mut App, t: &Theme, p: Pane, left: bool, i: usize, n: usize) -> egui::Id {
+    ui.horizontal(|ui| {
+        let (r, _) = ui.allocate_exact_size(vec2(6.0, 16.0), Sense::hover());
+        ui.painter().rect_filled(r, 0.0, t.red);
+        ui.label(RichText::new(p.name().to_uppercase()).font(look::poster(13.0)).color(t.text));
+        ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+            let m = ui.menu_button(RichText::new("···").font(bold(14.0)), |ui| {
+                let Prefs { left: l, right: r, .. } = &mut app.prefs;
+                let (here, there) = if left { (l, r) } else { (r, l) };
+                let mut done = false;
+                if i > 0 && ui.button("Move up").clicked() {
+                    here.swap(i, i - 1);
+                    done = true;
+                }
+                if i + 1 < n && ui.button("Move down").clicked() {
+                    here.swap(i, i + 1);
+                    done = true;
+                }
+                if ui.button(if left { "Move to the right side" } else { "Move to the left side" }).clicked() {
+                    there.push(here.remove(i));
+                    done = true;
+                }
+                if ui.button("Close this pane").clicked() {
+                    here.remove(i);
+                    done = true;
+                }
+                if done {
+                    app.prefs.save();
+                    ui.close_menu();
+                }
+            });
+            let name = format!("{} pane options", p.name());
+            m.response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &name));
+            m.response.id
+        })
+        .inner
+    })
+    .inner
+}
+
+fn grid(ui: &mut Ui, app: &mut App, t: &Theme, cols: usize, h: f32, ids: &[&'static str]) {
+    let gap = 3.0;
+    let w = ((ui.available_width() - gap * (cols - 1) as f32) / cols as f32).floor();
+    ui.spacing_mut().item_spacing = vec2(gap, gap);
+    for row in ids.chunks(cols) {
+        ui.horizontal(|ui| {
+            for id in row {
+                let at = ui.cursor().min;
+                ui.painter().rect_filled(Rect::from_min_size(at, vec2(w, h)), 0.0, t.raised);
+                if button(ui, app, t, id, vec2(w, h), false).clicked() {
+                    app.run(get(id).unwrap().id);
+                }
+            }
+        });
+    }
+}
+fn keypad(ui: &mut Ui, app: &mut App, t: &Theme) {
+    ui.horizontal(|ui| {
+        for (i, n) in ["Notes", "Marks", "Guitar"].iter().enumerate() {
+            let r = chip(ui, t, Chip { icon: Icon::None, label: n, name: &format!("{n} keypad"), tip: String::new(), on: app.keypad_page == i, enabled: true, size: vec2(44.0, 22.0) });
+            if r.clicked() {
+                app.keypad_page = i;
+            }
+        }
+    });
+    ui.add_space(2.0);
+    match app.keypad_page {
+        0 => {
+            grid(ui, app, t, 4, 32.0, &["dur.0", "dur.1", "dur.2", "dur.3", "dur.4", "dur.5", "dur.6", "dur.dot"]);
+            ui.add_space(3.0);
+            grid(ui, app, t, 4, 30.0, &["write.rest", "note.tie", "tup.3", "grace.1"]);
+            ui.add_space(3.0);
+            grid(ui, app, t, 5, 30.0, &["acc.-2", "acc.-1", "acc.0", "acc.1", "acc.2"]);
+            ui.add_space(3.0);
+            grid(ui, app, t, 4, 28.0, &["art.0", "art.1", "art.2", "art.3"]);
+            ui.add_space(3.0);
+            look::caption(ui, t, "Voice");
+            grid(ui, app, t, 4, 26.0, &["voice.0", "voice.1", "voice.2", "voice.3"]);
+        }
+        1 => {
+            grid(ui, app, t, 4, 30.0, &["art.0", "art.1", "art.2", "art.3", "art.4", "art.5", "art.6", "art.7", "art.8", "art.9", "art.15", "art.17"]);
+            ui.add_space(3.0);
+            grid(ui, app, t, 4, 30.0, &["art.10", "art.11", "art.12", "art.13", "trem.1", "trem.2", "trem.3", "mark.arpeggio"]);
+            ui.add_space(3.0);
+            grid(ui, app, t, 4, 30.0, &["dyn.pp", "dyn.p", "dyn.mp", "dyn.mf", "dyn.f", "dyn.ff", "span.1", "span.2"]);
+        }
+        _ => {
+            grid(ui, app, t, 3, 30.0, &["gtr.bend.1", "gtr.bend.2", "gtr.slide", "span.13", "span.14", "art.8"]);
+            ui.add_space(3.0);
+            grid(ui, app, t, 2, 30.0, &["gtr.string.up", "gtr.string.down", "type.chord", "type.diagram"]);
+            ui.add_space(3.0);
+            ui.label(RichText::new("With the caret on tablature, digits write frets and the up and down keys choose the string. Shift and a digit sets the note value.").font(narrow(13.0)).color(t.dim));
+        }
+    }
+}
+
+/// Text beside a control, in one column.
+fn row<R>(ui: &mut Ui, t: &Theme, name: &str, f: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.horizontal(|ui| {
+        let (r, _) = ui.allocate_exact_size(vec2(78.0, 22.0), Sense::hover());
+        ui.painter().text(r.left_center(), Align2::LEFT_CENTER, name, narrow(14.0), t.dim);
+        f(ui)
+    })
+    .inner
+}
+/// A number that announces what it is.
+pub fn number(ui: &mut Ui, name: &str, v: &mut f32, range: std::ops::RangeInclusive<f32>, speed: f32, unit: &str) -> bool {
+    let r = ui.add(DragValue::new(v).range(range).speed(speed).custom_formatter(|n, _| format!("{}", (n * 100.0).round() / 100.0 + 0.0)).suffix(unit));
+    r.widget_info(|| WidgetInfo::labeled(WidgetType::DragValue, true, name));
+    r.changed()
+}
+
+fn inspector(ui: &mut Ui, app: &mut App, t: &Theme) {
+    if app.score.is_none() {
+        ui.label(RichText::new("Open a score to see its details here.").color(t.dim));
+        return;
+    }
+    ui.add(Label::new(RichText::new(app.describe()).font(bold(15.0)).color(t.text)).wrap());
+    let one = match &app.sel {
+        Sel::Items(v) => v.first().copied(),
+        _ => None,
+    };
+    match one {
+        Some(Elem::Note { .. } | Elem::Rest { .. }) => note_details(ui, app, t),
+        Some(e @ (Elem::Mark { .. } | Elem::Span { .. } | Elem::Tempo { .. } | Elem::Rehearsal { .. })) => mark_details(ui, app, t, e),
+        Some(e @ (Elem::Lyric { .. } | Elem::Meta(_) | Elem::Key { .. } | Elem::Time { .. } | Elem::Name { .. })) => {
+            if ui.button("Change…").clicked() {
+                app.retype(e);
+            }
+        }
+        _ if matches!(app.sel, Sel::Range(_)) => passage(ui, app, t),
+        _ if app.caret.is_some() => {
+            let p = &app.pen;
+            ui.label(RichText::new(format!("Next: {}, voice {}", p.dur.name(), p.voice + 1)).color(t.dim));
+            ui.label(RichText::new("Letters write notes. Shift and a letter adds to the chord. Escape stops.").font(narrow(13.5)).color(t.dim));
+        }
+        _ => {
+            let s = app.s();
+            let l = s.players.len();
+            ui.label(RichText::new(format!("{} bars, {} player{}, {} notes", s.bars.len(), l, if l == 1 { "" } else { "s" }, s.note_count())).color(t.dim));
+            ui.label(RichText::new("Click a note, a word or a bar. Its settings appear here.").font(narrow(13.5)).color(t.dim));
+        }
+    }
+}
+fn note_details(ui: &mut Ui, app: &mut App, t: &Theme) {
+    let Some(x) = app.first_target() else { return };
+    let s = app.s();
+    let Some(e) = s.find_event(x.0, x.1, x.2, x.3).map(|e| e.1.clone()) else { return };
+    let n = match &app.sel {
+        Sel::Items(v) => match v[0] {
+            Elem::Note { n, .. } => n,
+            _ => 0,
+        },
+        _ => 0,
+    };
+    let note = e.notes.get(n).cloned();
+    if let Some(nt) = &note {
+        let (d, c, _) = s.shift_at(x.0, x.1);
+        if (d, c) != (0, 0) {
+            ui.label(RichText::new(format!("Sounds as {}", nt.pitch.name())).color(t.dim));
+        }
+        let ins = s.instr_at(x.0, x.1);
+        let m = nt.pitch.midi();
+        if ins.program < 128 && (m < ins.lo as i32 || m > ins.hi as i32) {
+            ui.label(RichText::new(format!("Outside the usual range of {}", ins.name)).color(t.ochre));
+        }
+        row(ui, t, "Notehead", |ui| {
+            let now = Head::ALL.iter().find(|h| h.0 == nt.head).unwrap().1;
+            ComboBox::from_id_salt("head").selected_text(now).width(110.0).show_ui(ui, |ui| {
+                for (h, name) in Head::ALL {
+                    if ui.selectable_label(h == nt.head, name).clicked() {
+                        app.head(h);
+                    }
+                }
+            });
+        });
+        row(ui, t, "Accidental", |ui| {
+            let names = [(AccMode::Auto, "Automatic"), (AccMode::Show, "Always show"), (AccMode::Paren, "In brackets"), (AccMode::Hide, "Hidden")];
+            let now = names.iter().find(|h| h.0 == nt.acc).unwrap().1;
+            ComboBox::from_id_salt("acc").selected_text(now).width(110.0).show_ui(ui, |ui| {
+                for (h, name) in names {
+                    if ui.selectable_label(h == nt.acc, name).clicked() {
+                        app.heads("Accidental", |n| n.acc = h);
+                    }
+                }
+            });
+        });
+    }
+    if !e.is_rest() {
+        row(ui, t, "Stem", |ui| {
+            for (v, name) in [(0, "Auto"), (1, "Up"), (-1, "Down")] {
+                if ui.selectable_label(e.stem == v, name).clicked() {
+                    app.each("Stem direction", |e, _| e.stem = v);
+                }
+            }
+        });
+        row(ui, t, "Tremolo", |ui| {
+            for v in 0..4u8 {
+                if ui.selectable_label(e.trem == v, if v == 0 { "None".into() } else { v.to_string() }).clicked() {
+                    app.each("Tremolo", |e, _| e.trem = if e.is_rest() { 0 } else { v });
+                }
+            }
+        });
+    }
+    row(ui, t, "Colour", |ui| {
+        let mut c = e.color.unwrap_or([0x14, 0x11, 0x0F]);
+        let r = ui.color_edit_button_srgb(&mut c);
+        r.widget_info(|| WidgetInfo::labeled(WidgetType::ColorButton, true, "Note colour"));
+        if r.changed() {
+            paint_notes(app, Some(c));
+        }
+        if e.color.is_some() && ui.button("Reset").clicked() {
+            paint_notes(app, None);
+        }
+    });
+    let (mut dx, mut dy) = (e.dx, e.dy);
+    let mut moved = row(ui, t, "Shift across", |ui| number(ui, "Shift across, in staff spaces", &mut dx, -20.0..=20.0, 0.05, " sp"));
+    if e.is_rest() {
+        moved |= row(ui, t, "Shift up", |ui| {
+            let mut up = -dy;
+            let r = number(ui, "Shift up, in staff spaces", &mut up, -20.0..=20.0, 0.05, " sp");
+            dy = -up;
+            r
+        });
+    }
+    if moved {
+        app.edit_smooth("Move by hand", |s| {
+            if let Some(e) = s.event_mut(x.0, x.1, x.2, x.3) {
+                (e.dx, e.dy) = (dx, dy);
+            }
+        });
+    }
+    ui.horizontal(|ui| {
+        let (mut cue, mut hid) = (e.cue, e.hidden);
+        if ui.checkbox(&mut cue, "Cue size").changed() {
+            app.each("Cue size", |e, _| e.cue = cue);
+        }
+        if ui.checkbox(&mut hid, "Hidden").changed() {
+            app.each("Hide or show", |e, _| e.hidden = hid);
+        }
+    });
+    if let (Some(nt), true) = (note, app.s().staves.iter().any(|q| q.kind == StaffKind::Tab && q.player == app.s().staves[x.0].player)) {
+        let tuning = app.tuning_for(x.0);
+        let f = crate::staffdraw::tab_frets(&e.notes, &tuning).into_iter().find(|f| f.0 == n);
+        if let Some((_, st, fr)) = f {
+            row(ui, t, "Fingerboard", |ui| {
+                ui.label(format!("string {}, fret {fr}{}", st + 1, if nt.string.is_none() { " (chosen for you)" } else { "" }));
+            });
+        }
+    }
+}
+fn paint_notes(app: &mut App, c: Option<[u8; 3]>) {
+    let ts = app.targets();
+    app.edit_smooth("Note colour", |s| {
+        for x in ts {
+            if let Some(e) = s.event_mut(x.0, x.1, x.2, x.3) {
+                e.color = c;
+            }
+        }
+    });
+}
+fn mark_details(ui: &mut Ui, app: &mut App, t: &Theme, e: Elem) {
+    if !matches!(e, Elem::Span { .. }) && ui.button("Change the words…").clicked() {
+        return app.retype(e);
+    }
+    let s = app.s();
+    let at = match e {
+        Elem::Mark { staff, bar, id } => s.cell(staff, bar).marks.iter().find(|m| m.id == id).map(|m| (m.dx, m.dy)),
+        Elem::Span { id } => s.spans.iter().find(|m| m.id == id).map(|m| (m.dx, m.dy)),
+        Elem::Tempo { bar, id } => s.bars[bar].tempos.iter().find(|m| m.id == id).map(|m| (m.dx, m.dy)),
+        Elem::Rehearsal { bar } => s.bars[bar].rehearsal.as_ref().map(|m| (m.dx, m.dy)),
+        _ => None,
+    };
+    let Some((dx, dy)) = at else { return };
+    let (mut nx, mut up) = (dx, -dy);
+    let a = row(ui, t, "Shift across", |ui| number(ui, "Shift across, in staff spaces", &mut nx, -40.0..=40.0, 0.05, " sp"));
+    let b = row(ui, t, "Shift up", |ui| number(ui, "Shift up, in staff spaces", &mut up, -40.0..=40.0, 0.05, " sp"));
+    if a || b {
+        app.shift_items(nx - dx, -up - dy);
+    }
+    if let Elem::Span { id } = e {
+        let side = app.s().spans.iter().find(|x| x.id == id).map_or(0, |x| x.side);
+        row(ui, t, "Side", |ui| {
+            for (v, name) in [(0, "Auto"), (1, "Above"), (-1, "Below")] {
+                if ui.selectable_label(side == v, name).clicked() {
+                    app.edit("Line side", |s| s.spans.iter_mut().filter(|x| x.id == id).for_each(|x| x.side = v));
+                }
+            }
+        });
+    }
+    if (dx, dy) != (0.0, 0.0) && ui.button("Put back").clicked() {
+        app.reset_position();
+    }
+    ui.label(RichText::new("Your shift stays with the mark when the music around it changes.").font(narrow(13.0)).color(t.dim));
+}
+fn passage(ui: &mut Ui, app: &mut App, t: &Theme) {
+    let Some((a, b)) = app.bar_range() else { return };
+    let mut st = app.s().bars[a].stretch;
+    if row(ui, t, "Bar width", |ui| number(ui, "Bar width factor", &mut st, 0.4..=4.0, 0.01, " ×")) {
+        app.edit_smooth("Bar width", |s| (a..=b).for_each(|i| s.bar_mut(i).stretch = st));
+    }
+    let n = app.targets().len();
+    ui.label(RichText::new(format!("{n} notes and rests")).color(t.dim));
+    ui.horizontal_wrapped(|ui| {
+        for id in ["edit.copy", "edit.repeat", "pitch.transpose", "play.loop", "players.ossia"] {
+            if button(ui, app, t, id, vec2(26.0, 24.0), true).clicked() {
+                app.run(get(id).unwrap().id);
+            }
+        }
+    });
+    // Repeat ends say how often.
+    let reps = app.s().bars[b].repeat_end;
+    if reps > 0 {
+        let mut v = reps as f32;
+        if row(ui, t, "Play", |ui| number(ui, "Times played", &mut v, 2.0..=20.0, 0.05, " times")) {
+            app.edit_smooth("Times played", |s| s.bar_mut(b).repeat_end = v.round() as u8);
+        }
+    }
+}
+
+fn mixer(ui: &mut Ui, app: &mut App, t: &Theme) {
+    let r = row(ui, t, "Everything", |ui| ui.add(Slider::new(&mut app.prefs.volume, 0.0..=1.0).show_value(false)));
+    r.widget_info(|| WidgetInfo::slider(true, app.prefs.volume as f64, "Overall volume"));
+    if r.changed() && app.score.is_some() {
+        app.send_mix();
+    }
+    if r.drag_stopped() {
+        app.prefs.save();
+    }
+    if app.score.is_none() {
+        return;
+    }
+    for p in app.s().players.clone() {
+        ui.push_id(p.id, |ui| {
+            ui.separator();
+            ui.horizontal(|ui| {
+                let w = ui.available_width() - 62.0;
+                ui.allocate_ui_with_layout(vec2(w, 20.0), egui::Layout::left_to_right(Align::Center), |ui| {
+                    ui.set_min_width(w);
+                    ui.add(Label::new(RichText::new(crate::staffdraw::pretty(&p.instr.name)).font(bold(14.0))).truncate());
+                });
+                for (on, l, name) in [(p.mute, "M", "Mute"), (p.solo, "S", "Solo")] {
+                    let r = chip(ui, t, Chip { icon: Icon::None, label: l, name: &format!("{name} {}", p.instr.name), tip: name.into(), on, enabled: true, size: vec2(24.0, 20.0) });
+                    if r.clicked() {
+                        change(app, p.id, name, |q| if l == "M" { q.mute = !on } else { q.solo = !on });
+                    }
+                }
+            });
+            let now = SOUNDS.iter().find(|x| x.0 == p.instr.program).map_or("Other", |x| x.1);
+            ComboBox::from_id_salt("sound").selected_text(now).width(ui.available_width() - 8.0).show_ui(ui, |ui| {
+                for (g, name) in SOUNDS.iter().filter(|x| (x.0 == 128) == (p.instr.program == 128)) {
+                    if ui.selectable_label(*g == p.instr.program, *name).clicked() {
+                        change(app, p.id, "Sound", |q| q.instr.program = *g);
+                        app.speaker.send(Msg::Tap(crate::perform::Hit { at: 0.0, dur: 0.6, tick: 0, ticks: Q, key: ((p.instr.lo as u16 + p.instr.hi as u16) / 2) as u8, vel: 0.7, player: 0, program: *g }));
+                    }
+                }
+            });
+            let (mut v, mut pan) = (p.volume, p.pan);
+            let a = row(ui, t, "Volume", |ui| ui.add(Slider::new(&mut v, 0.0..=1.5).show_value(false)));
+            a.widget_info(|| WidgetInfo::slider(true, v as f64, format!("Volume of {}", p.instr.name)));
+            let b = row(ui, t, "Left–right", |ui| ui.add(Slider::new(&mut pan, -1.0..=1.0).show_value(false)));
+            b.widget_info(|| WidgetInfo::slider(true, pan as f64, format!("Stereo place of {}", p.instr.name)));
+            if a.changed() || b.changed() {
+                let id = p.id;
+                app.edit_smooth("Mixer", |s| {
+                    if let Some(q) = s.players.iter_mut().find(|q| q.id == id) {
+                        (q.volume, q.pan) = (v, if pan.abs() < 0.05 { 0.0 } else { pan });
+                    }
+                });
+                app.send_mix();
+            }
+        });
+    }
+}
+fn change(app: &mut App, id: Id, label: &str, f: impl FnOnce(&mut Player)) {
+    app.edit(label, |s| s.players.iter_mut().filter(|q| q.id == id).take(1).for_each(f_once(f)));
+    app.send_mix();
+}
+fn f_once<T>(f: impl FnOnce(&mut T)) -> impl FnMut(&mut T) {
+    let mut f = Some(f);
+    move |x| {
+        if let Some(f) = f.take() {
+            f(x)
+        }
+    }
+}
+
+fn parts(ui: &mut Ui, app: &mut App, t: &Theme) {
+    if app.score.is_none() {
+        return;
+    }
+    let w = ui.available_width();
+    if ui.add_sized([w, 24.0], SelectableLabel::new(app.showing == Showing::Full, "Full score")).clicked() {
+        app.show(Showing::Full);
+    }
+    let list = app.s().parts.clone();
+    for p in &list {
+        ui.push_id(p.id, |ui| {
+            ui.horizontal(|ui| {
+                let on = app.showing == Showing::Part(p.id);
+                if ui.add_sized([w - 30.0, 24.0], SelectableLabel::new(on, &p.name)).clicked() {
+                    app.show(Showing::Part(p.id));
+                }
+                ui.menu_button("···", |ui| {
+                    let mut name = p.name.clone();
+                    let r = ui.add(TextEdit::singleline(&mut name).desired_width(140.0));
+                    r.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, "Part name"));
+                    if r.changed() {
+                        let id = p.id;
+                        app.edit_smooth("Rename part", |s| s.parts.iter_mut().filter(|x| x.id == id).for_each(|x| x.name = name.clone()));
+                    }
+                    ui.label("Players in this part");
+                    for q in app.s().players.clone() {
+                        let mut on = p.players.contains(&q.id);
+                        if ui.checkbox(&mut on, &q.instr.name).changed() && (on || p.players.len() > 1) {
+                            let id = p.id;
+                            app.edit("Players in part", |s| {
+                                for x in s.parts.iter_mut().filter(|x| x.id == id) {
+                                    x.players.retain(|i| *i != q.id);
+                                    if on {
+                                        x.players.push(q.id);
+                                    }
+                                }
+                            });
+                        }
+                    }
+                    if ui.button("Remove this part").clicked() {
+                        let id = p.id;
+                        app.show(Showing::Full);
+                        app.edit("Remove part", |s| s.parts.retain(|x| x.id != id));
+                        ui.close_menu();
+                    }
+                });
+            });
+        });
+    }
+    if list.is_empty() {
+        ui.label(RichText::new("A part shows one player's music on its own pages. Change a note anywhere and both follow.").font(narrow(13.5)).color(t.dim));
+    }
+    if ui.button("Make a part for every player").clicked() {
+        app.run("parts.make");
+    }
+}
+
+fn history(ui: &mut Ui, app: &mut App, t: &Theme) {
+    if app.score.is_none() {
+        return;
+    }
+    let mut go: i64 = 0;
+    ScrollArea::vertical().id_salt("history").max_height(260.0).stick_to_bottom(true).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let n = app.undo.len();
+        if ui.selectable_label(n == 0, "Opened").clicked() {
+            go = -(n as i64);
+        }
+        for (i, (l, _)) in app.undo.iter().enumerate() {
+            if ui.push_id(i, |ui| ui.selectable_label(i + 1 == n, l)).inner.clicked() {
+                go = i as i64 + 1 - n as i64;
+            }
+        }
+        for (i, (l, _)) in app.redo.iter().rev().enumerate() {
+            if ui.push_id(("redo", i), |ui| ui.selectable_label(false, RichText::new(l).color(t.dim).italics())).inner.clicked() {
+                go = i as i64 + 1;
+            }
+        }
+    });
+    for _ in 0..go.unsigned_abs() {
+        if go < 0 {
+            app.undo()
+        } else {
+            app.redo()
+        }
+    }
+    if go.unsigned_abs() > 1 {
+        app.toasts.clear();
+        app.say(&format!("Moved {} steps through the history", go.abs()));
+    }
+}
+
+fn checks(ui: &mut Ui, app: &mut App, t: &Theme) {
+    if app.score.is_none() {
+        return;
+    }
+    app.run_checks();
+    if app.checks.is_empty() {
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+            look::paint_icon(ui, Icon::Line("check"), r, t.text);
+            ui.label("Nothing to query.");
+        });
+        return;
+    }
+    ui.label(RichText::new(format!("{} to look at. These are suggestions; nothing is changed for you.", app.checks.len())).font(narrow(13.0)).color(t.dim));
+    let mut to = None;
+    ScrollArea::vertical().id_salt("checks").max_height(280.0).show(ui, |ui| {
+        for (i, (l, e, bad)) in app.checks.iter().enumerate().take(200) {
+            ui.push_id(i, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(if *bad { "!" } else { "?" }).font(mono(14.0)).color(if *bad { t.red } else { t.ochre }));
+                    if ui.add(Button::new(RichText::new(l).font(narrow(13.5))).wrap().frame(false)).clicked() {
+                        to = Some(*e);
+                    }
+                });
+            });
+        }
+    });
+    if let Some(e) = to {
+        app.caret = None;
+        app.select(Sel::Items(vec![e]));
+        app.reveal = true;
+    }
+}

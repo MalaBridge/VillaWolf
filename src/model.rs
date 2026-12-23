@@ -1,0 +1,1146 @@
+//! The notation model. Everything the user writes lives in a [`Score`]; pages, sound and
+//! exports are all derived from it. Pitches are stored as *sounding* pitch, and transposing
+//! instruments are shifted only when drawn. Cells and bars are reference counted, so an undo
+//! snapshot costs a few pointer copies, not a copy of the music.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
+/// Ticks per quarter note: divisible by 3, 5, 7, 9, 11 and 13 so those tuplets are exact.
+pub const Q: i64 = 1_441_440;
+pub type Tick = i64;
+pub type Id = u64;
+
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+pub fn new_id() -> Id {
+    NEXT_ID.fetch_add(1, Ordering::Relaxed)
+}
+pub fn reserve_ids(max: Id) {
+    NEXT_ID.fetch_max(max + 1, Ordering::Relaxed);
+}
+
+fn is_def<T: Default + PartialEq>(t: &T) -> bool {
+    *t == T::default()
+}
+fn one() -> f32 {
+    1.0
+}
+fn is_one(v: &f32) -> bool {
+    *v == 1.0
+}
+
+// ---------------------------------------------------------------- pitch
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub struct Pitch {
+    /// 0 = C … 6 = B
+    pub step: i8,
+    pub alter: i8,
+    /// Scientific octave, 4 holds middle C.
+    pub octave: i8,
+}
+pub const STEP_SEMI: [i32; 7] = [0, 2, 4, 5, 7, 9, 11];
+pub const STEP_NAMES: [&str; 7] = ["C", "D", "E", "F", "G", "A", "B"];
+/// Order in which sharps enter a key signature, as steps.
+pub const SHARP_ORDER: [i8; 7] = [3, 0, 4, 1, 5, 2, 6];
+
+impl Pitch {
+    pub fn new(step: i8, alter: i8, octave: i8) -> Self {
+        Pitch { step, alter, octave }
+    }
+    pub fn midi(&self) -> i32 {
+        (self.octave as i32 + 1) * 12 + STEP_SEMI[self.step as usize] + self.alter as i32
+    }
+    pub fn diatonic(&self) -> i32 {
+        self.octave as i32 * 7 + self.step as i32
+    }
+    pub fn from_diatonic(d: i32, alter: i8) -> Self {
+        Pitch { step: d.rem_euclid(7) as i8, octave: d.div_euclid(7) as i8, alter }
+    }
+    /// Spell a MIDI number for a key: its own notes, then the chromatic ones nearest to it on
+    /// the circle of fifths, so D minor gets C# and E minor gets D#.
+    pub fn from_midi(m: i32, fifths: i8) -> Self {
+        let p = (fifths as i32 - 3..=fifths as i32 + 8).find(|p| (p * 7 - m).rem_euclid(12) == 0).unwrap();
+        Self::on_fifths(m, p)
+    }
+    /// Chromatic motion: sharps on the way up, flats on the way down.
+    pub fn from_midi_dir(m: i32, up: bool) -> Self {
+        let r = if up { -1..=10 } else { -6..=5 };
+        Self::on_fifths(m, r.into_iter().find(|p| (p * 7 - m).rem_euclid(12) == 0).unwrap())
+    }
+    /// `p` counts fifths from C: -1 F, 0 C, 1 G …
+    fn on_fifths(m: i32, p: i32) -> Self {
+        let step = (p * 4).rem_euclid(7);
+        let alter = (p + 1).div_euclid(7);
+        let octave = (m - alter - STEP_SEMI[step as usize]).div_euclid(12) - 1;
+        Pitch { step: step as i8, alter: alter as i8, octave: octave as i8 }
+    }
+    /// Move by `d` staff steps and `c` semitones, respelling when it would need a triple accidental.
+    pub fn transpose(&self, d: i32, c: i32) -> Self {
+        let target = self.midi() + c;
+        let p = Pitch::from_diatonic(self.diatonic() + d, 0);
+        let alt = target - p.midi();
+        if alt.abs() <= 2 {
+            Pitch { alter: alt as i8, ..p }
+        } else {
+            Pitch::from_midi(target, 0)
+        }
+    }
+    pub fn name(&self) -> String {
+        let a = match self.alter {
+            -2 => "bb",
+            -1 => "b",
+            1 => "#",
+            2 => "x",
+            _ => "",
+        };
+        format!("{}{}{}", STEP_NAMES[self.step as usize], a, self.octave)
+    }
+}
+
+/// The accidental a key signature gives a step.
+pub fn key_alter(fifths: i8, step: i8) -> i8 {
+    if fifths > 0 {
+        SHARP_ORDER[..fifths.min(7) as usize].contains(&step) as i8
+    } else if fifths < 0 {
+        -(SHARP_ORDER[(7 + fifths.max(-7)) as usize..].contains(&step) as i8)
+    } else {
+        0
+    }
+}
+pub fn key_name(f: i8) -> String {
+    const MAJ: [&str; 15] = ["Cb", "Gb", "Db", "Ab", "Eb", "Bb", "F", "C", "G", "D", "A", "E", "B", "F#", "C#"];
+    const MIN: [&str; 15] = ["Ab", "Eb", "Bb", "F", "C", "G", "D", "A", "E", "B", "F#", "C#", "G#", "D#", "A#"];
+    let i = (f + 7).clamp(0, 14) as usize;
+    format!("{} major / {} minor", MAJ[i], MIN[i])
+}
+
+// ---------------------------------------------------------------- rhythm
+
+/// A written note value. `base`: -1 breve, 0 whole, 1 half, 2 quarter … 7 = 128th.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub struct Dur {
+    pub base: i8,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub dots: u8,
+}
+impl Dur {
+    pub const fn new(base: i8, dots: u8) -> Self {
+        Dur { base, dots }
+    }
+    pub fn ticks(&self) -> Tick {
+        let b = if self.base < 0 { 8 * Q } else { (4 * Q) >> self.base };
+        let mut t = b;
+        let mut h = b;
+        for _ in 0..self.dots {
+            h /= 2;
+            t += h;
+        }
+        t
+    }
+    pub fn name(&self) -> String {
+        let n = ["breve", "whole", "half", "quarter", "eighth", "16th", "32nd", "64th", "128th"][(self.base + 1).clamp(0, 8) as usize];
+        match self.dots {
+            0 => n.into(),
+            1 => format!("dotted {n}"),
+            _ => format!("double-dotted {n}"),
+        }
+    }
+}
+
+/// Membership of a tuplet: `n` notes of `base` in the time of `m`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub struct Tup {
+    pub id: Id,
+    pub n: u16,
+    pub m: u16,
+    pub base: i8,
+}
+impl Tup {
+    pub fn total(&self) -> Tick {
+        Dur::new(self.base, 0).ticks() * self.m as i64
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub struct TimeSig {
+    pub num: u8,
+    pub den: u8,
+    /// Draw as the C / cut-C symbol.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub symbol: bool,
+}
+impl TimeSig {
+    pub fn new(num: u8, den: u8) -> Self {
+        TimeSig { num, den, symbol: false }
+    }
+    pub fn ticks(&self) -> Tick {
+        4 * Q / self.den as i64 * self.num as i64
+    }
+    pub fn compound(&self) -> bool {
+        self.num % 3 == 0 && self.num > 3 && self.den >= 8
+    }
+    /// The felt beat, used by beaming, rests, the metronome and caret movement.
+    pub fn beat(&self) -> Tick {
+        let u = 4 * Q / self.den as i64;
+        if self.compound() {
+            u * 3
+        } else {
+            u
+        }
+    }
+}
+
+// ---------------------------------------------------------------- notes
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
+pub enum AccMode {
+    #[default]
+    Auto,
+    Show,
+    Hide,
+    Paren,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
+pub enum Head {
+    #[default]
+    Normal,
+    Cross,
+    Diamond,
+    Slash,
+    Triangle,
+    CircleX,
+    Headless,
+}
+impl Head {
+    pub const ALL: [(Head, &'static str); 7] = [
+        (Head::Normal, "Round"),
+        (Head::Cross, "Cross"),
+        (Head::Diamond, "Diamond"),
+        (Head::Slash, "Slash"),
+        (Head::Triangle, "Triangle"),
+        (Head::CircleX, "Circled cross"),
+        (Head::Headless, "No head"),
+    ];
+}
+
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Note {
+    pub pitch: Pitch,
+    /// Tied to the same pitch in the next event of the voice.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub tie: bool,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub acc: AccMode,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub head: Head,
+    /// Tablature string, 0 = highest. None lets VillaWolf choose.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub string: Option<u8>,
+    /// Guitar bend, in semitones.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub bend: u8,
+    /// Slide into the next note.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub slide: bool,
+}
+impl Note {
+    pub fn new(pitch: Pitch) -> Self {
+        Note { pitch, tie: false, acc: AccMode::Auto, head: Head::Normal, string: None, bend: 0, slide: false }
+    }
+}
+
+/// Articulation bits.
+pub mod art {
+    pub const STACCATO: u32 = 1;
+    pub const TENUTO: u32 = 2;
+    pub const ACCENT: u32 = 4;
+    pub const MARCATO: u32 = 8;
+    pub const STACCATISSIMO: u32 = 16;
+    pub const FERMATA: u32 = 32;
+    pub const UPBOW: u32 = 64;
+    pub const DOWNBOW: u32 = 128;
+    pub const HARMONIC: u32 = 256;
+    pub const PIZZ_LH: u32 = 512;
+    pub const TRILL: u32 = 1 << 10;
+    pub const MORDENT: u32 = 1 << 11;
+    pub const PRALL: u32 = 1 << 12;
+    pub const TURN: u32 = 1 << 13;
+    pub const TURN_INV: u32 = 1 << 14;
+    pub const BREATH: u32 = 1 << 15;
+    pub const CAESURA: u32 = 1 << 16;
+    pub const SNAP: u32 = 1 << 17;
+    /// (bit, name, MusicXML element)
+    pub const ALL: [(u32, &str, &str); 18] = [
+        (STACCATO, "Staccato", "staccato"),
+        (TENUTO, "Tenuto", "tenuto"),
+        (ACCENT, "Accent", "accent"),
+        (MARCATO, "Marcato", "strong-accent"),
+        (STACCATISSIMO, "Staccatissimo", "staccatissimo"),
+        (FERMATA, "Fermata", "fermata"),
+        (UPBOW, "Up bow", "up-bow"),
+        (DOWNBOW, "Down bow", "down-bow"),
+        (HARMONIC, "Harmonic", "harmonic"),
+        (PIZZ_LH, "Left-hand pizzicato", "stopped"),
+        (TRILL, "Trill", "trill-mark"),
+        (MORDENT, "Mordent", "mordent"),
+        (PRALL, "Short trill", "inverted-mordent"),
+        (TURN, "Turn", "turn"),
+        (TURN_INV, "Inverted turn", "inverted-turn"),
+        (BREATH, "Breath mark", "breath-mark"),
+        (CAESURA, "Caesura", "caesura"),
+        (SNAP, "Snap pizzicato", "snap-pizzicato"),
+    ];
+}
+
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Lyric {
+    pub text: String,
+    /// The word goes on in the next syllable.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub hyphen: bool,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub verse: u8,
+}
+
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Grace {
+    pub notes: Vec<Note>,
+    pub dur: Dur,
+    /// Slashed (acciaccatura).
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub slash: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
+pub enum BeamMode {
+    #[default]
+    Auto,
+    /// Start a new beam here.
+    Break,
+    /// Join to the previous note.
+    Join,
+    /// Never beam.
+    None,
+}
+
+/// One chord or rest (a rest has no notes).
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Event {
+    pub id: Id,
+    pub dur: Dur,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub tup: Option<Tup>,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub notes: Vec<Note>,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub art: u32,
+    /// Tremolo strokes through the stem.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub trem: u8,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub arpeggio: bool,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub grace: Vec<Grace>,
+    /// 1 up, -1 down, 0 automatic.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub stem: i8,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub beam: BeamMode,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub lyrics: Vec<Lyric>,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub finger: String,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub cue: bool,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub hidden: bool,
+    /// Manual shift in staff spaces.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub dx: f32,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub dy: f32,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub color: Option<[u8; 3]>,
+}
+impl Event {
+    pub fn new(dur: Dur, notes: Vec<Note>) -> Self {
+        Event {
+            id: new_id(),
+            dur,
+            tup: None,
+            notes,
+            art: 0,
+            trem: 0,
+            arpeggio: false,
+            grace: vec![],
+            stem: 0,
+            beam: BeamMode::Auto,
+            lyrics: vec![],
+            finger: String::new(),
+            cue: false,
+            hidden: false,
+            dx: 0.0,
+            dy: 0.0,
+            color: None,
+        }
+    }
+    pub fn rest(dur: Dur) -> Self {
+        Event::new(dur, vec![])
+    }
+    pub fn is_rest(&self) -> bool {
+        self.notes.is_empty()
+    }
+    /// Length in real time, tuplets included.
+    pub fn ticks(&self) -> Tick {
+        let t = self.dur.ticks();
+        match self.tup {
+            Some(u) => t * u.m as i64 / u.n as i64,
+            None => t,
+        }
+    }
+}
+
+// ---------------------------------------------------------------- marks
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub enum TextStyle {
+    Technique,
+    Expression,
+    Plain,
+    Boxed,
+}
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub enum MarkKind {
+    Dynamic(String),
+    Text(String, TextStyle),
+    Chord(String),
+    /// Chord diagram: fret per string from the lowest string, -1 = not played.
+    Frets(Vec<i8>),
+}
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Mark {
+    pub id: Id,
+    pub tick: Tick,
+    pub kind: MarkKind,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub dx: f32,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub dy: f32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub enum Clef {
+    Treble,
+    Treble8vb,
+    Treble8va,
+    Soprano,
+    Alto,
+    Tenor,
+    Bass,
+    Bass8vb,
+    Percussion,
+    Tab,
+}
+impl Clef {
+    pub const PICK: [(Clef, &'static str); 9] = [
+        (Clef::Treble, "Treble"),
+        (Clef::Bass, "Bass"),
+        (Clef::Alto, "Alto"),
+        (Clef::Tenor, "Tenor"),
+        (Clef::Treble8vb, "Treble, octave down"),
+        (Clef::Treble8va, "Treble, octave up"),
+        (Clef::Bass8vb, "Bass, octave down"),
+        (Clef::Soprano, "Soprano"),
+        (Clef::Percussion, "Percussion"),
+    ];
+    /// Diatonic number of the note on the middle line.
+    pub fn middle(&self) -> i32 {
+        match self {
+            Clef::Treble | Clef::Percussion | Clef::Tab => 34, // B4
+            Clef::Treble8vb => 27,
+            Clef::Treble8va => 41,
+            Clef::Soprano => 32,
+            Clef::Alto => 28,
+            Clef::Tenor => 26,
+            Clef::Bass => 22,
+            Clef::Bass8vb => 15,
+        }
+    }
+}
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct ClefChange {
+    pub tick: Tick,
+    pub clef: Clef,
+}
+
+/// One staff in one bar.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub struct Cell {
+    /// Up to four voices. A voice is either empty or exactly fills its bar.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub voices: [Vec<Event>; 4],
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub marks: Vec<Mark>,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub clefs: Vec<ClefChange>,
+    /// The player changes instrument at the start of this bar.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub instr: Option<Instrument>,
+    /// Drawn as a one-bar repeat sign.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub simile: bool,
+}
+impl Cell {
+    pub fn is_silent(&self) -> bool {
+        self.voices.iter().all(|v| v.iter().all(|e| e.is_rest())) && !self.simile
+    }
+    pub fn is_blank(&self) -> bool {
+        self.is_silent() && self.marks.is_empty() && self.clefs.is_empty() && self.instr.is_none()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
+pub enum Barline {
+    #[default]
+    Normal,
+    Double,
+    Final,
+    Dashed,
+    Tick,
+    Short,
+    Invisible,
+}
+impl Barline {
+    pub const ALL: [(Barline, &'static str); 7] = [
+        (Barline::Normal, "Single"),
+        (Barline::Double, "Double"),
+        (Barline::Final, "Final"),
+        (Barline::Dashed, "Dashed"),
+        (Barline::Tick, "Tick"),
+        (Barline::Short, "Short"),
+        (Barline::Invisible, "Invisible"),
+    ];
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub enum Jump {
+    Segno,
+    Coda,
+    ToCoda,
+    Fine,
+    DaCapo,
+    DaCapoFine,
+    DaCapoCoda,
+    DalSegno,
+    DalSegnoFine,
+    DalSegnoCoda,
+}
+impl Jump {
+    pub const ALL: [(Jump, &'static str); 10] = [
+        (Jump::Segno, "Segno"),
+        (Jump::Coda, "Coda"),
+        (Jump::ToCoda, "To Coda"),
+        (Jump::Fine, "Fine"),
+        (Jump::DaCapo, "D.C."),
+        (Jump::DaCapoFine, "D.C. al Fine"),
+        (Jump::DaCapoCoda, "D.C. al Coda"),
+        (Jump::DalSegno, "D.S."),
+        (Jump::DalSegnoFine, "D.S. al Fine"),
+        (Jump::DalSegnoCoda, "D.S. al Coda"),
+    ];
+    pub fn text(&self) -> &'static str {
+        Self::ALL.iter().find(|x| x.0 == *self).unwrap().1
+    }
+}
+
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Tempo {
+    pub id: Id,
+    pub tick: Tick,
+    pub text: String,
+    /// Beats per minute of `beat`.
+    pub bpm: f32,
+    pub beat: Dur,
+    pub show_bpm: bool,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub dx: f32,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub dy: f32,
+}
+impl Tempo {
+    pub fn quarter_bpm(&self) -> f64 {
+        self.bpm as f64 * self.beat.ticks() as f64 / Q as f64
+    }
+}
+
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub struct Rehearsal {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub dx: f32,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub dy: f32,
+}
+
+/// What every staff shares in one bar.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Bar {
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub time: Option<TimeSig>,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub key: Option<i8>,
+    /// Length of an irregular bar such as a pickup.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub len: Option<Tick>,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub barline: Barline,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub repeat_start: bool,
+    /// 0 = no repeat, otherwise how many times the passage is played.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub repeat_end: u8,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub tempos: Vec<Tempo>,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub rehearsal: Option<Rehearsal>,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub jumps: Vec<Jump>,
+    /// Manual width factor.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub stretch: f32,
+}
+impl Default for Bar {
+    fn default() -> Self {
+        Bar { time: None, key: None, len: None, barline: Barline::Normal, repeat_start: false, repeat_end: 0, tempos: vec![], rehearsal: None, jumps: vec![], stretch: 1.0 }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub enum SpanKind {
+    Slur,
+    Cresc,
+    Dim,
+    Oct8va,
+    Oct8vb,
+    Oct15ma,
+    Oct15mb,
+    Pedal,
+    Trill,
+    GlissWavy,
+    GlissLine,
+    Rit,
+    Accel,
+    PalmMute,
+    LetRing,
+    Volta,
+}
+impl SpanKind {
+    pub const ALL: [(SpanKind, &'static str); 16] = [
+        (SpanKind::Slur, "Slur"),
+        (SpanKind::Cresc, "Crescendo"),
+        (SpanKind::Dim, "Diminuendo"),
+        (SpanKind::Oct8va, "Octave up"),
+        (SpanKind::Oct8vb, "Octave down"),
+        (SpanKind::Oct15ma, "Two octaves up"),
+        (SpanKind::Oct15mb, "Two octaves down"),
+        (SpanKind::Pedal, "Pedal"),
+        (SpanKind::Trill, "Trill line"),
+        (SpanKind::GlissWavy, "Glissando, wavy"),
+        (SpanKind::GlissLine, "Glissando, straight"),
+        (SpanKind::Rit, "Ritardando"),
+        (SpanKind::Accel, "Accelerando"),
+        (SpanKind::PalmMute, "Palm mute"),
+        (SpanKind::LetRing, "Let ring"),
+        (SpanKind::Volta, "Ending"),
+    ];
+    pub fn name(&self) -> &'static str {
+        Self::ALL.iter().find(|x| x.0 == *self).unwrap().1
+    }
+    /// Shown once for the whole system, whichever part is being looked at.
+    pub fn system(&self) -> bool {
+        matches!(self, SpanKind::Volta | SpanKind::Rit | SpanKind::Accel)
+    }
+}
+/// A line between two positions. `t1` is the start of the last note covered.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Span {
+    pub id: Id,
+    pub kind: SpanKind,
+    pub staff: Id,
+    pub b0: usize,
+    pub t0: Tick,
+    pub b1: usize,
+    pub t1: Tick,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub voice: u8,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub text: String,
+    /// 1 above, -1 below, 0 automatic.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub side: i8,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub dx: f32,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub dy: f32,
+}
+
+// ---------------------------------------------------------------- players and staves
+
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Instrument {
+    pub key: String,
+    pub name: String,
+    pub abbr: String,
+    /// General MIDI program, 0-based. 128 means the drum kit.
+    pub program: u8,
+    /// Written pitch to sounding pitch: staff steps, semitones.
+    pub trans: (i8, i8),
+    pub lo: u8,
+    pub hi: u8,
+}
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Player {
+    pub id: Id,
+    pub instr: Instrument,
+    pub family: String,
+    #[serde(default = "one")]
+    pub volume: f32,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub pan: f32,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub mute: bool,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub solo: bool,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub enum StaffKind {
+    Standard,
+    Percussion,
+    Tab,
+}
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Staff {
+    pub id: Id,
+    pub player: Id,
+    pub kind: StaffKind,
+    pub lines: u8,
+    pub clef: Clef,
+    /// Open strings from the highest, as MIDI numbers.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub tuning: Vec<u8>,
+    /// Shows the music of another staff (linked tablature).
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub mirror: Option<Id>,
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub size: f32,
+    /// An ossia is only visible in this range of bars, end excluded.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub ossia: Option<(usize, usize)>,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub hidden: bool,
+    /// Extra room above, in staff spaces.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub extra_gap: f32,
+    pub cells: Vec<Arc<Cell>>,
+}
+
+// ---------------------------------------------------------------- layout settings
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Break {
+    System,
+    Page,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Names {
+    Full,
+    Short,
+    None,
+}
+/// Page set-up. The full score and every part own one, which is why a part can be laid out
+/// differently while its music stays shared.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PageSetup {
+    pub w: f32,
+    pub h: f32,
+    /// top, right, bottom, left in mm
+    pub margins: [f32; 4],
+    /// Height of a five-line staff in mm.
+    pub staff_mm: f32,
+    /// Between staves, in spaces.
+    pub staff_gap: f32,
+    /// Between systems, in spaces.
+    pub system_gap: f32,
+    pub names_first: Names,
+    pub names_next: Names,
+    pub hide_empty: bool,
+    pub multirest: bool,
+    pub justify: bool,
+    /// Breaks after a bar.
+    pub breaks: BTreeMap<usize, Break>,
+}
+impl Default for PageSetup {
+    fn default() -> Self {
+        PageSetup {
+            w: 210.0,
+            h: 297.0,
+            margins: [15.0, 13.0, 15.0, 15.0],
+            staff_mm: 7.0,
+            staff_gap: 5.0,
+            system_gap: 12.0,
+            names_first: Names::Full,
+            names_next: Names::Short,
+            hide_empty: false,
+            multirest: false,
+            justify: true,
+            breaks: BTreeMap::new(),
+        }
+    }
+}
+
+/// House style, in staff spaces unless noted.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Style {
+    pub text_font: String,
+    pub spacing: f32,
+    pub acc_gap: f32,
+    pub acc_note_gap: f32,
+    pub dot_gap: f32,
+    pub dot_rest_gap: f32,
+    pub dot_between: f32,
+    pub stem_len: f32,
+    pub stem_w: f32,
+    pub staff_line_w: f32,
+    pub beam_w: f32,
+    pub barline_w: f32,
+    pub slur_w: f32,
+    pub title_pt: f32,
+    pub text_scale: f32,
+    pub avoid_collisions: bool,
+    pub bar_numbers: bool,
+    pub cautionary: bool,
+}
+impl Default for Style {
+    fn default() -> Self {
+        Style {
+            text_font: "PT Serif".into(),
+            spacing: 1.0,
+            acc_gap: 0.13,
+            acc_note_gap: 0.28,
+            dot_gap: 0.5,
+            dot_rest_gap: 0.25,
+            dot_between: 0.6,
+            stem_len: 3.5,
+            stem_w: 0.12,
+            staff_line_w: 0.13,
+            beam_w: 0.5,
+            barline_w: 0.16,
+            slur_w: 0.22,
+            title_pt: 22.0,
+            text_scale: 1.0,
+            avoid_collisions: true,
+            bar_numbers: true,
+            cautionary: true,
+        }
+    }
+}
+
+/// A linked part: a window onto some players of the score with its own page set-up.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Part {
+    pub id: Id,
+    pub name: String,
+    pub players: Vec<Id>,
+    pub setup: PageSetup,
+}
+
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub struct Meta {
+    pub title: String,
+    #[serde(default)]
+    pub subtitle: String,
+    #[serde(default)]
+    pub composer: String,
+    #[serde(default)]
+    pub lyricist: String,
+    #[serde(default)]
+    pub copyright: String,
+}
+
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Score {
+    pub meta: Meta,
+    pub players: Vec<Player>,
+    pub staves: Vec<Staff>,
+    pub bars: Vec<Arc<Bar>>,
+    #[serde(default)]
+    pub spans: Vec<Span>,
+    #[serde(default)]
+    pub setup: PageSetup,
+    #[serde(default)]
+    pub style: Style,
+    #[serde(default)]
+    pub parts: Vec<Part>,
+    /// Show sounding pitch instead of what transposing players read.
+    #[serde(default)]
+    pub concert: bool,
+}
+
+impl Score {
+    pub fn staff_ix(&self, id: Id) -> Option<usize> {
+        self.staves.iter().position(|s| s.id == id)
+    }
+    pub fn player(&self, id: Id) -> Option<&Player> {
+        self.players.iter().find(|p| p.id == id)
+    }
+    pub fn player_of(&self, staff: usize) -> &Player {
+        let id = self.staves[staff].player;
+        self.players.iter().find(|p| p.id == id).expect("every staff belongs to a player")
+    }
+    /// The staff that owns the music shown on `staff`.
+    pub fn source(&self, staff: usize) -> usize {
+        self.staves[staff].mirror.and_then(|id| self.staff_ix(id)).unwrap_or(staff)
+    }
+    pub fn cell(&self, staff: usize, bar: usize) -> &Cell {
+        &self.staves[self.source(staff)].cells[bar]
+    }
+    pub fn cell_mut(&mut self, staff: usize, bar: usize) -> &mut Cell {
+        let s = self.source(staff);
+        Arc::make_mut(&mut self.staves[s].cells[bar])
+    }
+    pub fn bar_mut(&mut self, bar: usize) -> &mut Bar {
+        Arc::make_mut(&mut self.bars[bar])
+    }
+    pub fn time_at(&self, bar: usize) -> TimeSig {
+        self.bars[..=bar.min(self.bars.len() - 1)].iter().rev().find_map(|b| b.time).unwrap_or(TimeSig::new(4, 4))
+    }
+    pub fn key_at(&self, bar: usize) -> i8 {
+        self.bars[..=bar.min(self.bars.len() - 1)].iter().rev().find_map(|b| b.key).unwrap_or(0)
+    }
+    pub fn bar_len(&self, bar: usize) -> Tick {
+        self.bars[bar].len.unwrap_or_else(|| self.time_at(bar).ticks())
+    }
+    pub fn clef_at(&self, staff: usize, bar: usize, tick: Tick) -> Clef {
+        let st = &self.staves[self.source(staff)];
+        if self.staves[staff].kind == StaffKind::Tab {
+            return Clef::Tab;
+        }
+        for b in (0..=bar).rev() {
+            for c in st.cells[b].clefs.iter().rev() {
+                if b < bar || c.tick <= tick {
+                    return c.clef;
+                }
+            }
+        }
+        st.clef
+    }
+    pub fn instr_at(&self, staff: usize, bar: usize) -> &Instrument {
+        let st = &self.staves[self.source(staff)];
+        st.cells[..=bar].iter().rev().find_map(|c| c.instr.as_ref()).unwrap_or(&self.player_of(staff).instr)
+    }
+    /// Sounding→written shift for an instrument in a concert key, and the written key.
+    pub fn written_shift(instr: &Instrument, key: i8) -> (i32, i32, i8) {
+        let (mut d, c) = (-(instr.trans.0 as i32), -(instr.trans.1 as i32));
+        let mut k = key as i32 + c * 7 - d * 12;
+        while k > 7 {
+            k -= 12;
+            d += 1;
+        }
+        while k < -7 {
+            k += 12;
+            d -= 1;
+        }
+        (d, c, k as i8)
+    }
+    /// Shift in force on a staff, honouring the concert-pitch switch. Percussion never shifts.
+    pub fn shift_at(&self, staff: usize, bar: usize) -> (i32, i32, i8) {
+        let key = self.key_at(bar);
+        if self.concert || self.staves[staff].kind != StaffKind::Standard {
+            // Octave instruments keep their octave even in a concert-pitch score.
+            let t = self.instr_at(staff, bar).trans;
+            if self.staves[staff].kind == StaffKind::Standard && t.0 % 7 == 0 {
+                return (-(t.0 as i32), -(t.1 as i32), key);
+            }
+            return (0, 0, key);
+        }
+        Self::written_shift(self.instr_at(staff, bar), key)
+    }
+    pub fn staves_of(&self, players: &[Id]) -> Vec<usize> {
+        (0..self.staves.len()).filter(|&i| players.contains(&self.staves[i].player)).collect()
+    }
+    /// Absolute position of a bar in ticks from the start of the score.
+    pub fn bar_start(&self, bar: usize) -> Tick {
+        let mut t = 0;
+        let mut ts = TimeSig::new(4, 4);
+        for b in &self.bars[..bar] {
+            if let Some(n) = b.time {
+                ts = n;
+            }
+            t += b.len.unwrap_or(ts.ticks());
+        }
+        t
+    }
+    pub fn find_event(&self, staff: usize, bar: usize, voice: usize, id: Id) -> Option<(Tick, &Event)> {
+        let mut t = 0;
+        for e in self.cell(staff, bar).voices.get(voice)? {
+            if e.id == id {
+                return Some((t, e));
+            }
+            t += e.ticks();
+        }
+        None
+    }
+    pub fn event_mut(&mut self, staff: usize, bar: usize, voice: usize, id: Id) -> Option<&mut Event> {
+        self.cell_mut(staff, bar).voices.get_mut(voice)?.iter_mut().find(|e| e.id == id)
+    }
+    pub fn note_count(&self) -> usize {
+        self.staves.iter().flat_map(|s| s.cells.iter()).flat_map(|c| c.voices.iter()).flatten().map(|e| e.notes.len()).sum()
+    }
+}
+
+// ---------------------------------------------------------------- instrument catalogue
+
+pub struct Def {
+    pub key: &'static str,
+    pub name: &'static str,
+    pub abbr: &'static str,
+    pub family: &'static str,
+    pub program: u8,
+    pub trans: (i8, i8),
+    pub clefs: &'static [Clef],
+    pub lo: u8,
+    pub hi: u8,
+}
+use Clef::*;
+const fn d(key: &'static str, name: &'static str, abbr: &'static str, family: &'static str, program: u8, trans: (i8, i8), clefs: &'static [Clef], lo: u8, hi: u8) -> Def {
+    Def { key, name, abbr, family, program, trans, clefs, lo, hi }
+}
+/// Families in score order.
+pub const FAMILIES: [&str; 9] = ["Woodwind", "Brass", "Percussion", "Tuned percussion", "Guitar", "Voice", "Keyboard", "Strings", "Other"];
+pub static CATALOG: &[Def] = &[
+    d("piccolo", "Piccolo", "Picc.", "Woodwind", 72, (7, 12), &[Treble], 74, 108),
+    d("flute", "Flute", "Fl.", "Woodwind", 73, (0, 0), &[Treble], 60, 98),
+    d("alto-flute", "Alto Flute", "A. Fl.", "Woodwind", 73, (-3, -5), &[Treble], 55, 91),
+    d("oboe", "Oboe", "Ob.", "Woodwind", 68, (0, 0), &[Treble], 58, 91),
+    d("cor-anglais", "Cor Anglais", "C. A.", "Woodwind", 69, (-4, -7), &[Treble], 52, 81),
+    d("clarinet-bb", "Clarinet in Bb", "Cl.", "Woodwind", 71, (-1, -2), &[Treble], 50, 94),
+    d("clarinet-a", "Clarinet in A", "Cl.", "Woodwind", 71, (-2, -3), &[Treble], 49, 93),
+    d("clarinet-eb", "Clarinet in Eb", "Eb Cl.", "Woodwind", 71, (2, 3), &[Treble], 55, 99),
+    d("bass-clarinet", "Bass Clarinet", "B. Cl.", "Woodwind", 71, (-8, -14), &[Treble], 38, 77),
+    d("bassoon", "Bassoon", "Bsn.", "Woodwind", 70, (0, 0), &[Bass], 34, 75),
+    d("contrabassoon", "Contrabassoon", "Cbsn.", "Woodwind", 70, (-7, -12), &[Bass], 22, 53),
+    d("soprano-sax", "Soprano Saxophone", "S. Sax.", "Woodwind", 64, (-1, -2), &[Treble], 56, 88),
+    d("alto-sax", "Alto Saxophone", "A. Sax.", "Woodwind", 65, (-5, -9), &[Treble], 49, 81),
+    d("tenor-sax", "Tenor Saxophone", "T. Sax.", "Woodwind", 66, (-8, -14), &[Treble], 44, 76),
+    d("baritone-sax", "Baritone Saxophone", "B. Sax.", "Woodwind", 67, (-12, -21), &[Treble], 36, 69),
+    d("recorder", "Recorder", "Rec.", "Woodwind", 74, (0, 0), &[Treble], 72, 98),
+    d("horn-f", "Horn in F", "Hn.", "Brass", 60, (-4, -7), &[Treble], 34, 77),
+    d("trumpet-bb", "Trumpet in Bb", "Tpt.", "Brass", 56, (-1, -2), &[Treble], 52, 82),
+    d("trumpet-c", "Trumpet in C", "Tpt.", "Brass", 56, (0, 0), &[Treble], 54, 84),
+    d("soprano-cornet", "Soprano Cornet in Eb", "Sop. Cor.", "Brass", 56, (2, 3), &[Treble], 57, 87),
+    d("cornet-bb", "Cornet in Bb", "Cor.", "Brass", 56, (-1, -2), &[Treble], 52, 82),
+    d("flugelhorn", "Flugelhorn", "Flug.", "Brass", 56, (-1, -2), &[Treble], 52, 80),
+    d("tenor-horn", "Tenor Horn in Eb", "T. Hn.", "Brass", 60, (-5, -9), &[Treble], 45, 75),
+    d("baritone-horn", "Baritone in Bb", "Bar.", "Brass", 58, (-8, -14), &[Treble], 40, 70),
+    d("trombone", "Trombone", "Tbn.", "Brass", 57, (0, 0), &[Bass], 40, 72),
+    d("bass-trombone", "Bass Trombone", "B. Tbn.", "Brass", 57, (0, 0), &[Bass], 34, 67),
+    d("euphonium", "Euphonium", "Euph.", "Brass", 58, (0, 0), &[Bass], 34, 70),
+    d("tuba", "Tuba", "Tba.", "Brass", 58, (0, 0), &[Bass], 26, 65),
+    d("timpani", "Timpani", "Timp.", "Percussion", 47, (0, 0), &[Bass], 38, 57),
+    d("drum-kit", "Drum Kit", "Dr.", "Percussion", 128, (0, 0), &[Percussion], 35, 81),
+    d("snare", "Snare Drum", "S. D.", "Percussion", 128, (0, 0), &[Percussion], 35, 81),
+    d("percussion", "Percussion", "Perc.", "Percussion", 128, (0, 0), &[Percussion], 35, 81),
+    d("glockenspiel", "Glockenspiel", "Glock.", "Tuned percussion", 9, (14, 24), &[Treble], 79, 108),
+    d("xylophone", "Xylophone", "Xyl.", "Tuned percussion", 13, (7, 12), &[Treble], 65, 108),
+    d("vibraphone", "Vibraphone", "Vib.", "Tuned percussion", 11, (0, 0), &[Treble], 53, 89),
+    d("marimba", "Marimba", "Mar.", "Tuned percussion", 12, (0, 0), &[Treble, Bass], 36, 96),
+    d("tubular-bells", "Tubular Bells", "T. B.", "Tuned percussion", 14, (0, 0), &[Treble], 60, 77),
+    d("guitar", "Classical Guitar", "Gtr.", "Guitar", 24, (-7, -12), &[Treble], 40, 83),
+    d("guitar-tab", "Guitar with tablature", "Gtr.", "Guitar", 25, (-7, -12), &[Treble, Tab], 40, 86),
+    d("electric-guitar", "Electric Guitar with tablature", "E. Gtr.", "Guitar", 27, (-7, -12), &[Treble, Tab], 40, 88),
+    d("tab-only", "Guitar, tablature only", "Tab", "Guitar", 25, (0, 0), &[Tab], 40, 86),
+    d("bass-guitar", "Bass Guitar with tablature", "Bass", "Guitar", 33, (-7, -12), &[Bass, Tab], 28, 67),
+    d("ukulele", "Ukulele", "Uke.", "Guitar", 24, (0, 0), &[Treble], 60, 81),
+    d("banjo", "Banjo", "Bjo.", "Guitar", 105, (0, 0), &[Treble], 48, 84),
+    d("mandolin", "Mandolin", "Mdn.", "Guitar", 25, (0, 0), &[Treble], 55, 93),
+    d("soprano", "Soprano", "S.", "Voice", 52, (0, 0), &[Treble], 60, 84),
+    d("mezzo", "Mezzo-soprano", "M.", "Voice", 52, (0, 0), &[Treble], 57, 81),
+    d("alto", "Alto", "A.", "Voice", 52, (0, 0), &[Treble], 53, 77),
+    d("tenor", "Tenor", "T.", "Voice", 52, (0, 0), &[Treble8vb], 47, 72),
+    d("baritone", "Baritone", "Bar.", "Voice", 52, (0, 0), &[Bass], 43, 67),
+    d("bass", "Bass", "B.", "Voice", 52, (0, 0), &[Bass], 40, 64),
+    d("solo-voice", "Voice", "V.", "Voice", 53, (0, 0), &[Treble], 53, 84),
+    d("piano", "Piano", "Pno.", "Keyboard", 0, (0, 0), &[Treble, Bass], 21, 108),
+    d("electric-piano", "Electric Piano", "E. Pno.", "Keyboard", 4, (0, 0), &[Treble, Bass], 28, 103),
+    d("harpsichord", "Harpsichord", "Hpsd.", "Keyboard", 6, (0, 0), &[Treble, Bass], 29, 89),
+    d("celesta", "Celesta", "Cel.", "Keyboard", 8, (7, 12), &[Treble, Bass], 60, 108),
+    d("organ", "Organ", "Org.", "Keyboard", 19, (0, 0), &[Treble, Bass, Bass], 36, 96),
+    d("accordion", "Accordion", "Acc.", "Keyboard", 21, (0, 0), &[Treble, Bass], 41, 93),
+    d("synth", "Synthesizer", "Syn.", "Keyboard", 81, (0, 0), &[Treble, Bass], 21, 108),
+    d("violin-1", "Violin I", "Vln. I", "Strings", 48, (0, 0), &[Treble], 55, 100),
+    d("violin-2", "Violin II", "Vln. II", "Strings", 48, (0, 0), &[Treble], 55, 96),
+    d("violin", "Violin", "Vln.", "Strings", 40, (0, 0), &[Treble], 55, 103),
+    d("viola", "Viola", "Vla.", "Strings", 41, (0, 0), &[Alto], 48, 91),
+    d("cello", "Cello", "Vc.", "Strings", 42, (0, 0), &[Bass], 36, 81),
+    d("double-bass", "Double Bass", "Db.", "Strings", 43, (-7, -12), &[Bass], 28, 67),
+    d("harp", "Harp", "Hp.", "Strings", 46, (0, 0), &[Treble, Bass], 24, 103),
+    d("lead", "Lead sheet", "", "Other", 0, (0, 0), &[Treble], 48, 96),
+    d("bagpipe", "Bagpipe", "Bag.", "Other", 109, (0, 0), &[Treble], 67, 81),
+];
+pub fn def(key: &str) -> Option<&'static Def> {
+    CATALOG.iter().find(|x| x.key == key)
+}
+impl Def {
+    pub fn instrument(&self) -> Instrument {
+        Instrument { key: self.key.into(), name: self.name.replace(" with tablature", "").replace(", tablature only", ""), abbr: self.abbr.into(), program: self.program, trans: self.trans, lo: self.lo, hi: self.hi }
+    }
+}
+pub const GUITAR_TUNING: [u8; 6] = [64, 59, 55, 50, 45, 40];
+pub const BASS_TUNING: [u8; 4] = [43, 38, 33, 28];
+
+/// Named sounds the built-in synthesizer offers, as General MIDI programs.
+pub const SOUNDS: &[(u8, &str)] = &[
+    (0, "Piano"), (4, "Electric piano"), (6, "Harpsichord"), (8, "Celesta"), (9, "Glockenspiel"), (11, "Vibraphone"), (12, "Marimba"), (13, "Xylophone"), (14, "Tubular bells"),
+    (19, "Church organ"), (21, "Accordion"), (24, "Nylon guitar"), (25, "Steel guitar"), (27, "Electric guitar"), (33, "Electric bass"), (40, "Violin"), (41, "Viola"), (42, "Cello"),
+    (43, "Double bass"), (45, "Pizzicato strings"), (46, "Harp"), (47, "Timpani"), (48, "String section"), (52, "Choir"), (53, "Solo voice"), (56, "Trumpet"), (57, "Trombone"), (58, "Tuba"), (60, "Horn"),
+    (64, "Soprano sax"), (65, "Alto sax"), (66, "Tenor sax"), (67, "Baritone sax"), (68, "Oboe"), (69, "Cor anglais"), (70, "Bassoon"), (71, "Clarinet"), (72, "Piccolo"), (73, "Flute"), (74, "Recorder"),
+    (81, "Synth lead"), (105, "Banjo"), (109, "Bagpipe"), (128, "Drum kit"),
+];
+
+/// Percussion map: written pitch (diatonic number) and head → General MIDI drum.
+pub const DRUMS: &[(i32, Head, u8, &str)] = &[
+    (29, Head::Cross, 44, "Hi-hat, foot"),
+    (31, Head::Normal, 36, "Bass drum"),
+    (32, Head::Normal, 41, "Floor tom, low"),
+    (33, Head::Normal, 43, "Floor tom"),
+    (34, Head::Normal, 47, "Low tom"),
+    (35, Head::Normal, 38, "Snare"),
+    (35, Head::Cross, 37, "Side stick"),
+    (36, Head::Normal, 48, "Mid tom"),
+    (37, Head::Normal, 50, "High tom"),
+    (38, Head::Cross, 51, "Ride"),
+    (38, Head::Diamond, 53, "Ride bell"),
+    (39, Head::Cross, 42, "Hi-hat, closed"),
+    (39, Head::CircleX, 46, "Hi-hat, open"),
+    (40, Head::Cross, 49, "Crash"),
+    (41, Head::Cross, 55, "Splash"),
+    (37, Head::Triangle, 56, "Cowbell"),
+    (41, Head::Triangle, 81, "Triangle"),
+];
+pub fn drum_midi(p: &Pitch, h: Head) -> u8 {
+    let d = p.diatonic();
+    DRUMS.iter().find(|x| x.0 == d && x.1 == h).or_else(|| DRUMS.iter().min_by_key(|x| ((x.0 - d).abs(), (x.1 != h) as i32))).unwrap().2
+}
+/// The usual notehead for a line or space of a drum staff.
+pub fn drum_head(d: i32) -> Head {
+    DRUMS.iter().find(|x| x.0 == d).map(|x| x.1).unwrap_or(if d >= 38 { Head::Cross } else { Head::Normal })
+}
+pub fn drum_from_midi(m: u8) -> (Pitch, Head) {
+    let alias = match m { 35 => 36, 40 => 38, 45 => 47, 52 | 57 => 49, 59 => 51, x => x };
+    let x = DRUMS.iter().find(|x| x.2 == alias).unwrap_or(&DRUMS[5]);
+    (Pitch::from_diatonic(x.0, 0), x.1)
+}

@@ -1,0 +1,51 @@
+# VillaWolf
+
+A music-notation editor for Linux and Windows. It works offline and needs no account.
+
+## Start it
+
+You need a current Rust toolchain (https://rustup.rs). In this folder:
+
+    cargo run --release
+
+Linux also needs these packages to build:
+
+| System | Packages |
+| --- | --- |
+| Debian, Ubuntu | build-essential pkg-config libasound2-dev |
+| Fedora | gcc pkgconf-pkg-config alsa-lib-devel |
+| Arch, Omarchy | base-devel alsa-lib |
+
+File windows on Linux use the desktop portal (`xdg-desktop-portal`), which most desktops already run.
+To build without ALSA, add `--no-default-features`: everything works except live sound and MIDI keyboards.
+
+`sh packaging/install.sh` builds VillaWolf and adds it to your Linux application menu.
+
+## First steps
+
+- `Ctrl+K` finds any command by name.
+- Click a bar, press `N`, choose a length with the number keys, then type letters A to G.
+- `F1` opens the searchable help. **Feature status** separates what works, what is basic and what is planned.
+
+## From a terminal
+
+    villawolf score.vwolf
+    villawolf --export score.pdf score.vwolf        (pdf png svg musicxml mid wav vwolf)
+    villawolf --screenshot out.png
+    villawolf --self-test out.json
+
+## Where your things are
+
+Settings, recovery copies and backups are in `~/.local/share/villawolf` on Linux (or `$XDG_DATA_HOME/villawolf`)
+and in `%APPDATA%\VillaWolf` on Windows. Set `VILLAWOLF_DATA` to use another folder.
+
+## What has been tested
+
+- **Windows 10:** the automatic tests (`cargo test`), the scripted self-test, every export, and the PDF in Windows' own
+  reader.
+- **Linux:** the complete program, sound and MIDI included, passes the compiler's check for 64-bit Linux. It has not been
+  run on a Linux computer yet, so its window, sound and file dialogs still need a first try there.
+- **Not tried with real equipment:** MIDI keyboards, screen readers, printers.
+
+More: [FORMAT.md](FORMAT.md) (project files), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (how the code is arranged),
+[MECHANICS.md](MECHANICS.md) (every value that shapes behaviour), [CREDITS.md](CREDITS.md).

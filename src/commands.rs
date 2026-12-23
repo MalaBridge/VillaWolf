@@ -1,0 +1,1171 @@
+//! Every action has one entry here. The ribbon, the keypad, the shortcuts, the command search
+//! and the help all read this list, so they can never disagree.
+
+use crate::app::*;
+use crate::draw::Elem;
+use crate::edit::part_setup;
+use crate::files;
+use crate::look::Icon::{self, *};
+use crate::model::*;
+use eframe::egui::{Key, Modifiers};
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+pub struct Command {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub group: &'static str,
+    /// Default shortcuts, separated by a space.
+    pub key: &'static str,
+    pub icon: Icon,
+    /// Short text beside the icon in the ribbon, or empty.
+    pub label: &'static str,
+    /// Other words people search for.
+    pub words: &'static str,
+}
+
+/// (note value, music symbol) for the keypad.
+pub const NOTE_CHARS: [char; 9] = ['\u{E1D0}', '\u{E1D2}', '\u{E1D3}', '\u{E1D5}', '\u{E1D7}', '\u{E1D9}', '\u{E1DB}', '\u{E1DD}', '\u{E1DF}'];
+
+const fn k(id: &'static str, name: &'static str, group: &'static str, key: &'static str, icon: Icon, label: &'static str, words: &'static str) -> Command {
+    Command { id, name, group, key, icon, label, words }
+}
+static LIST: &[Command] = &[
+    // file
+    k("file.new", "New score", "File", "Ctrl+N", Line("new"), "New", "create start blank template"),
+    k("file.open", "Open or import a file", "File", "Ctrl+O", Line("open"), "Open", "load musicxml midi mxl import"),
+    k("file.save", "Save", "File", "Ctrl+S", Line("save"), "Save", ""),
+    k("file.saveas", "Save as", "File", "Ctrl+Shift+S", Line("save"), "Save as", "copy rename"),
+    k("file.export", "Export", "File", "Ctrl+E", Line("export"), "Export", "pdf print png svg musicxml midi wav audio picture"),
+    k("file.backups", "Restore a backup", "File", "", Line("history"), "Backups", "recover lost version"),
+    k("file.sample", "Open the sample score", "File", "", Line("page"), "Sample", "example demo night march"),
+    k("file.close", "Close score", "File", "Ctrl+W", Line("close"), "Close", ""),
+    k("file.quit", "Quit VillaWolf", "File", "Ctrl+Q", None, "Quit", "exit leave"),
+    // edit
+    k("edit.undo", "Undo", "Edit", "Ctrl+Z", Line("undo"), "", "back"),
+    k("edit.redo", "Redo", "Edit", "Ctrl+Y Ctrl+Shift+Z", Line("redo"), "", "forward"),
+    k("edit.cut", "Cut", "Edit", "Ctrl+X", Line("cut"), "", ""),
+    k("edit.copy", "Copy", "Edit", "Ctrl+C", Line("copy"), "", ""),
+    k("edit.paste", "Paste", "Edit", "Ctrl+V", Line("paste"), "", ""),
+    k("edit.cue", "Paste as cue notes", "Edit", "Ctrl+Shift+V", Line("cue"), "Cue", "small notes another player"),
+    k("edit.repeat", "Repeat the selection after itself", "Edit", "R", Line("retro"), "Repeat", "duplicate again"),
+    k("edit.delete", "Delete", "Edit", "Delete Backspace", Line("clear"), "", "remove erase"),
+    k("edit.all", "Select everything", "Edit", "Ctrl+A", Line("select"), "All", ""),
+    k("edit.escape", "Stop writing, or clear the selection", "Edit", "Escape", None, "", "cancel"),
+    // moving
+    k("go.left", "Previous note", "Move", "Left", None, "", ""),
+    k("go.right", "Next note", "Move", "Right", None, "", ""),
+    k("go.bar.left", "Previous bar", "Move", "Ctrl+Left", None, "", ""),
+    k("go.bar.right", "Next bar", "Move", "Ctrl+Right", None, "", ""),
+    k("go.up", "Staff above", "Move", "Alt+PageUp", None, "", ""),
+    k("go.down", "Staff below", "Move", "Alt+PageDown", None, "", ""),
+    k("go.home", "Beginning of the score", "Move", "Home Ctrl+Home", None, "", "start"),
+    k("go.end", "End of the score", "Move", "End Ctrl+End", None, "", ""),
+    k("extend.left", "Select less", "Move", "Shift+Left", None, "", "shrink selection"),
+    k("extend.right", "Select more", "Move", "Shift+Right", None, "", "extend selection"),
+    k("extend.bar.left", "Select a bar less", "Move", "Ctrl+Shift+Left", None, "", ""),
+    k("extend.bar.right", "Select a bar more", "Move", "Ctrl+Shift+Right", None, "", ""),
+    k("extend.up", "Extend the selection to the staff above", "Move", "Shift+Up", None, "", ""),
+    k("extend.down", "Extend the selection to the staff below", "Move", "Shift+Down", None, "", ""),
+    // pitch
+    k("pitch.up", "Up one step", "Pitch", "Up", Line("up"), "", "higher"),
+    k("pitch.down", "Down one step", "Pitch", "Down", Line("down"), "", "lower"),
+    k("pitch.oct.up", "Up an octave", "Pitch", "Ctrl+Up", Line("up"), "8", ""),
+    k("pitch.oct.down", "Down an octave", "Pitch", "Ctrl+Down", Line("down"), "8", ""),
+    k("pitch.semi.up", "Up a semitone", "Pitch", "Alt+Up", Line("up"), "½", "chromatic"),
+    k("pitch.semi.down", "Down a semitone", "Pitch", "Alt+Down", Line("down"), "½", "chromatic"),
+    k("pitch.transpose", "Transpose by an interval", "Pitch", "Ctrl+T", Line("transpose"), "Transpose", "key interval"),
+    k("pitch.respell", "Respell the accidental", "Pitch", "Alt+E", Line("swap"), "Respell", "enharmonic"),
+    // writing
+    k("write.toggle", "Write notes", "Write", "N", Line("style"), "Write", "input enter caret"),
+    k("write.rest", "Rest", "Write", "0 Shift+0", Music('\u{E4E5}'), "", "silence"),
+    k("note.0", "Write C", "Write", "C", None, "", ""),
+    k("note.1", "Write D", "Write", "D", None, "", ""),
+    k("note.2", "Write E", "Write", "E", None, "", ""),
+    k("note.3", "Write F", "Write", "F", None, "", ""),
+    k("note.4", "Write G", "Write", "G", None, "", ""),
+    k("note.5", "Write A", "Write", "A", None, "", ""),
+    k("note.6", "Write B", "Write", "B", None, "", ""),
+    k("add.0", "Add C to the chord", "Write", "Shift+C", None, "", ""),
+    k("add.1", "Add D to the chord", "Write", "Shift+D", None, "", ""),
+    k("add.2", "Add E to the chord", "Write", "Shift+E", None, "", ""),
+    k("add.3", "Add F to the chord", "Write", "Shift+F", None, "", ""),
+    k("add.4", "Add G to the chord", "Write", "Shift+G", None, "", ""),
+    k("add.5", "Add A to the chord", "Write", "Shift+A", None, "", ""),
+    k("add.6", "Add B to the chord", "Write", "Shift+B", None, "", ""),
+    k("dur.-1", "Breve", "Note values", "", Music(NOTE_CHARS[0]), "", "double whole"),
+    k("dur.0", "Whole note", "Note values", "1 Shift+1", Music(NOTE_CHARS[1]), "", "semibreve"),
+    k("dur.1", "Half note", "Note values", "2 Shift+2", Music(NOTE_CHARS[2]), "", "minim"),
+    k("dur.2", "Quarter note", "Note values", "3 Shift+3", Music(NOTE_CHARS[3]), "", "crotchet"),
+    k("dur.3", "Eighth note", "Note values", "4 Shift+4", Music(NOTE_CHARS[4]), "", "quaver"),
+    k("dur.4", "16th note", "Note values", "5 Shift+5", Music(NOTE_CHARS[5]), "", "semiquaver"),
+    k("dur.5", "32nd note", "Note values", "6 Shift+6", Music(NOTE_CHARS[6]), "", "demisemiquaver"),
+    k("dur.6", "64th note", "Note values", "7 Shift+7", Music(NOTE_CHARS[7]), "", ""),
+    k("dur.7", "128th note", "Note values", "", Music(NOTE_CHARS[8]), "", ""),
+    k("dur.dot", "Dot", "Note values", ".", Music('\u{E1E7}'), "", "dotted augmentation"),
+    k("acc.-2", "Double flat", "Accidentals", "", Music('\u{E264}'), "", ""),
+    k("acc.-1", "Flat", "Accidentals", "[", Music('\u{E260}'), "", "bemol"),
+    k("acc.0", "Natural", "Accidentals", "\\", Music('\u{E261}'), "", ""),
+    k("acc.1", "Sharp", "Accidentals", "]", Music('\u{E262}'), "", ""),
+    k("acc.2", "Double sharp", "Accidentals", "", Music('\u{E263}'), "", ""),
+    k("acc.paren", "Bracketed accidental", "Accidentals", "", Word("(♯)"), "", "courtesy cautionary parentheses"),
+    k("acc.hide", "Hide or show the accidental", "Accidentals", "", Line("hide"), "", ""),
+    k("note.tie", "Tie", "Write", "T", Line("tie"), "", "hold"),
+    k("tup.3", "Triplet", "Tuplets", "Ctrl+3", Word("3"), "", ""),
+    k("tup.2", "Duplet", "Tuplets", "Ctrl+2", Word("2"), "", ""),
+    k("tup.5", "Quintuplet", "Tuplets", "Ctrl+5", Word("5"), "", ""),
+    k("tup.6", "Sextuplet", "Tuplets", "Ctrl+6", Word("6"), "", ""),
+    k("tup.7", "Septuplet", "Tuplets", "Ctrl+7", Word("7"), "", ""),
+    k("tup.other", "Other tuplet", "Tuplets", "", Line("tuplet"), "Other", "ratio nonuplet"),
+    k("grace.1", "Grace notes with a slash", "Write", "J", Music('\u{E560}'), "", "acciaccatura ornament"),
+    k("grace.2", "Grace notes without a slash", "Write", "Shift+J", Music('\u{E562}'), "", "appoggiatura"),
+    k("voice.0", "Voice 1", "Voices", "", Word("1"), "", "layer"),
+    k("voice.1", "Voice 2", "Voices", "", Word("2"), "", "layer"),
+    k("voice.2", "Voice 3", "Voices", "", Word("3"), "", "layer"),
+    k("voice.3", "Voice 4", "Voices", "", Word("4"), "", "layer"),
+    k("voice.next", "Next voice", "Voices", "V", Line("swap"), "", "layer"),
+    k("stem.flip", "Flip stems, or a slur's side", "Beams and stems", "X", Line("flip"), "Flip", "direction"),
+    k("beam.auto", "Automatic beams", "Beams and stems", "", Word("Auto"), "", ""),
+    k("beam.break", "Start a new beam here", "Beams and stems", "", Word("Split"), "", "break"),
+    k("beam.join", "Join to the beam before", "Beams and stems", "", Word("Join"), "", ""),
+    k("beam.none", "No beam", "Beams and stems", "", Word("Off"), "", "flag"),
+    k("note.cue", "Cue size", "Write", "", Music('\u{E1D5}'), "Cue", "small"),
+    k("note.hide", "Hide or show notes and rests", "Write", "Ctrl+H", Line("hide"), "Hide", "invisible"),
+    // marks
+    k("art.0", "Staccato", "Articulation", ",", Music('\u{E4A2}'), "", "short dot"),
+    k("art.1", "Tenuto", "Articulation", "'", Music('\u{E4A4}'), "", "long line"),
+    k("art.2", "Accent", "Articulation", ";", Music('\u{E4A0}'), "", ""),
+    k("art.3", "Marcato", "Articulation", "/", Music('\u{E4AC}'), "", "hat"),
+    k("art.4", "Staccatissimo", "Articulation", "", Music('\u{E4A8}'), "", "wedge"),
+    k("art.5", "Fermata", "Articulation", "Alt+F", Music('\u{E4C0}'), "", "pause hold"),
+    k("art.6", "Up bow", "Articulation", "", Music('\u{E612}'), "", "strings"),
+    k("art.7", "Down bow", "Articulation", "", Music('\u{E610}'), "", "strings"),
+    k("art.8", "Harmonic", "Articulation", "", Music('\u{E614}'), "", "open"),
+    k("art.9", "Left-hand pizzicato, or stopped", "Articulation", "", Music('\u{E633}'), "", "plus"),
+    k("art.10", "Trill", "Ornaments", "", Music('\u{E566}'), "", ""),
+    k("art.11", "Mordent", "Ornaments", "", Music('\u{E56D}'), "", ""),
+    k("art.12", "Short trill", "Ornaments", "", Music('\u{E56C}'), "", "upper mordent prall"),
+    k("art.13", "Turn", "Ornaments", "", Music('\u{E567}'), "", ""),
+    k("art.14", "Inverted turn", "Ornaments", "", Music('\u{E568}'), "", ""),
+    k("art.15", "Breath mark", "Articulation", "", Music('\u{E4CE}'), "", "comma"),
+    k("art.16", "Caesura", "Articulation", "", Music('\u{E4D1}'), "", "railroad"),
+    k("art.17", "Snap pizzicato", "Articulation", "", Music('\u{E631}'), "", "bartok"),
+    k("mark.arpeggio", "Arpeggio", "Ornaments", "", Music('\u{E63C}'), "", "roll spread"),
+    k("trem.1", "Tremolo, one stroke", "Ornaments", "", Music('\u{E220}'), "", ""),
+    k("trem.2", "Tremolo, two strokes", "Ornaments", "", Music('\u{E221}'), "", ""),
+    k("trem.3", "Tremolo, three strokes", "Ornaments", "", Music('\u{E222}'), "", ""),
+    k("dyn.ppp", "ppp", "Dynamics", "", Music('\u{E52A}'), "", "dynamic softest"),
+    k("dyn.pp", "pp", "Dynamics", "", Music('\u{E52B}'), "", "dynamic pianissimo"),
+    k("dyn.p", "p", "Dynamics", "", Music('\u{E520}'), "", "dynamic piano soft"),
+    k("dyn.mp", "mp", "Dynamics", "", Music('\u{E52C}'), "", "dynamic mezzopiano"),
+    k("dyn.mf", "mf", "Dynamics", "", Music('\u{E52D}'), "", "dynamic mezzoforte"),
+    k("dyn.f", "f", "Dynamics", "", Music('\u{E522}'), "", "dynamic forte loud"),
+    k("dyn.ff", "ff", "Dynamics", "", Music('\u{E52F}'), "", "dynamic fortissimo"),
+    k("dyn.fff", "fff", "Dynamics", "", Music('\u{E530}'), "", "dynamic loudest"),
+    k("dyn.sfz", "sfz", "Dynamics", "", Music('\u{E539}'), "", "dynamic sforzando"),
+    k("dyn.fp", "fp", "Dynamics", "", Music('\u{E534}'), "", "dynamic fortepiano"),
+    k("span.0", "Slur", "Lines", "S", Line("tie"), "Slur", "legato phrase"),
+    k("span.1", "Crescendo", "Lines", "H", Music('\u{E53E}'), "", "hairpin louder"),
+    k("span.2", "Diminuendo", "Lines", "Shift+H", Music('\u{E53F}'), "", "hairpin softer decrescendo"),
+    k("span.3", "Octave up line", "Lines", "", Word("8va"), "", "ottava"),
+    k("span.4", "Octave down line", "Lines", "", Word("8vb"), "", "ottava bassa"),
+    k("span.5", "Two octaves up line", "Lines", "", Word("15ma"), "", ""),
+    k("span.6", "Two octaves down line", "Lines", "", Word("15mb"), "", ""),
+    k("span.7", "Pedal line", "Lines", "", Music('\u{E650}'), "", "sustain"),
+    k("span.8", "Trill line", "Lines", "", Word("tr~"), "", ""),
+    k("span.9", "Glissando, wavy", "Lines", "", Word("gliss"), "", "slide"),
+    k("span.10", "Glissando, straight", "Lines", "", Line("style"), "", "portamento slide"),
+    k("span.11", "Ritardando", "Lines", "", Word("rit."), "", "slow down"),
+    k("span.12", "Accelerando", "Lines", "", Word("accel."), "", "speed up"),
+    k("span.13", "Palm mute", "Guitar", "", Word("P.M."), "", ""),
+    k("span.14", "Let ring", "Guitar", "", Word("ring"), "", ""),
+    k("volta.1", "First ending", "Repeats", "", Word("1."), "", "volta"),
+    k("volta.2", "Second ending", "Repeats", "", Word("2."), "", "volta"),
+    k("clef.0", "Treble clef", "Clefs", "", Music('\u{E050}'), "", ""),
+    k("clef.1", "Bass clef", "Clefs", "", Music('\u{E062}'), "", ""),
+    k("clef.2", "Alto clef", "Clefs", "", Music('\u{E05C}'), "A", "viola"),
+    k("clef.3", "Tenor clef", "Clefs", "", Music('\u{E05C}'), "T", ""),
+    k("clef.4", "Treble clef, octave down", "Clefs", "", Music('\u{E052}'), "", "tenor voice guitar"),
+    k("clef.5", "Treble clef, octave up", "Clefs", "", Music('\u{E053}'), "", ""),
+    k("clef.6", "Bass clef, octave down", "Clefs", "", Music('\u{E064}'), "", ""),
+    k("clef.7", "Soprano clef", "Clefs", "", Music('\u{E05C}'), "S", ""),
+    k("clef.8", "Percussion clef", "Clefs", "", Music('\u{E069}'), "", "drum"),
+    k("bar.key", "Key signature", "Signatures", "Ctrl+Shift+K", Music('\u{E262}'), "Key", "sharps flats"),
+    k("bar.time", "Time signature", "Signatures", "Ctrl+Shift+M", Word("4/4"), "Time", "meter metre pickup"),
+    k("line.0", "Single barline", "Barlines", "", Line("bar-single"), "", ""),
+    k("line.1", "Double barline", "Barlines", "", Line("bar-double"), "", ""),
+    k("line.2", "Final barline", "Barlines", "", Line("bar-final"), "", "end"),
+    k("line.3", "Dashed barline", "Barlines", "", Line("bar-dashed"), "", ""),
+    k("line.4", "Tick barline", "Barlines", "", Line("bar-tick"), "", ""),
+    k("line.5", "Short barline", "Barlines", "", Line("bar-short"), "", ""),
+    k("line.6", "Invisible barline", "Barlines", "", Line("hide"), "", "hidden"),
+    k("rep.start", "Start repeat", "Repeats", "", Music('\u{E040}'), "", ""),
+    k("rep.end", "End repeat", "Repeats", "", Music('\u{E041}'), "", ""),
+    k("rep.simile", "Repeat the bar before", "Repeats", "", Music('\u{E500}'), "", "percent simile one bar"),
+    k("jump.0", "Segno", "Repeats", "", Music('\u{E047}'), "", ""),
+    k("jump.1", "Coda", "Repeats", "", Music('\u{E048}'), "", ""),
+    k("jump.2", "To Coda", "Repeats", "", Word("To Coda"), "", ""),
+    k("jump.3", "Fine", "Repeats", "", Word("Fine"), "", ""),
+    k("jump.4", "D.C.", "Repeats", "", Word("D.C."), "", "da capo"),
+    k("jump.5", "D.C. al Fine", "Repeats", "", Word("D.C. Fine"), "", "da capo"),
+    k("jump.6", "D.C. al Coda", "Repeats", "", Word("D.C. Coda"), "", "da capo"),
+    k("jump.7", "D.S.", "Repeats", "", Word("D.S."), "", "dal segno"),
+    k("jump.8", "D.S. al Fine", "Repeats", "", Word("D.S. Fine"), "", "dal segno"),
+    k("jump.9", "D.S. al Coda", "Repeats", "", Word("D.S. Coda"), "", "dal segno"),
+    k("head.0", "Round notehead", "Noteheads", "", Music('\u{E0A4}'), "", "normal"),
+    k("head.1", "Cross notehead", "Noteheads", "", Music('\u{E0A9}'), "", "x"),
+    k("head.2", "Diamond notehead", "Noteheads", "", Music('\u{E0DB}'), "", "harmonic"),
+    k("head.3", "Slash notehead", "Noteheads", "", Music('\u{E101}'), "", "rhythm"),
+    k("head.4", "Triangle notehead", "Noteheads", "", Music('\u{E0BE}'), "", ""),
+    k("head.5", "Circled cross notehead", "Noteheads", "", Music('\u{E0B3}'), "", ""),
+    k("head.6", "No notehead", "Noteheads", "", Line("hide"), "", "stem only"),
+    // words
+    k("type.lyric.0", "Lyrics, verse 1", "Words", "L", Line("lyric"), "Verse 1", "text sing words"),
+    k("type.lyric.1", "Lyrics, verse 2", "Words", "Shift+L", Line("lyric"), "Verse 2", "text sing words"),
+    k("type.lyric.2", "Lyrics, verse 3", "Words", "", Line("lyric"), "Verse 3", "text sing words"),
+    k("type.chord", "Chord symbol", "Words", "K", Line("chord"), "Chord", "harmony"),
+    k("type.diagram", "Chord diagram", "Guitar", "Shift+K", Line("diagram"), "Diagram", "fretboard grid shape"),
+    k("type.technique", "Technique text", "Words", "Ctrl+Shift+T", Line("text"), "Technique", "pizz arco mute"),
+    k("type.expression", "Expression text", "Words", "Alt+X", Icon::Word("dolce"), "", "italic"),
+    k("type.plain", "Plain text", "Words", "", Line("font"), "Plain", ""),
+    k("type.boxed", "Boxed text", "Words", "", Line("boxed"), "Boxed", "frame"),
+    k("type.dynamic", "Type a dynamic", "Words", "Ctrl+D", Music('\u{E52D}'), "Type", ""),
+    k("type.tempo", "Tempo mark", "Words", "Ctrl+Alt+T", Music('\u{E1D5}'), "Tempo", "speed bpm metronome"),
+    k("type.rehearsal", "Rehearsal mark", "Words", "Ctrl+M", Line("boxed"), "Rehearsal", "letter section"),
+    k("type.finger", "Fingering", "Words", "Alt+G", Icon::Word("1 2"), "Finger", "fingers"),
+    k("score.meta", "Title, composer and credits", "Words", "", Line("info"), "Titles", "subtitle lyricist copyright"),
+    // sound
+    k("play.toggle", "Play or stop", "Sound", "Space", Line("play"), "Play", "listen playback"),
+    k("play.start", "Play from the beginning", "Sound", "Ctrl+Shift+Space", Line("start"), "", "rewind"),
+    k("play.loop", "Loop the selection", "Sound", "Alt+L", Line("loop"), "Loop", "practice repeat"),
+    k("play.metro", "Metronome", "Sound", "Alt+M", Line("metro"), "Click", ""),
+    k("play.slower", "Slower", "Sound", "Alt+Minus", Word("−"), "", "speed tempo"),
+    k("play.faster", "Faster", "Sound", "Alt+Equals", Word("+"), "", "speed tempo"),
+    k("play.hear", "Hear notes while writing", "Sound", "", Line("keys"), "Hear notes", ""),
+    k("play.midi", "MIDI keyboard", "Sound", "", Line("keys"), "MIDI input", "controller device"),
+    // guitar
+    k("gtr.bend.1", "Bend, half step", "Guitar", "", Word("½"), "", ""),
+    k("gtr.bend.2", "Bend, whole step", "Guitar", "", Word("full"), "", ""),
+    k("gtr.slide", "Slide to the next note", "Guitar", "", Word("sl."), "", ""),
+    k("gtr.string.up", "Move to the string above", "Guitar", "Alt+Shift+Up", Line("up"), "String", "tab fret"),
+    k("gtr.string.down", "Move to the string below", "Guitar", "Alt+Shift+Down", Line("down"), "String", "tab fret"),
+    // bars
+    k("bars.add", "Add a bar at the end", "Bars", "Ctrl+B", Line("bar-add"), "Add", "measure"),
+    k("bars.insert", "Insert a bar before", "Bars", "Ctrl+Shift+B", Line("bar-add"), "Insert", "measure"),
+    k("bars.many", "Add several bars", "Bars", "", Line("bars"), "Several", "measures"),
+    k("bars.delete", "Delete bars", "Bars", "Ctrl+Delete", Line("bar-del"), "Delete", "measures remove"),
+    // page
+    k("view.pages", "Page view", "View", "", Line("page"), "Pages", ""),
+    k("view.strip", "Continuous scroll view", "View", "Ctrl+Shift+P", Line("strip"), "Scroll", "galley strip panorama"),
+    k("view.vertical", "Stack pages downwards", "View", "", Line("gap"), "Stack", "vertical"),
+    k("page.setup", "Page set-up", "Page", "Ctrl+Shift+L", Line("margins"), "Page set-up", "size margins paper a4 letter"),
+    k("page.landscape", "Turn the page", "Page", "", Line("landscape"), "Turn", "landscape portrait orientation"),
+    k("page.bigger", "Larger staves", "Page", "", Line("staff"), "+", "staff size"),
+    k("page.smaller", "Smaller staves", "Page", "", Line("staff"), "−", "staff size"),
+    k("page.system", "System break after this bar", "Page", "Ctrl+Enter", Line("break"), "Line break", "new line"),
+    k("page.page", "Page break after this bar", "Page", "Ctrl+Shift+Enter", Line("page-break"), "Page break", ""),
+    k("page.lock", "Lock the line breaks as they are", "Page", "", Line("lock"), "Lock", "freeze layout"),
+    k("page.unlock", "Remove all breaks", "Page", "", Line("clear"), "Unlock", "automatic layout"),
+    k("page.wider", "More room in these bars", "Page", "", Line("swap"), "Wider", "stretch spacing"),
+    k("page.narrower", "Less room in these bars", "Page", "", Line("reduce"), "Tighter", "spacing"),
+    k("page.reset", "Put moved objects back", "Page", "Ctrl+Shift+R", Line("magnet"), "Reset", "position default"),
+    k("page.empty", "Hide empty staves", "Page", "", Line("hide"), "Hide empty", ""),
+    k("page.multirest", "Join empty bars into long rests", "Page", "", Word("H"), "Long rests", "multirest"),
+    // house style
+    k("style.open", "House style", "House style", "", Line("style"), "All settings", "engraving rules thickness"),
+    k("style.collide", "Avoid collisions", "House style", "", Line("magnet"), "Avoid collisions", "magnetic"),
+    k("style.numbers", "Bar numbers", "House style", "", Word("12"), "Bar numbers", ""),
+    k("style.tighter", "Tighter note spacing", "House style", "", Word("−"), "Spacing", ""),
+    k("style.looser", "Looser note spacing", "House style", "", Word("+"), "Spacing", ""),
+    k("style.font", "Next text font", "House style", "", Line("font"), "Text font", "typeface"),
+    // players
+    k("players.open", "Players", "Players", "I", Line("players"), "Players", "instruments add remove staves"),
+    k("players.change", "Change instrument from here", "Players", "", Line("swap"), "Change", "double switch"),
+    k("players.concert", "Show concert pitch", "Players", "", Word("C"), "Concert pitch", "transposing sounding"),
+    k("players.ossia", "Add an ossia above", "Players", "", Line("ossia"), "Ossia", "alternative staff"),
+    k("parts.make", "Make a part for every player", "Players", "", Line("part"), "Make parts", "linked"),
+    k("parts.extract", "Save this part as its own score", "Players", "", Line("extract"), "Extract", ""),
+    k("parts.next", "Next part", "Players", "Alt+W", Line("part"), "", "switch"),
+    k("arr.explode", "Spread chords over the staves below", "Arrange", "", Line("explode"), "Spread", "explode"),
+    k("arr.reduce", "Gather staves into chords", "Arrange", "", Line("reduce"), "Gather", "reduce"),
+    k("arr.double", "Double the note values", "Arrange", "", Line("double"), "Double", "augment"),
+    k("arr.halve", "Halve the note values", "Arrange", "", Line("halve"), "Halve", "diminish"),
+    k("arr.retro", "Reverse the order of notes", "Arrange", "", Line("retro"), "Reverse", "retrograde"),
+    k("arr.invert", "Mirror the melody", "Arrange", "", Line("invert"), "Mirror", "inversion"),
+    // panes and app
+    k("pane.keypad", "Show or hide the keypad", "Panes", "Alt+K", Line("keys"), "Keypad", "panel"),
+    k("pane.inspector", "Show or hide the inspector", "Panes", "Alt+I", Line("info"), "Inspector", "properties panel"),
+    k("pane.mixer", "Show or hide the mixer", "Panes", "Ctrl+Alt+M", Line("mixer"), "Mixer", "volume sounds panel"),
+    k("pane.parts", "Show or hide the parts list", "Panes", "", Line("part"), "Parts", "panel"),
+    k("pane.history", "Show or hide the history", "Panes", "", Line("history"), "History", "undo list panel"),
+    k("pane.checks", "Show or hide the score check", "Panes", "", Line("check"), "Check score", "proofread validate errors panel"),
+    k("app.palette", "Find a command", "VillaWolf", "Ctrl+Space Ctrl+K", Line("search"), "", "search palette"),
+    k("app.help", "Help", "VillaWolf", "F1", Line("help"), "Help", "manual shortcuts keys"),
+    k("app.tour", "Show the first steps again", "VillaWolf", "", Line("info"), "First steps", "tour onboarding tutorial"),
+    k("app.status", "What works and what is planned", "VillaWolf", "", Line("check"), "Feature status", "prototype roadmap"),
+    k("app.prefs", "Preferences", "VillaWolf", "Ctrl+Comma", Line("gear"), "Preferences", "settings options shortcuts autosave"),
+    k("app.theme", "Day or night colours", "VillaWolf", "", Line("light"), "", "dark light theme"),
+    k("app.paper", "Dark paper on screen", "VillaWolf", "", Line("page"), "Dark paper", "theme night"),
+    k("app.ribbon", "Fold the ribbon", "VillaWolf", "Ctrl+F1", Line("panels"), "", "hide toolbar"),
+    k("app.focus", "Next area of the window", "VillaWolf", "F6", None, "", "keyboard"),
+    k("zoom.in", "Zoom in", "View", "Ctrl+Equals Ctrl+Plus Ctrl+Shift+Plus Ctrl+Shift+Equals", Line("search"), "+", "larger"),
+    k("zoom.out", "Zoom out", "View", "Ctrl+Minus", Line("search"), "−", "smaller"),
+    k("zoom.fit", "Fit the page", "View", "Ctrl+0", Line("page"), "Fit", "whole"),
+    k("zoom.width", "Fit the width", "View", "Ctrl+9", Line("landscape"), "Width", ""),
+];
+
+pub fn all() -> &'static [Command] {
+    LIST
+}
+pub fn get(id: &str) -> Option<&'static Command> {
+    static M: OnceLock<HashMap<&'static str, usize>> = OnceLock::new();
+    M.get_or_init(|| LIST.iter().enumerate().map(|(i, c)| (c.id, i)).collect()).get(id).map(|i| &LIST[*i])
+}
+
+/// The workspaces and what their ribbon holds: (caption, command ids).
+pub const TABS: &[(&str, &[(&str, &[&str])])] = &[
+    (
+        "WRITE",
+        &[
+            ("Clipboard", &["edit.copy", "edit.cut", "edit.paste", "edit.cue", "edit.repeat", "edit.delete"]),
+            ("Notes", &["write.toggle", "note.tie", "grace.1", "grace.2", "note.cue", "note.hide"]),
+            ("Tuplets", &["tup.3", "tup.2", "tup.5", "tup.6", "tup.7", "tup.other"]),
+            ("Pitch", &["pitch.up", "pitch.down", "pitch.oct.up", "pitch.oct.down", "pitch.semi.up", "pitch.semi.down", "pitch.transpose", "pitch.respell"]),
+            ("Beams and stems", &["beam.auto", "beam.break", "beam.join", "beam.none", "stem.flip"]),
+            ("Bars", &["bars.add", "bars.insert", "bars.many", "bars.delete"]),
+            ("Signatures", &["bar.key", "bar.time"]),
+        ],
+    ),
+    (
+        "MARKS",
+        &[
+            ("Dynamics", &["dyn.pp", "dyn.p", "dyn.mp", "dyn.mf", "dyn.f", "dyn.ff", "dyn.sfz", "dyn.fp", "span.1", "span.2"]),
+            ("Lines", &["span.0", "span.7", "span.3", "span.4", "span.8", "span.9", "span.11", "span.12"]),
+            ("Articulation", &["art.0", "art.1", "art.2", "art.3", "art.4", "art.5", "art.6", "art.7", "art.8", "art.9", "art.15", "art.16"]),
+            ("Ornaments", &["art.10", "art.11", "art.12", "art.13", "mark.arpeggio", "trem.1", "trem.2", "trem.3"]),
+            ("Clefs", &["clef.0", "clef.1", "clef.2", "clef.3", "clef.4", "clef.8"]),
+            ("Barlines", &["line.0", "line.1", "line.2", "line.3", "rep.start", "rep.end", "rep.simile", "volta.1", "volta.2"]),
+            ("Jumps", &["jump.0", "jump.1", "jump.2", "jump.3", "jump.4", "jump.5", "jump.7", "jump.9"]),
+            ("Noteheads", &["head.0", "head.1", "head.2", "head.3", "head.4", "head.5"]),
+        ],
+    ),
+    (
+        "WORDS",
+        &[
+            ("Lyrics", &["type.lyric.0", "type.lyric.1", "type.lyric.2"]),
+            ("Harmony", &["type.chord", "type.diagram"]),
+            ("Text", &["type.technique", "type.expression", "type.plain", "type.boxed", "type.dynamic", "type.finger"]),
+            ("For everyone", &["type.tempo", "type.rehearsal"]),
+            ("Front page", &["score.meta"]),
+        ],
+    ),
+    (
+        "SOUND",
+        &[
+            ("Transport", &["play.toggle", "play.start", "play.loop", "play.metro"]),
+            ("Speed", &["play.slower", "play.faster"]),
+            ("Balance", &["pane.mixer"]),
+            ("Writing", &["play.hear", "play.midi"]),
+            ("Guitar", &["gtr.bend.1", "gtr.bend.2", "gtr.slide", "span.13", "span.14", "gtr.string.up", "gtr.string.down"]),
+            ("Sound files", &["file.export"]),
+        ],
+    ),
+    (
+        "PAGE",
+        &[
+            ("View", &["view.pages", "view.strip", "view.vertical", "zoom.fit", "zoom.width"]),
+            ("Paper", &["page.setup", "page.landscape"]),
+            ("Staff size", &["page.bigger", "page.smaller"]),
+            ("Breaks", &["page.system", "page.page", "page.lock", "page.unlock"]),
+            ("Spacing", &["page.wider", "page.narrower", "page.reset"]),
+            ("Staves", &["page.empty", "page.multirest"]),
+        ],
+    ),
+    (
+        "HOUSE",
+        &[
+            ("House style", &["style.open", "style.font"]),
+            ("Spacing", &["style.tighter", "style.looser"]),
+            ("Rules", &["style.collide", "style.numbers"]),
+            ("Front page", &["score.meta"]),
+        ],
+    ),
+    (
+        "PLAYERS",
+        &[
+            ("Players", &["players.open", "players.change", "players.ossia", "players.concert"]),
+            ("Linked parts", &["pane.parts", "parts.make", "parts.next", "parts.extract"]),
+            ("Arrange", &["arr.explode", "arr.reduce", "arr.double", "arr.halve", "arr.retro", "arr.invert"]),
+        ],
+    ),
+    (
+        "REVIEW",
+        &[
+            ("Proof", &["pane.checks", "pane.history"]),
+            ("Safety", &["file.backups"]),
+            ("Panes", &["pane.keypad", "pane.inspector", "pane.mixer", "pane.parts"]),
+            ("Look", &["app.theme", "app.paper", "app.ribbon"]),
+            ("VillaWolf", &["app.help", "app.tour", "app.status", "app.prefs"]),
+        ],
+    ),
+];
+
+// ---------------------------------------------------------------- shortcuts
+
+/// "Ctrl+Shift+K" in one fixed order and spelling, or None when it isn't a key.
+pub fn normal(t: &str) -> Option<String> {
+    let mut m = Modifiers::NONE;
+    let mut rest = t.trim();
+    loop {
+        if let Some(r) = rest.strip_prefix("Ctrl+") {
+            m.ctrl = true;
+            rest = r;
+        } else if let Some(r) = rest.strip_prefix("Alt+") {
+            m.alt = true;
+            rest = r;
+        } else if let Some(r) = rest.strip_prefix("Shift+") {
+            m.shift = true;
+            rest = r;
+        } else {
+            break;
+        }
+    }
+    let key = match rest {
+        "'" => Key::Quote,
+        "/" => Key::Slash,
+        "Up" => Key::ArrowUp,
+        "Down" => Key::ArrowDown,
+        "Left" => Key::ArrowLeft,
+        "Right" => Key::ArrowRight,
+        r => Key::from_name(r)?,
+    };
+    Some(spell(m, key))
+}
+pub fn spell(m: Modifiers, k: Key) -> String {
+    let n = match k {
+        Key::ArrowUp => "Up",
+        Key::ArrowDown => "Down",
+        Key::ArrowLeft => "Left",
+        Key::ArrowRight => "Right",
+        Key::OpenBracket => "[",
+        Key::CloseBracket => "]",
+        Key::Backslash => "\\",
+        Key::Comma => ",",
+        Key::Period => ".",
+        Key::Semicolon => ";",
+        Key::Quote => "'",
+        Key::Slash => "/",
+        Key::Minus => "-",
+        Key::Equals => "=",
+        k => k.name(),
+    };
+    format!("{}{}{}{n}", if m.ctrl || m.command { "Ctrl+" } else { "" }, if m.alt { "Alt+" } else { "" }, if m.shift { "Shift+" } else { "" })
+}
+/// The shortcuts in force for a command.
+pub fn keys_of(p: &Prefs, c: &Command) -> Vec<String> {
+    let t = p.keys.get(c.id).map_or(c.key, |s| s.as_str());
+    t.split(' ').filter(|x| !x.is_empty()).filter_map(normal).collect()
+}
+pub fn keymap(p: &Prefs) -> HashMap<String, &'static str> {
+    let mut m = HashMap::new();
+    for c in LIST {
+        for key in keys_of(p, c) {
+            m.insert(key, c.id);
+        }
+    }
+    m
+}
+/// Fuzzy search: every typed word must appear somewhere.
+pub fn search(q: &str) -> Vec<&'static Command> {
+    let q = q.to_lowercase();
+    let ws: Vec<&str> = q.split_whitespace().collect();
+    let mut v: Vec<(i32, &Command)> = LIST
+        .iter()
+        .filter_map(|c| {
+            let name = c.name.to_lowercase();
+            let more = format!("{} {}", c.group.to_lowercase(), c.words);
+            let mut sc = 0;
+            for w in &ws {
+                sc += if name == *w {
+                    0
+                } else if name.starts_with(w) {
+                    1
+                } else if name.split(' ').any(|x| x.starts_with(w)) {
+                    2
+                } else if name.contains(w) {
+                    4
+                } else if more.split(' ').any(|x| x.starts_with(w)) {
+                    5
+                } else {
+                    return Option::None;
+                };
+            }
+            Some((sc, c))
+        })
+        .collect();
+    v.sort_by_key(|x| x.0);
+    v.into_iter().map(|x| x.1).collect()
+}
+
+// ---------------------------------------------------------------- running them
+
+/// Things only the window can do; the rest is done right here.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Ask {
+    ZoomIn,
+    ZoomOut,
+    Fit,
+    Width,
+    NextArea,
+}
+
+fn tail<T: std::str::FromStr>(id: &str) -> Option<T> {
+    id.rsplit('.').next()?.parse().ok()
+}
+/// Commands that make sense without an open score.
+pub fn always(id: &str) -> bool {
+    id.starts_with("app.") || matches!(id, "file.new" | "file.open" | "file.sample" | "file.backups" | "file.quit" | "play.midi" | "play.hear")
+}
+
+impl App {
+    pub fn can(&self, id: &str) -> bool {
+        if self.score.is_none() {
+            return always(id);
+        }
+        match id {
+            "edit.undo" => !self.undo.is_empty(),
+            "edit.redo" => !self.redo.is_empty(),
+            "edit.paste" | "edit.cue" => self.clip.is_some(),
+            "parts.extract" => matches!(self.showing, Showing::Part(_)),
+            "parts.next" => !self.s().parts.is_empty(),
+            _ => true,
+        }
+    }
+    /// Lit up in the ribbon and keypad.
+    pub fn is_on(&self, id: &str) -> bool {
+        match id {
+            "app.paper" => return self.prefs.dark_paper,
+            "play.hear" => return self.prefs.hear_notes,
+            "play.midi" => return self.midi_in.open.is_some(),
+            _ => {}
+        }
+        if let Some(p) = pane_of(id) {
+            return self.prefs.left.contains(&p) || self.prefs.right.contains(&p);
+        }
+        let Some(s) = &self.score else { return false };
+        match id {
+            "write.toggle" => return self.caret.is_some(),
+            "play.toggle" => return self.speaker.playing(),
+            "play.loop" => return self.looping,
+            "play.metro" => return self.metro,
+            "view.pages" => return !self.strip,
+            "view.strip" => return self.strip,
+            "view.vertical" => return self.prefs.vertical,
+            "page.empty" => return self.setup().hide_empty,
+            "page.multirest" => return self.setup().multirest,
+            "page.landscape" => return self.setup().w > self.setup().h,
+            "style.collide" => return s.style.avoid_collisions,
+            "style.numbers" => return s.style.bar_numbers,
+            "players.concert" => return s.concert,
+            _ => {}
+        }
+        let head = |h: Option<(Head, AccMode, i8)>, id: &str| -> bool {
+            let Some((hd, m, a)) = h else { return false };
+            match id {
+                "acc.paren" => m == AccMode::Paren,
+                "acc.hide" => m == AccMode::Hide,
+                _ if id.starts_with("acc.") => a != 0 && tail(id) == Some(a),
+                _ => Head::ALL.get(tail::<usize>(id).unwrap_or(9)).map_or(false, |x| x.0 == hd),
+            }
+        };
+        if self.caret.is_some() {
+            let p = &self.pen;
+            return match id {
+                "dur.dot" => p.dur.dots > 0,
+                _ if id.starts_with("dur.") => tail(id) == Some(p.dur.base),
+                _ if id.starts_with("acc.") => p.acc.is_some() && tail(id) == p.acc,
+                _ if id.starts_with("voice.") => tail(id) == Some(p.voice),
+                _ if id.starts_with("grace.") => tail(id) == Some(p.grace),
+                _ if id.starts_with("art.") => tail::<u32>(id).map_or(false, |b| p.art >> b & 1 == 1),
+                _ if id.starts_with("head.") => p.head.map_or(false, |h| head(Some((h, AccMode::Auto, 0)), id)),
+                _ => false,
+            };
+        }
+        // The first selected note speaks for the selection.
+        let Some(t) = self.first_target() else { return false };
+        let Some((_, e)) = s.find_event(t.0, t.1, t.2, t.3) else { return false };
+        let n = match &self.sel {
+            Sel::Items(v) => v.iter().find_map(|x| if let Elem::Note { n, .. } = x { e.notes.get(*n) } else { Option::None }),
+            _ => e.notes.first(),
+        };
+        match id {
+            "dur.dot" => e.dur.dots > 0,
+            "write.rest" => e.is_rest(),
+            "note.tie" => n.map_or(false, |n| n.tie),
+            "note.cue" => e.cue,
+            "note.hide" => e.hidden,
+            "mark.arpeggio" => e.arpeggio,
+            "beam.auto" => e.beam == BeamMode::Auto,
+            "beam.break" => e.beam == BeamMode::Break,
+            "beam.join" => e.beam == BeamMode::Join,
+            "beam.none" => e.beam == BeamMode::None,
+            "gtr.slide" => n.map_or(false, |n| n.slide),
+            _ if id.starts_with("gtr.bend.") => n.map_or(false, |n| Some(n.bend) == tail(id)),
+            _ if id.starts_with("dur.") => tail(id) == Some(e.dur.base),
+            _ if id.starts_with("voice.") => tail(id) == Some(t.2),
+            _ if id.starts_with("trem.") => tail(id) == Some(e.trem),
+            _ if id.starts_with("tup.") => e.tup.map_or(false, |u| tail(id) == Some(u.n)),
+            _ if id.starts_with("art.") => tail::<u32>(id).map_or(false, |b| e.art >> b & 1 == 1),
+            _ if id.starts_with("acc.") || id.starts_with("head.") => {
+                let (d, c, _) = s.shift_at(t.0, t.1);
+                head(n.map(|n| (n.head, n.acc, n.pitch.transpose(d, c).alter)), id)
+            }
+            _ => false,
+        }
+    }
+    /// Cheap version of `targets().first()` for the ribbon, asked many times a frame.
+    pub fn first_target(&self) -> Option<Target> {
+        match &self.sel {
+            Sel::Items(v) if v.len() == 1 => self.targets().first().copied(),
+            Sel::Items(_) => self.targets().first().copied(),
+            Sel::Range(r) => {
+                let s = self.s();
+                let c = s.cell(r.s0, r.a.0);
+                c.voices.iter().enumerate().find_map(|(v, evs)| {
+                    let mut t = 0;
+                    evs.iter().find_map(|e| {
+                        t += e.ticks();
+                        (t > r.a.1).then_some((r.s0, r.a.0, v, e.id, t - e.ticks()))
+                    })
+                })
+            }
+            Sel::None => Option::None,
+        }
+    }
+
+    /// Do it. Returns a wish when the window itself has to act.
+    pub fn run(&mut self, id: &'static str) -> Option<Ask> {
+        if !self.can(id) {
+            return Option::None;
+        }
+        let n: Option<i64> = tail(id);
+        let head = id.split('.').next().unwrap();
+        match (head, n) {
+            ("note", Some(n)) => self.letter(n as i8, false),
+            ("add", Some(n)) => self.letter(n as i8, true),
+            ("dur", Some(n)) => self.set_dur(n as i8),
+            ("acc", Some(n)) => self.accidental(n as i8),
+            ("tup", Some(n)) => {
+                let compound = self.anchor().map_or(false, |a| self.s().time_at(a.1).compound());
+                let m = match n {
+                    2 => 3,
+                    3 => 2,
+                    5 | 6 | 7 => 4,
+                    _ => 8,
+                };
+                // A duplet fills the time of three in compound time.
+                let _ = compound;
+                self.tuplet(n as u16, m)
+            }
+            ("grace", Some(n)) => {
+                if self.caret.is_none() {
+                    self.start_input();
+                }
+                self.pen.grace = if self.pen.grace == n as u8 { 0 } else { n as u8 };
+            }
+            ("voice", Some(n)) => self.voice(n as usize),
+            ("art", Some(n)) => self.toggle_art(1 << n),
+            ("trem", Some(n)) => self.tremolo(n as u8),
+            ("head", Some(n)) => self.head(Head::ALL[n as usize].0),
+            ("span", Some(n)) => self.add_span(SpanKind::ALL[n as usize].0, ""),
+            ("volta", Some(n)) => self.add_span(SpanKind::Volta, &format!("{n}.")),
+            ("clef", Some(n)) => self.set_clef(Clef::PICK[n as usize].0),
+            ("line", Some(n)) => self.bar_edit("Barline", true, |b| (b.barline, b.repeat_end) = (Barline::ALL[n as usize].0, 0)),
+            ("jump", Some(n)) => {
+                let j = Jump::ALL[n as usize].0;
+                self.bar_edit(j.text(), !matches!(j, Jump::Segno | Jump::Coda), |b| {
+                    if b.jumps.contains(&j) {
+                        b.jumps.retain(|x| *x != j)
+                    } else {
+                        b.jumps.push(j)
+                    }
+                })
+            }
+            ("dyn", _) => self.add_mark(MarkKind::Dynamic(id[4..].into())),
+            ("beam", _) => self.note_opt(id),
+            _ => return self.run_named(id),
+        }
+        Option::None
+    }
+    fn run_named(&mut self, id: &'static str) -> Option<Ask> {
+        if let Some(p) = pane_of(id) {
+            let (l, r) = (&mut self.prefs.left, &mut self.prefs.right);
+            if l.contains(&p) || r.contains(&p) {
+                l.retain(|x| *x != p);
+                r.retain(|x| *x != p);
+            } else if p == Pane::Keypad {
+                l.push(p);
+            } else {
+                r.push(p);
+            }
+            self.prefs.save();
+            return Option::None;
+        }
+        let words = match id {
+            "type.lyric.0" => Some(Words::Lyric(0)),
+            "type.lyric.1" => Some(Words::Lyric(1)),
+            "type.lyric.2" => Some(Words::Lyric(2)),
+            "type.chord" => Some(Words::Chord),
+            "type.diagram" => Some(Words::Diagram),
+            "type.technique" => Some(Words::Text(TextStyle::Technique)),
+            "type.expression" => Some(Words::Text(TextStyle::Expression)),
+            "type.plain" => Some(Words::Text(TextStyle::Plain)),
+            "type.boxed" => Some(Words::Text(TextStyle::Boxed)),
+            "type.dynamic" => Some(Words::Dynamic),
+            "type.tempo" => Some(Words::Tempo),
+            "type.rehearsal" => Some(Words::Rehearsal),
+            "type.finger" => Some(Words::Finger),
+            _ => Option::None,
+        };
+        if let Some(w) = words {
+            self.start_typing(w);
+            return Option::None;
+        }
+        match id {
+            "file.new" | "file.open" | "file.sample" | "file.close" | "file.quit" if self.dirty() => self.dialog = Some(Dialog::Unsaved(id)),
+            "file.new" | "file.open" | "file.sample" | "file.close" | "file.quit" => self.go_on(id),
+            "file.save" => {
+                self.save();
+            }
+            "file.saveas" => {
+                self.save_as();
+            }
+            "file.export" => self.dialog = Some(Dialog::Export),
+            "file.backups" => self.dialog = Some(Dialog::Backups),
+            "edit.undo" => self.undo(),
+            "edit.redo" => self.redo(),
+            "edit.copy" => {
+                if self.copy() {
+                    self.say("Copied");
+                }
+            }
+            "edit.cut" => {
+                if self.copy() {
+                    self.delete();
+                }
+            }
+            "edit.paste" => self.paste(false),
+            "edit.cue" => self.paste(true),
+            "edit.repeat" => self.repeat(),
+            "edit.delete" if self.caret.is_some() => self.rub_out(),
+            "edit.delete" => self.delete(),
+            "edit.all" => self.select_all(),
+            "edit.escape" => {
+                if self.caret.is_some() {
+                    // Leave with the last written note selected.
+                    let p = self.prev_event();
+                    self.stop_input();
+                    if let Some((st, b, v, i, _)) = p {
+                        let e = self.s().find_event(st, b, v, i).map(|e| self.elem_at(st, b, v, e.1));
+                        self.select(e.map_or(Sel::None, |e| Sel::Items(vec![e])));
+                    }
+                } else {
+                    self.select(Sel::None);
+                }
+            }
+            "go.left" => self.go(false, false),
+            "go.right" => self.go(true, false),
+            "go.bar.left" => self.go(false, true),
+            "go.bar.right" => self.go(true, true),
+            "go.up" => self.go_staff(false),
+            "go.down" => self.go_staff(true),
+            "go.home" | "go.end" => {
+                let staff = self.anchor().map_or(self.view().staves[0], |a| a.0);
+                let bar = if id == "go.home" { 0 } else { self.s().bars.len() - 1 };
+                if let Some(c) = &mut self.caret {
+                    (c.bar, c.tick) = (bar, 0);
+                } else {
+                    self.select(Sel::Items(vec![Elem::BarRest { staff, bar }]));
+                    let e = self.events(staff, bar, 0);
+                    if let Some(e) = if bar == 0 { e.first() } else { e.last() } {
+                        let el = self.elem_at(staff, bar, 0, &e.1);
+                        self.select(Sel::Items(vec![el]));
+                    }
+                }
+                self.reveal = true;
+            }
+            "extend.left" => self.extend(-1, 0, false),
+            "extend.right" => self.extend(1, 0, false),
+            "extend.bar.left" => self.extend(-1, 0, true),
+            "extend.bar.right" => self.extend(1, 0, true),
+            "extend.up" => self.extend(0, -1, false),
+            "extend.down" => self.extend(0, 1, false),
+            "pitch.up" => self.nudge(true, 0),
+            "pitch.down" => self.nudge(false, 0),
+            "pitch.oct.up" => self.nudge(true, 1),
+            "pitch.oct.down" => self.nudge(false, 1),
+            "pitch.semi.up" => self.nudge(true, 2),
+            "pitch.semi.down" => self.nudge(false, 2),
+            "pitch.transpose" => self.dialog = Some(Dialog::Transpose),
+            "pitch.respell" => self.note_opt("respell"),
+            "write.toggle" if self.caret.is_some() => return self.run_named("edit.escape"),
+            "write.toggle" => self.start_input(),
+            "write.rest" => self.write_rest(),
+            "dur.dot" => self.dot(),
+            "acc.paren" | "acc.hide" | "stem.flip" => self.note_opt(id),
+            "note.tie" => self.tie(),
+            "tup.other" => self.dialog = Some(Dialog::Tuplet),
+            "voice.next" => {
+                let v = (self.pen.voice + 1) % 4;
+                self.voice(v);
+                self.say(&format!("Voice {}", v + 1));
+            }
+            "note.cue" => self.note_opt("cue.toggle"),
+            "note.hide" => self.note_opt("hide"),
+            "mark.arpeggio" => self.note_opt("arpeggio"),
+            "bar.key" => self.dialog = Some(Dialog::Key),
+            "bar.time" => self.dialog = Some(Dialog::Time),
+            "rep.start" => self.bar_edit("Start repeat", false, |b| b.repeat_start = !b.repeat_start),
+            "rep.end" => self.bar_edit("End repeat", true, |b| b.repeat_end = if b.repeat_end > 0 { 0 } else { 2 }),
+            "rep.simile" => {
+                if let Some((st, bar, _)) = self.need_anchor() {
+                    if bar == 0 {
+                        self.warn("There is no bar before this one to repeat.");
+                    } else {
+                        self.edit("Repeat-bar sign", |s| {
+                            let c = s.cell_mut(st, bar);
+                            c.simile = !c.simile;
+                            c.voices = Default::default();
+                        });
+                    }
+                }
+            }
+            "score.meta" => self.dialog = Some(Dialog::Meta),
+            "play.toggle" => self.play(false),
+            "play.start" => {
+                self.speaker.stop();
+                self.play(true)
+            }
+            "play.loop" => {
+                self.looping = !self.looping;
+                self.refresh_sound();
+                self.play_changed();
+            }
+            "play.metro" => {
+                self.metro = !self.metro;
+                self.play_changed();
+            }
+            "play.slower" | "play.faster" => {
+                self.speed = (self.speed + if id == "play.slower" { -0.1 } else { 0.1 }).clamp(0.2, 2.0);
+                self.play_changed();
+                self.say(&format!("Playing at {:.0} % speed", self.speed * 100.0));
+            }
+            "play.hear" => {
+                self.prefs.hear_notes = !self.prefs.hear_notes;
+                self.prefs.save();
+            }
+            "play.midi" | "app.prefs" => self.dialog = Some(Dialog::Prefs),
+            "gtr.bend.1" => self.bend(1),
+            "gtr.bend.2" => self.bend(2),
+            "gtr.slide" => self.note_opt("slide"),
+            "gtr.string.up" => self.move_string(-1),
+            "gtr.string.down" => self.move_string(1),
+            "bars.add" => self.insert_bars(1, true),
+            "bars.insert" => self.insert_bars(1, false),
+            "bars.many" => self.dialog = Some(Dialog::AddBars),
+            "bars.delete" => self.delete_bars(),
+            "view.pages" => self.strip = false,
+            "view.strip" => self.strip = !self.strip,
+            "view.vertical" => {
+                self.prefs.vertical = !self.prefs.vertical;
+                self.prefs.save();
+                self.reveal = true;
+            }
+            "page.setup" => self.dialog = Some(Dialog::PageSetup),
+            "page.landscape" => self.edit_setup("Turn the page", |p| std::mem::swap(&mut p.w, &mut p.h)),
+            "page.bigger" => self.edit_setup("Staff size", |p| p.staff_mm = (p.staff_mm + 0.25).min(12.0)),
+            "page.smaller" => self.edit_setup("Staff size", |p| p.staff_mm = (p.staff_mm - 0.25).max(2.5)),
+            "page.system" => self.toggle_break(Break::System),
+            "page.page" => self.toggle_break(Break::Page),
+            "page.lock" => self.lock_breaks(),
+            "page.unlock" => self.edit_setup("Remove all breaks", |p| p.breaks.clear()),
+            "page.wider" | "page.narrower" => {
+                let Some((a, b)) = self.bar_range() else {
+                    self.warn("Select the bars to change.");
+                    return Option::None;
+                };
+                let f = if id == "page.wider" { 1.1 } else { 1.0 / 1.1 };
+                self.edit("Bar width", |s| (a..=b).for_each(|i| s.bar_mut(i).stretch = (s.bars[i].stretch * f).clamp(0.4, 4.0)));
+            }
+            "page.reset" => self.reset_position(),
+            "page.empty" => self.edit_setup("Hide empty staves", |p| p.hide_empty = !p.hide_empty),
+            "page.multirest" => self.edit_setup("Long rests", |p| p.multirest = !p.multirest),
+            "style.open" => self.dialog = Some(Dialog::Style),
+            "style.collide" => self.edit("Avoid collisions", |s| s.style.avoid_collisions = !s.style.avoid_collisions),
+            "style.numbers" => self.edit("Bar numbers", |s| s.style.bar_numbers = !s.style.bar_numbers),
+            "style.tighter" => self.edit_smooth("Note spacing", |s| s.style.spacing = (s.style.spacing - 0.05).max(0.5)),
+            "style.looser" => self.edit_smooth("Note spacing", |s| s.style.spacing = (s.style.spacing + 0.05).min(2.5)),
+            "style.font" => {
+                let f = crate::draw::TEXT_FONTS;
+                let i = f.iter().position(|x| *x == self.s().style.text_font).unwrap_or(0);
+                self.edit("Text font", |s| s.style.text_font = f[(i + 1) % f.len()].into());
+            }
+            "players.open" => self.dialog = Some(Dialog::Players),
+            "players.change" => {
+                if self.need_anchor().is_some() {
+                    self.dialog = Some(Dialog::ChangeInstrument);
+                }
+            }
+            "players.concert" => self.edit("Concert pitch", |s| s.concert = !s.concert),
+            "players.ossia" => match (self.anchor(), self.bar_range()) {
+                (Some(a), Some((x, y))) => {
+                    self.edit("Add ossia", |s| s.add_ossia(a.0, x, y + 1));
+                    self.select(Sel::None);
+                    self.caret = Option::None;
+                }
+                _ => self.warn("Select the bars that need an alternative."),
+            },
+            "parts.make" => {
+                let n = self.s().parts.len();
+                self.edit("Make parts", |s| {
+                    let mut seen: HashMap<String, usize> = HashMap::new();
+                    for p in s.players.clone() {
+                        let c = seen.entry(p.instr.name.clone()).or_default();
+                        *c += 1;
+                        if s.parts.iter().any(|x| x.players == [p.id]) {
+                            continue;
+                        }
+                        let same = s.players.iter().filter(|x| x.instr.name == p.instr.name).count();
+                        let name = if same > 1 { format!("{} {}", p.instr.name, c) } else { p.instr.name.clone() };
+                        let setup = part_setup(&s.setup);
+                        s.parts.push(Part { id: new_id(), name, players: vec![p.id], setup });
+                    }
+                });
+                if self.s().parts.len() == n {
+                    self.never_mind();
+                    self.say("Every player already has a part.");
+                } else {
+                    self.say("Parts are ready. They follow every change in the full score.");
+                    if !self.is_on("pane.parts") {
+                        self.run_named("pane.parts");
+                    }
+                }
+            }
+            "parts.next" => {
+                let p = &self.s().parts;
+                let i = match self.showing {
+                    Showing::Full => 0,
+                    Showing::Part(id) => p.iter().position(|x| x.id == id).map_or(0, |i| i + 1),
+                };
+                let to = p.get(i).map_or(Showing::Full, |x| Showing::Part(x.id));
+                self.show(to);
+            }
+            "parts.extract" => {
+                if let Showing::Part(pid) = self.showing {
+                    let part = self.s().parts.iter().find(|x| x.id == pid).cloned().unwrap();
+                    let sc = self.s().extract(&part);
+                    let name = format!("{} - {}", self.title(), part.name);
+                    if let Some(p) = pick_save(&name, files::EXT, "VillaWolf score") {
+                        match files::write_safely(&p, files::to_text(&sc).as_bytes()) {
+                            Ok(()) => self.say(&format!("Saved the {} part as its own score.", part.name)),
+                            Err(e) => self.warn(&e),
+                        }
+                    }
+                }
+            }
+            "arr.explode" => self.arrange(true),
+            "arr.reduce" => self.arrange(false),
+            "arr.double" => self.transform("double"),
+            "arr.halve" => self.transform("halve"),
+            "arr.retro" => self.transform("retro"),
+            "arr.invert" => self.transform("invert"),
+            "app.palette" => {
+                self.palette = Some(String::new());
+                self.palette_ix = 0;
+            }
+            "app.help" => self.dialog = Some(Dialog::Help),
+            "app.tour" => self.prefs.toured = false,
+            "app.status" => self.dialog = Some(Dialog::Status),
+            "app.theme" => {
+                self.prefs.dark = !self.prefs.dark;
+                self.prefs.save();
+            }
+            "app.paper" => {
+                self.prefs.dark_paper = !self.prefs.dark_paper;
+                self.prefs.save();
+            }
+            "app.ribbon" => {
+                self.prefs.ribbon = !self.prefs.ribbon;
+                self.prefs.save();
+            }
+            "app.focus" => return Some(Ask::NextArea),
+            "zoom.in" => return Some(Ask::ZoomIn),
+            "zoom.out" => return Some(Ask::ZoomOut),
+            "zoom.fit" => return Some(Ask::Fit),
+            "zoom.width" => return Some(Ask::Width),
+            _ => debug_assert!(false, "no action for {id}"),
+        }
+        Option::None
+    }
+    pub fn show(&mut self, to: Showing) {
+        self.showing = to;
+        self.caret = Option::None;
+        self.typing = Option::None;
+        // Keep the selection only where it can be seen.
+        let v = self.view().staves;
+        let ok = match &self.sel {
+            Sel::Range(r) => v.contains(&r.s0) && v.contains(&r.s1),
+            Sel::Items(_) => self.targets().iter().all(|t| v.contains(&t.0)),
+            Sel::None => true,
+        };
+        if !ok {
+            self.select(Sel::None);
+        }
+        self.reveal = true;
+    }
+    /// The part of new/open/close/quit that comes after unsaved work is dealt with.
+    pub fn go_on(&mut self, id: &'static str) {
+        match id {
+            "file.new" => self.dialog = Some(Dialog::New),
+            "file.open" => {
+                if let Some(p) = rfd::FileDialog::new().add_filter("Music", &[files::EXT, "musicxml", "xml", "mxl", "mid", "midi"]).add_filter("VillaWolf score", &[files::EXT]).add_filter("MusicXML", &["musicxml", "xml", "mxl"]).add_filter("MIDI", &["mid", "midi"]).pick_file() {
+                    self.open_path(p);
+                }
+            }
+            "file.sample" => self.open_score(crate::sample::sample(), Option::None, true),
+            "file.close" => self.close_score(),
+            "file.backups.open" => self.dialog = Some(Dialog::Backups),
+            "file.quit" => {
+                if let Some(s) = &self.session {
+                    s.clear();
+                }
+                self.quit = true;
+            }
+            _ => {}
+        }
+    }
+    pub fn save(&mut self) -> bool {
+        match self.path.clone() {
+            Some(p) => self.save_to(p),
+            Option::None => self.save_as(),
+        }
+    }
+    pub fn save_as(&mut self) -> bool {
+        match pick_save(&self.title(), files::EXT, "VillaWolf score") {
+            Some(p) => self.save_to(p),
+            Option::None => false,
+        }
+    }
+    /// Play the selected notes on the next string up or down, at the same pitch.
+    fn move_string(&mut self, by: i32) {
+        let Some(t) = self.first_target() else { return self.warn("Select a note on a guitar staff first.") };
+        let tuning = self.tuning_for(t.0);
+        let has_tab = {
+            let s = self.s();
+            let p = s.staves[t.0].player;
+            s.staves.iter().any(|x| x.player == p && x.kind == StaffKind::Tab)
+        };
+        if !has_tab {
+            return self.warn("Only players with tablature have strings to choose from.");
+        }
+        self.each("Change string", |e, h| {
+            let fr = crate::staffdraw::tab_frets(&e.notes, &tuning);
+            for (n, st, _) in &fr {
+                if h.map_or(false, |h| h != *n) {
+                    continue;
+                }
+                let to = *st as i32 + by;
+                if to < 0 || to as usize >= tuning.len() || fr.iter().any(|f| f.1 as i32 == to) {
+                    continue;
+                }
+                let f = e.notes[*n].pitch.midi() - tuning[to as usize] as i32;
+                if (0..=24).contains(&f) {
+                    e.notes[*n].string = Some(to as u8);
+                }
+            }
+        });
+    }
+}
+fn pane_of(id: &str) -> Option<Pane> {
+    Some(match id {
+        "pane.keypad" => Pane::Keypad,
+        "pane.inspector" => Pane::Inspector,
+        "pane.mixer" => Pane::Mixer,
+        "pane.parts" => Pane::Parts,
+        "pane.history" => Pane::History,
+        "pane.checks" => Pane::Checks,
+        _ => return Option::None,
+    })
+}
+/// Ask where to save. The name is made safe for any file system.
+pub fn pick_save(name: &str, ext: &str, kind: &str) -> Option<std::path::PathBuf> {
+    let safe: String = name.chars().map(|c| if "/\\:*?\"<>|".contains(c) { '-' } else { c }).collect();
+    let p = rfd::FileDialog::new().set_file_name(format!("{safe}.{ext}")).add_filter(kind, &[ext]).save_file()?;
+    Some(if p.extension().is_some() { p } else { p.with_extension(ext) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn ids_and_keys_are_sound() {
+        let mut ids = std::collections::HashSet::new();
+        let mut keys: HashMap<String, &str> = HashMap::new();
+        for c in LIST {
+            assert!(ids.insert(c.id), "{} listed twice", c.id);
+            for t in c.key.split(' ').filter(|t| !t.is_empty()) {
+                let n = normal(t).unwrap_or_else(|| panic!("{}: {t} is not a key", c.id));
+                if let Some(o) = keys.insert(n, c.id) {
+                    panic!("{t} belongs to both {o} and {}", c.id);
+                }
+            }
+        }
+        for (tab, groups) in TABS {
+            for (g, v) in *groups {
+                v.iter().for_each(|i| assert!(get(i).is_some(), "{tab}/{g}: no command {i}"));
+            }
+        }
+    }
+    #[test]
+    fn search_finds_by_other_words() {
+        assert_eq!(search("crotchet")[0].id, "dur.2");
+        assert_eq!(search("triplet")[0].id, "tup.3");
+        assert!(search("pdf").iter().any(|c| c.id == "file.export"));
+    }
+    /// Every command, run on a real selection, must leave a score that adds up.
+    #[test]
+    fn every_command_keeps_the_score_whole() {
+        for c in LIST {
+            // These open a system window.
+            if matches!(c.id, "file.open" | "file.save" | "file.saveas" | "parts.extract") {
+                continue;
+            }
+            for how in 0..4 {
+                let mut a = App::new(Prefs::default(), true);
+                a.open_score(crate::sample::sample(), Option::None, true);
+                a.clip = Some(a.s().copy(0, 1, (2, 0), (3, 0)));
+                match how {
+                    0 => a.select(Sel::Range(Range { s0: 0, s1: 2, a: (8, 0), b: (10, 4 * Q) })),
+                    1 => {
+                        let e = a.events(0, 5, 0)[1].1.clone();
+                        let el = a.elem_at(0, 5, 0, &e);
+                        a.select(Sel::Items(vec![el]));
+                    }
+                    2 => {
+                        a.select(Sel::Range(Range { s0: 1, s1: 1, a: (4, 0), b: (4, 4 * Q) }));
+                        a.start_input();
+                    }
+                    _ => {}
+                }
+                a.run(c.id);
+                if a.score.is_some() {
+                    crate::edit::check_sums(a.s()).unwrap_or_else(|e| panic!("{} ({how}): {e}", c.id));
+                    a.ensure_layout();
+                    while !a.undo.is_empty() {
+                        a.undo();
+                    }
+                }
+            }
+        }
+    }
+}
