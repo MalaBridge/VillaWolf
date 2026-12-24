@@ -24,6 +24,7 @@ miniz_oxide = "0.8"
 rfd = "0.15"
 cpal = { version = "0.15", optional = true }
 midir = { version = "0.10", optional = true }
+resvg = { version = "0.45", default-features = false }
 
 [profile.dev]
 opt-level = 1

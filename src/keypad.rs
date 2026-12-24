@@ -75,12 +75,12 @@ pub const PAGES: [Page; 6] = [
     ] },
     Page { name: "More notes", icon: Icon::Music('\u{E4F4}'), cells: [
         Do("grace.2"), Do("grace.1"), Do("head.paren"),
-        Soon("A 512th note", Icon::Music('\u{E1E3}')), Do("dur.-1"), Soon("A longa", Icon::Line("longa")),
+        Soon("A 512th note", Icon::Music('\u{E1E3}')), Do("dur.-1"), Soon("A longa", Icon::Music('\u{E937}')),
         Do("dur.6"), Do("dur.7"), Soon("A 256th note", Icon::Music('\u{E1E1}')),
         Do("acc.paren"), Do("dur.dots2"), Do("dur.dots3"),
-        Do("write.barrest"), Soon("A slash that repeats a beat", Icon::Line("slash")), Do("note.cue"),
+        Do("write.barrest"), Soon("A slash that repeats a beat", Icon::Music('\u{E504}')), Do("note.cue"),
     ] },
-    Page { name: "Beams and tremolos", icon: Icon::Line("beams"), cells: [
+    Page { name: "Beams and tremolos", icon: Icon::Music('♫'), cells: [
         Do("beam.sub"), Do("beam.none"), Soon("A beam over rests", Icon::Line("beam-rest")),
         Do("beam.break"), Do("beam.join"), Do("beam.end"),
         Do("trem.4"), Do("trem.5"), Do("trem.6"),
@@ -184,7 +184,7 @@ pub fn key(ui: &mut Ui, t: &Theme, r: Rect, id: egui::Id, sense: Sense, k: Key1)
     };
     let ink = if k.on { t.on_red } else if k.dim { t.dim.gamma_multiply(0.45) } else { t.text };
     ui.painter().rect_filled(r, 0.0, fill);
-    let s = (r.height().min(r.width()) * 0.63).max(10.0);
+    let s = (r.height().min(r.width()) * 0.72).max(10.0);
     look::paint_icon(ui, k.icon, Rect::from_center_size(r.center(), Vec2::splat(s)), ink);
     if resp.has_focus() {
         ui.painter().rect_stroke(r, 0.0, Stroke::new(2.0_f32, if k.on { t.text } else { t.red }), StrokeKind::Inside);

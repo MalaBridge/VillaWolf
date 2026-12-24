@@ -745,23 +745,15 @@ fn trem_char(n: u8) -> char {
 fn jazz(d: &mut D, p: &P, e: Option<Elem>) {
     let c = p.c;
     let sp = d.sp;
-    let w = 0.16 * sp;
     let before = p.x - (c.heads.iter().map(|h| (-h.acc_x).max(-h.x)).fold(0.0, f32::max) + 0.25 + if c.ev.notes.iter().any(|n| n.paren) { crate::engrave::PAREN_ROOM } else { 0.0 }) * sp;
     let jazz = art::SCOOP | art::PLOP | art::FALL | art::DOIT;
     let after = p.x + (c.right - 1.45) * sp;
     for h in c.heads.iter().filter(|_| c.ev.art & jazz != 0) {
         let y = d.y(h.pos);
-        // Down the page is positive.
-        for (bit, s) in [(art::SCOOP, 1.0), (art::PLOP, -1.0)] {
+        for (bit, g, lead) in [(art::SCOOP, '\u{E5D0}', true), (art::PLOP, '\u{E5E0}', true), (art::FALL, '\u{E5D7}', false), (art::DOIT, '\u{E5D4}', false)] {
             if c.ev.art & bit != 0 {
-                let (a, b) = (before - 1.2 * sp, y + 1.3 * s * sp);
-                d.push(Shape::Curve([[a, b], [a + 0.15 * sp, y + 0.5 * s * sp], [before - 0.6 * sp, y + 0.1 * s * sp], [before, y]], w), e, true);
-            }
-        }
-        for (bit, s) in [(art::FALL, 1.0), (art::DOIT, -1.0)] {
-            if c.ev.art & bit != 0 {
-                let (a, b) = (after + 1.3 * sp, y + 1.6 * s * sp);
-                d.push(Shape::Curve([[after, y], [after + 0.7 * sp, y + 0.1 * s * sp], [a - 0.15 * sp, y + 0.6 * s * sp], [a, b]], w), e, true);
+                let x = if lead { before - glyph(Font::Music, g).bb[2] * 4.0 * sp } else { after };
+                d.g(g, x, y, 1.0, e);
             }
         }
     }

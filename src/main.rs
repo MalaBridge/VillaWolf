@@ -14,6 +14,7 @@ mod files;
 mod float;
 mod guitar;
 mod help;
+mod icons;
 mod keypad;
 mod look;
 mod midi_in;

@@ -2,14 +2,14 @@
 
 This build uses none of the original game's own files.
 
-VillaWolf's name, wolf mark, icons, wording, colours, sample score "Night March" and synthesized
+VillaWolf's name, wolf mark, wording, colours, sample score "Night March" and synthesized
 sounds were made for this project.
 
 ## Fonts (all under the SIL Open Font License 1.1)
 
 | Font | Used for | Made by |
 | --- | --- | --- |
-| Bravura | music symbols | Steinberg Media Technologies |
+| Bravura 1.482 | all music symbols in the score | Steinberg Media Technologies |
 | Russo One | headings and the title poster | Jovanny Lemonad |
 | PT Serif, PT Sans, PT Sans Narrow | words on the page and in the window | ParaType |
 | Old Standard | an alternative page font | Alexey Kryukov |
@@ -18,11 +18,22 @@ sounds were made for this project.
 Each font's copyright notice and license text is in `assets/fonts/licenses` (`licenses` in the release downloads).
 Keep them with the fonts when you redistribute them.
 
+## Icons
+
+| Set | Used for | License |
+| --- | --- | --- |
+| [MusicGlyphs](https://github.com/thisisfruitgtm/music-glyphs) 0.1.0 (`music-glyphs`), outlines from Bravura | music symbols on buttons, `assets/icons/musicglyphs` | outlines SIL OFL 1.1, the rest MIT |
+| Bravura 1.482 outlines saved as SVG | music symbols MusicGlyphs doesn't have, `assets/icons/bravura` | SIL OFL 1.1 |
+| [Lucide](https://lucide.dev) 1.96.0, partly from Feather by Cole Bemis | everything else, `assets/icons/lucide` | ISC, the Feather ones MIT |
+| VillaWolf's own, in Lucide's style | what neither set has, such as beams, `assets/icons/villawolf`. Note heads and accidentals in them come from Bravura, and `cue` and `bar-del` are changed Lucide icons | as above for those parts |
+
+The license texts are beside the fonts', in `OFL-MusicGlyphs.txt`, `MIT-MusicGlyphs.txt` and `ISC-Lucide.txt`.
+
 `vendor/egui-winit` is egui-winit by Emil Ernerfeldt and contributors (MIT or Apache-2.0) with one small change, described
 in its `VILLAWOLF.md`.
 
 ## Libraries
 
-eframe/egui, tiny-skia, ttf-parser, serde, serde_json, roxmltree, zip, midly, pdf-writer,
+eframe/egui, tiny-skia, resvg, ttf-parser, serde, serde_json, roxmltree, zip, midly, pdf-writer,
 miniz_oxide, rfd, cpal and midir. All are open source; `cargo tree --format "{p} {l}"` lists every
 version with its license.
