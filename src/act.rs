@@ -854,7 +854,7 @@ impl App {
                 if !done {
                     self.never_mind();
                 }
-                if let Some(w) = why {
+                if let (Some(w), false) = (why, done) {
                     self.warn(w);
                 }
                 if !keep.is_empty() {
@@ -868,6 +868,10 @@ impl App {
     // ------------------------------------------------------------ passages
 
     pub fn copy(&mut self) -> bool {
+        if let Some(c) = self.picked() {
+            self.clip = Some(c);
+            return true;
+        }
         let Some(r) = self.as_range() else {
             self.warn("Select a passage to copy.");
             return false;
@@ -875,9 +879,22 @@ impl App {
         self.clip = Some(self.s().copy(r.s0, r.s1, r.a, r.b));
         true
     }
+    /// Only the selected things, when single ones are selected and not a passage.
+    fn picked(&self) -> Option<Clip> {
+        let Sel::Items(v) = &self.sel else { return None };
+        self.s().copy_items(v)
+    }
     pub fn paste(&mut self, cue: bool) {
         let Some(clip) = self.clip.clone() else { return self.warn("Nothing has been copied yet.") };
-        let Some((st, bar, tick)) = self.need_anchor() else { return };
+        let Some((st, bar, mut tick)) = self.need_anchor() else { return };
+        if let Some(p) = clip.picked.clone() {
+            // Over a whole bar, things go to the beat they came from; at a note, right there.
+            let whole = matches!(&self.sel, Sel::Range(r) if r.a.1 == 0 && r.b >= (r.a.0, self.s().bar_len(r.a.0))) || matches!(&self.sel, Sel::Items(v) if matches!(v[..], [Elem::BarRest { .. }]));
+            if whole && self.caret.is_none() && p.lead < self.s().bar_len(bar) {
+                tick = p.lead;
+            }
+            return self.paste_items(&clip, &p, (st, bar, tick), cue);
+        }
         self.edit(if cue { "Paste as cue" } else { "Paste" }, |s| s.paste(&clip, st, bar, tick, cue));
         let s = self.s();
         if let Some((b, t)) = s.locate(s.bar_start(bar) + tick + clip.len - 1) {
@@ -886,18 +903,63 @@ impl App {
             self.select(Sel::Range(Range { s0: st, s1, a: (bar, tick), b: (b, t + 1) }));
         }
     }
+    fn paste_items(&mut self, clip: &Clip, p: &crate::filter::Picked, (st, bar, tick): (usize, usize, Tick), cue: bool) {
+        let ids = |s: &Score| -> std::collections::HashSet<Id> {
+            let cells = s.staves.iter().flat_map(|x| x.cells.iter());
+            let own = cells.flat_map(|c| c.voices.iter().flatten().map(|e| e.id).chain(c.marks.iter().map(|m| m.id)));
+            own.chain(s.spans.iter().map(|x| x.id)).collect()
+        };
+        let old = ids(self.s());
+        let at = self.s().bar_start(bar) + tick;
+        let (mut now, mut lost) = (vec![], 0);
+        self.edit(if cue { "Paste as cue" } else { "Paste" }, |s| {
+            s.paste(clip, st, bar, tick, cue);
+            (now, lost) = s.paste_picked(p, st, bar, at);
+        });
+        if now.is_empty() && lost > 0 && clip.staves.iter().all(|x| x.events.is_empty() && x.marks.is_empty() && x.spans.is_empty()) {
+            self.never_mind();
+        }
+        // Select what is new.
+        let s = self.s();
+        for (staff, x) in s.staves.iter().enumerate().filter(|x| x.1.mirror.is_none()) {
+            for (bar, c) in x.cells.iter().enumerate().skip(bar) {
+                for (voice, evs) in c.voices.iter().enumerate() {
+                    for e in evs.iter().filter(|e| !old.contains(&e.id)) {
+                        now.extend((0..e.notes.len()).map(|n| Elem::Note { staff, bar, voice, ev: e.id, n }));
+                    }
+                }
+                now.extend(c.marks.iter().filter(|m| !old.contains(&m.id)).map(|m| Elem::Mark { staff, bar, id: m.id }));
+            }
+        }
+        for x in s.spans.iter().filter(|x| !old.contains(&x.id)) {
+            let e = Elem::Span { id: x.id };
+            if !now.contains(&e) {
+                now.push(e);
+            }
+        }
+        self.caret = None;
+        if !now.is_empty() {
+            self.select(Sel::Items(now));
+        }
+        if lost > 0 {
+            self.warn(&format!("{lost} of them found no note to go with. Lyrics and grace notes need a note on the same beat."));
+        }
+    }
     /// Copy the selection right after itself.
     pub fn repeat(&mut self) {
         let Some(r) = self.as_range() else { return self.warn("Select what you want to repeat.") };
         let s = self.s();
-        let clip = s.copy(r.s0, r.s1, r.a, r.b);
+        let clip = self.picked().unwrap_or_else(|| s.copy(r.s0, r.s1, r.a, r.b));
         let at = s.bar_start(r.b.0) + r.b.1;
         let (bar, tick) = s.locate(at).unwrap_or((s.bars.len(), 0));
         self.edit("Repeat", |s| {
             if bar >= s.bars.len() {
                 s.insert_bars(bar, 1);
             }
-            s.paste(&clip, r.s0, bar, tick, false)
+            s.paste(&clip, r.s0, bar, tick, false);
+            if let Some(p) = &clip.picked {
+                s.paste_picked(p, r.s0, bar, at);
+            }
         });
         if let Some((b, t)) = self.s().locate(at + clip.len - 1) {
             self.select(Sel::Range(Range { a: (bar, tick), b: (b, t + 1), ..r }));
@@ -1416,7 +1478,7 @@ fn add_interval(notes: &mut Vec<Note>, from: Option<usize>, by: i32, up: bool, (
 }
 
 /// Add a mark; a second dynamic, chord or diagram in the same place replaces the first.
-fn put_mark(s: &mut Score, staff: usize, bar: usize, m: Mark) {
+pub fn put_mark(s: &mut Score, staff: usize, bar: usize, m: Mark) {
     let c = s.cell_mut(staff, bar);
     if !matches!(m.kind, MarkKind::Text(..)) {
         c.marks.retain(|x| !(x.tick == m.tick && std::mem::discriminant(&x.kind) == std::mem::discriminant(&m.kind)));
@@ -1449,6 +1511,11 @@ fn delete_one(s: &mut Score, e: Elem, why: &mut Option<&'static str>, keep: &mut
         Elem::Lyric { staff, bar, voice, ev, verse } => {
             if let Some(e) = s.event_mut(staff, bar, voice, ev) {
                 e.lyrics.retain(|l| l.verse != verse);
+            }
+        }
+        Elem::Grace { staff, bar, voice, ev } => {
+            if let Some(e) = s.event_mut(staff, bar, voice, ev) {
+                e.grace.clear();
             }
         }
         Elem::Mark { staff, bar, id } => s.cell_mut(staff, bar).marks.retain(|m| m.id != id),

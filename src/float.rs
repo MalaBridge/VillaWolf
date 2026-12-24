@@ -1,4 +1,4 @@
-//! The keypad and the inspector as small windows over the score: lifting them out of the side,
+//! The keypad, the inspector and the filters as small windows over the score: lifting them out of the side,
 //! moving, resizing and docking.
 
 use crate::app::{App, Pane};
@@ -12,6 +12,7 @@ fn ids(p: Pane) -> Option<(&'static str, &'static str)> {
     match p {
         Pane::Keypad => Some(("pane.float", "pane.keypad")),
         Pane::Inspector => Some(("pane.floatinsp", "pane.inspector")),
+        Pane::Filter => Some(("pane.floatfilter", "pane.filter")),
         _ => None,
     }
 }

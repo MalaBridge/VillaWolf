@@ -30,6 +30,7 @@ pub fn body(ui: &mut Ui, app: &mut App, t: &Theme, p: Pane) {
         Pane::Parts => parts(ui, app, t),
         Pane::History => history(ui, app, t),
         Pane::Checks => checks(ui, app, t),
+        Pane::Filter => filters(ui, app, t),
     }
 }
 /// The left or right side with its panes. Its inner edge can be dragged; the width is kept.
@@ -537,6 +538,80 @@ fn history(ui: &mut Ui, app: &mut App, t: &Theme) {
     if go.unsigned_abs() > 1 {
         app.toasts.clear();
         app.say(&format!("Moved {} steps through the history", go.abs()));
+    }
+}
+
+/// Every filter under its heading, with how many things it would leave.
+fn filters(ui: &mut Ui, app: &mut App, t: &Theme) {
+    if app.score.is_none() {
+        return;
+    }
+    app.count_filters();
+    let on = app.filter_active();
+    let small = |s: String| RichText::new(s).font(narrow(13.5)).color(t.dim);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
+        for id in ["edit.copy", "edit.cut", "edit.paste", "edit.delete", "filter.off"] {
+            if button(ui, app, t, id, vec2(26.0, 26.0), id == "filter.off").clicked() {
+                app.run(id);
+            }
+        }
+    });
+    let text = if *app.filter_base() == Sel::None {
+        "Select a passage, then choose what to keep.".to_string()
+    } else if on {
+        format!("{}. Ctrl+click adds another kind.", app.describe())
+    } else {
+        format!("{}. Choose what to keep.", app.describe())
+    };
+    ui.label(small(text));
+    let find = ui.add(TextEdit::singleline(&mut app.filter_find).id(egui::Id::new("filter find")).font(narrow(15.0)).desired_width(ui.available_width() - 8.0).hint_text("Search the filters"));
+    find.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, "Search the filters"));
+    let q = app.filter_find.to_lowercase();
+    let mut run = None;
+    let tall = (ui.ctx().screen_rect().height() * 0.45).max(160.0);
+    ScrollArea::vertical().id_salt("filters").max_height(tall).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 1.0;
+        let mut any = false;
+        for (head, ids) in crate::filter::GROUPS {
+            let hit = |s: &str| q.split_whitespace().all(|w| s.to_lowercase().contains(w));
+            let show: Vec<_> = ids.iter().filter_map(|i| get(i)).filter(|c| hit(&format!("{head} {} {}", c.label, c.words))).collect();
+            if show.is_empty() {
+                continue;
+            }
+            any = true;
+            ui.add_space(4.0);
+            ui.label(RichText::new(*head).font(bold(13.5)).color(t.text));
+            for c in show {
+                let n = app.filter_counts.by.get(c.id).copied().unwrap_or(0);
+                let lit = app.filter_on(c.id);
+                let can = n > 0 || lit;
+                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), if can { Sense::click() } else { Sense::hover() });
+                resp.widget_info(|| WidgetInfo::selected(WidgetType::Button, can, lit, format!("{}, {n}", c.name)));
+                if ui.is_rect_visible(r) {
+                    let fg = if lit { t.on_red } else if can { t.text } else { t.dim.gamma_multiply(0.6) };
+                    if lit || (can && (resp.hovered() || resp.has_focus())) {
+                        ui.painter().rect_filled(r, 0.0, if lit { t.red } else { t.hover });
+                    }
+                    let p = ui.painter().with_clip_rect(r.with_max_x(r.right() - 32.0).intersect(ui.clip_rect()));
+                    p.text(pos2(r.left() + 6.0, r.center().y), Align2::LEFT_CENTER, c.label, narrow(15.0), fg);
+                    if n > 0 {
+                        ui.painter().text(pos2(r.right() - 8.0, r.center().y), Align2::RIGHT_CENTER, n, mono(11.5), if lit { t.on_red } else { t.dim });
+                    }
+                }
+                let key = keys_of(&app.prefs, c).into_iter().next().map_or(String::new(), |k| format!("   [{k}]"));
+                let resp = resp.on_hover_text(format!("{}{key}", c.name));
+                if resp.clicked() {
+                    run = Some((c.id, ui.input(|i| i.modifiers.command || i.modifiers.shift)));
+                }
+            }
+        }
+        if !any {
+            ui.label(small("No filter by that name.".into()));
+        }
+    });
+    if let Some((id, add)) = run {
+        app.apply_filter(id, add);
     }
 }
 

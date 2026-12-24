@@ -158,6 +158,8 @@ pub enum Elem {
     Note { staff: usize, bar: usize, voice: usize, ev: Id, n: usize },
     Rest { staff: usize, bar: usize, voice: usize, ev: Id },
     BarRest { staff: usize, bar: usize },
+    /// The grace notes before a chord.
+    Grace { staff: usize, bar: usize, voice: usize, ev: Id },
     Lyric { staff: usize, bar: usize, voice: usize, ev: Id, verse: u8 },
     Mark { staff: usize, bar: usize, id: Id },
     Span { id: Id },

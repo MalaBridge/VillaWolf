@@ -379,7 +379,8 @@ fn random_editing() {
             if n < 400 {
                 assert!(Arc::ptr_eq(a.score.as_ref().unwrap(), &first), "undo leads back to the start");
             }
-            while !a.redo.is_empty() {
+            // Only as far as was undone here: a random undo may have left more to redo.
+            for _ in 0..n {
                 a.redo();
             }
             assert!(Arc::ptr_eq(a.score.as_ref().unwrap(), &last), "redo leads forward again");

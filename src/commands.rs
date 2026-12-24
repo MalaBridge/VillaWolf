@@ -338,6 +338,8 @@ static LIST: &[Command] = &[
     k("pane.floatinsp", "Float the inspector over the score, or dock it", "Panes", "Alt+Shift+I", Line("float"), "Float inspector", "undock detach move window properties"),
     k("pane.inspector", "Show or hide the inspector", "Panes", "Alt+I", Line("inspector"), "Inspector", "properties panel"),
     k("pane.mixer", "Show or hide the mixer", "Panes", "Ctrl+Alt+M", Line("mixer"), "Mixer", "volume sounds panel"),
+    k("pane.filter", "Show or hide the filters", "Panes", "Ctrl+Alt+F", Line("filter"), "Filter", "select only copy kind panel"),
+    k("pane.floatfilter", "Float the filters over the score, or dock them", "Panes", "Alt+Shift+F", Line("float"), "Float filters", "undock detach move window select"),
     k("pane.parts", "Show or hide the parts list", "Panes", "", Line("part"), "Parts", "panel"),
     k("pane.history", "Show or hide the history", "Panes", "", Line("history"), "History", "undo list panel"),
     k("pane.checks", "Show or hide the score check", "Panes", "", Line("checks"), "Check score", "proofread validate errors panel"),
@@ -354,6 +356,57 @@ static LIST: &[Command] = &[
     k("zoom.out", "Zoom out", "View", "Ctrl+Minus", Line("zoom-out"), "−", "smaller"),
     k("zoom.fit", "Fit the page", "View", "Ctrl+0", Line("fit"), "Fit", "whole"),
     k("zoom.width", "Fit the width", "View", "Ctrl+9", Line("width"), "Width", ""),
+    k("filter.off", "Select the whole passage again", "Filter", "", Line("filter-off"), "Whole passage", "unfilter clear"),
+    k("filter.chords", "Keep only: chord symbols", "Filter", "", None, "Chord symbols", "filter select harmony"),
+    k("filter.dynamics", "Keep only: dynamics", "Filter", "Alt+Shift+D", None, "Dynamics", "filter select hairpins loud soft"),
+    k("filter.expression", "Keep only: expression text", "Filter", "", None, "Expression text", "filter select "),
+    k("filter.lyrics", "Keep only: lyrics", "Filter", "", None, "Lyrics", "filter select words syllables"),
+    k("filter.rehearsal", "Keep only: rehearsal marks", "Filter", "", None, "Rehearsal marks", "filter select "),
+    k("filter.staff", "Keep only: staff text", "Filter", "", None, "Staff text", "filter select plain boxed"),
+    k("filter.system", "Keep only: system text", "Filter", "", None, "System text", "filter select tempo segno coda jumps"),
+    k("filter.technique", "Keep only: technique text", "Filter", "", None, "Technique text", "filter select "),
+    k("filter.hairpins", "Keep only: hairpins", "Filter", "", None, "Hairpins", "filter select crescendo diminuendo"),
+    k("filter.octaves", "Keep only: octave lines", "Filter", "", None, "Octave lines", "filter select 8va 8vb"),
+    k("filter.pedal", "Keep only: pedal lines", "Filter", "", None, "Pedal lines", "filter select "),
+    k("filter.slurs", "Keep only: slurs", "Filter", "", None, "Slurs", "filter select phrase"),
+    k("filter.lines", "Keep only: other lines", "Filter", "", None, "Other lines", "filter select trill glissando rit accel palm mute"),
+    k("filter.grace", "Keep only: grace notes", "Filter", "", None, "Grace notes", "filter select ornament"),
+    k("filter.notes", "Keep only: notes and chords", "Filter", "", None, "Notes and chords", "filter select "),
+    k("filter.rests", "Keep only: rests", "Filter", "", None, "Rests", "filter select "),
+    k("filter.tuplets", "Keep only: tuplets", "Filter", "", None, "Tuplets", "filter select triplets"),
+    k("filter.untied", "Keep only: non-tied notes", "Filter", "", None, "Non-tied notes", "filter select "),
+    k("filter.c1", "Keep only: top note of chords, to copy", "Filter", "", None, "Top note", "filter select chord melody"),
+    k("filter.c2", "Keep only: 2nd note of chords, to copy", "Filter", "", None, "2nd note", "filter select chord melody"),
+    k("filter.c3", "Keep only: 3rd note of chords, to copy", "Filter", "", None, "3rd note", "filter select chord melody"),
+    k("filter.cb", "Keep only: bottom note of chords, to copy", "Filter", "", None, "Bottom note", "filter select chord melody"),
+    k("filter.s1", "Keep only: top note or single notes, to copy", "Filter", "Ctrl+Alt+1", None, "Top note or single notes", "filter select chord melody"),
+    k("filter.s2", "Keep only: 2nd note or single notes, to copy", "Filter", "Ctrl+Alt+2", None, "2nd note or single notes", "filter select chord melody"),
+    k("filter.s3", "Keep only: 3rd note or single notes, to copy", "Filter", "Ctrl+Alt+3", None, "3rd note or single notes", "filter select chord melody"),
+    k("filter.sb", "Keep only: bottom note or single notes, to copy", "Filter", "Ctrl+Alt+Shift+B", None, "Bottom note or single notes", "filter select chord melody"),
+    k("filter.d1", "Keep only: top note of chords, to delete", "Filter", "", None, "Top note", "filter select chord remove"),
+    k("filter.d2", "Keep only: 2nd note of chords, to delete", "Filter", "", None, "2nd note", "filter select chord remove"),
+    k("filter.d3", "Keep only: 3rd note of chords, to delete", "Filter", "", None, "3rd note", "filter select chord remove"),
+    k("filter.db", "Keep only: bottom note of chords, to delete", "Filter", "", None, "Bottom note", "filter select chord remove"),
+    k("filter.e1", "Keep only: top note or single notes, to delete", "Filter", "", None, "Top note or single notes", "filter select chord remove"),
+    k("filter.e2", "Keep only: 2nd note or single notes, to delete", "Filter", "", None, "2nd note or single notes", "filter select chord remove"),
+    k("filter.e3", "Keep only: 3rd note or single notes, to delete", "Filter", "", None, "3rd note or single notes", "filter select chord remove"),
+    k("filter.eb", "Keep only: bottom note or single notes, to delete", "Filter", "", None, "Bottom note or single notes", "filter select chord remove"),
+    k("filter.v1", "Keep only: voice 1", "Filter", "Ctrl+Alt+Shift+1", None, "Voice 1", "filter select "),
+    k("filter.v2", "Keep only: voice 2", "Filter", "Ctrl+Alt+Shift+2", None, "Voice 2", "filter select "),
+    k("filter.v3", "Keep only: voice 3", "Filter", "Ctrl+Alt+Shift+3", None, "Voice 3", "filter select "),
+    k("filter.v4", "Keep only: voice 4", "Filter", "Ctrl+Alt+Shift+4", None, "Voice 4", "filter select "),
+    k("filter.o1", "Keep only: voice 1 only", "Filter", "", None, "Voice 1 only", "filter select "),
+    k("filter.o2", "Keep only: voice 2 only", "Filter", "", None, "Voice 2 only", "filter select "),
+    k("filter.o3", "Keep only: voice 3 only", "Filter", "", None, "Voice 3 only", "filter select "),
+    k("filter.o4", "Keep only: voice 4 only", "Filter", "", None, "Voice 4 only", "filter select "),
+    k("filter.p1", "Keep only: player 1, to delete", "Filter", "", None, "Player 1", "filter select divisi split"),
+    k("filter.p2", "Keep only: player 2, to delete", "Filter", "", None, "Player 2", "filter select divisi split"),
+    k("filter.bars", "Keep only: all barlines", "Filter", "", None, "All barlines", "filter select "),
+    k("filter.special", "Keep only: special barlines", "Filter", "", None, "Special barlines", "filter select double repeat final"),
+    k("filter.plain", "Keep only: non-special barlines", "Filter", "", None, "Non-special barlines", "filter select normal single"),
+    k("filter.diagrams", "Keep only: chord diagrams", "Filter", "", None, "Chord diagrams", "filter select guitar frets"),
+    k("filter.hidden", "Keep only: hidden objects", "Filter", "", None, "Hidden objects", "filter select invisible"),
+    k("filter.simile", "Keep only: repeat bars", "Filter", "", None, "Repeat bars", "filter select simile percent"),
 ];
 
 pub fn all() -> &'static [Command] {
@@ -369,7 +422,7 @@ pub const TABS: &[(&str, &[(&str, &[&str])])] = &[
     (
         "WRITE",
         &[
-            ("Clipboard", &["edit.copy", "edit.cut", "edit.paste", "edit.cue", "edit.repeat", "edit.delete"]),
+            ("Clipboard", &["edit.copy", "edit.cut", "edit.paste", "edit.cue", "edit.repeat", "edit.delete", "pane.filter"]),
             ("Notes", &["write.toggle", "note.tie", "grace.1", "grace.2", "note.cue", "note.hide"]),
             ("Tuplets", &["tup.3", "tup.2", "tup.5", "tup.6", "tup.7", "tup.other"]),
             ("Pitch", &["pitch.up", "pitch.down", "pitch.oct.up", "pitch.oct.down", "pitch.semi.up", "pitch.semi.down", "pitch.transpose", "pitch.respell"]),
@@ -446,7 +499,7 @@ pub const TABS: &[(&str, &[(&str, &[&str])])] = &[
         &[
             ("Proof", &["pane.checks", "pane.history"]),
             ("Safety", &["file.backups"]),
-            ("Panes", &["pane.keypad", "pane.float", "pane.inspector", "pane.floatinsp", "pane.mixer", "pane.parts"]),
+            ("Panes", &["pane.keypad", "pane.float", "pane.inspector", "pane.floatinsp", "pane.filter", "pane.floatfilter", "pane.mixer", "pane.parts"]),
             ("Look", &["app.theme", "app.paper", "app.ribbon"]),
             ("VillaWolf", &["app.help", "app.tour", "app.status", "app.prefs"]),
         ],
@@ -578,6 +631,7 @@ impl App {
         match id {
             "edit.undo" => !self.undo.is_empty(),
             "edit.redo" => !self.redo.is_empty(),
+            "filter.off" => self.filter_active(),
             "edit.paste" | "edit.cue" => self.clip.is_some(),
             "parts.extract" => matches!(self.showing, Showing::Part(_)),
             "parts.next" => !self.s().parts.is_empty(),
@@ -591,6 +645,9 @@ impl App {
             "play.hear" => return self.prefs.hear_notes,
             "play.midi" => return self.midi_in.open.is_some(),
             _ => {}
+        }
+        if id.starts_with("filter.") {
+            return self.filter_on(id);
         }
         if let Some(p) = crate::float::pane_for(id) {
             return self.prefs.float_of(p).is_some_and(|f| f.on);
@@ -717,6 +774,8 @@ impl App {
         let n: Option<i64> = tail(id);
         let head = id.split('.').next().unwrap();
         match (head, n) {
+            ("filter", _) if id == "filter.off" => self.unfilter(),
+            ("filter", _) => self.apply_filter(id, false),
             ("note", Some(n)) => self.letter(n as i8, false),
             ("add", Some(n)) => self.letter(n as i8, true),
             ("int", Some(n)) => self.interval(n as i32),
@@ -787,6 +846,9 @@ impl App {
                 r.retain(|x| *x != p);
             } else if p == Pane::Keypad {
                 l.push(p);
+            } else if p == Pane::Filter {
+                // On top, where it can be seen beside the inspector.
+                r.insert(0, p);
             } else {
                 r.push(p);
             }
@@ -828,7 +890,8 @@ impl App {
             "edit.redo" => self.redo(),
             "edit.copy" => {
                 if self.copy() {
-                    self.say("Copied");
+                    let what = self.filter_name().map_or("Copied".into(), |n| format!("Copied: {n}"));
+                    self.say(&what);
                 }
             }
             "edit.cut" => {
@@ -1197,6 +1260,7 @@ fn pane_of(id: &str) -> Option<Pane> {
         "pane.keypad" => Pane::Keypad,
         "pane.inspector" => Pane::Inspector,
         "pane.mixer" => Pane::Mixer,
+        "pane.filter" => Pane::Filter,
         "pane.parts" => Pane::Parts,
         "pane.history" => Pane::History,
         "pane.checks" => Pane::Checks,

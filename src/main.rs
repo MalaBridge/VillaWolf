@@ -11,6 +11,7 @@ mod draw;
 mod edit;
 mod engrave;
 mod files;
+mod filter;
 mod float;
 mod guitar;
 mod help;

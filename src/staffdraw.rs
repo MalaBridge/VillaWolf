@@ -843,6 +843,7 @@ fn chord(d: &mut D, ix: usize, p: &P) {
     }
     jazz(d, p, el(0));
     // Grace notes, right to left.
+    let own = Some(Elem::Grace { staff: ix, bar: p.bar, voice: c.v, ev: c.ev.id });
     let mut gx = p.x - (c.heads.iter().map(|h| -h.acc_x).fold(0.0, f32::max) + 0.5 + if c.ev.art & (art::SCOOP | art::PLOP) != 0 { crate::engrave::SCOOP_ROOM } else { 0.0 }) * sp;
     for g in c.ev.grace.iter().rev() {
         let k = 0.62;
@@ -855,7 +856,7 @@ fn chord(d: &mut D, ix: usize, p: &P) {
             let pos = staff_pos(w.diatonic(), clef, d.st.lines);
             let y = d.y(pos);
             top = top.min(y);
-            d.g('\u{E0A4}', gx, y, k, el(0));
+            d.g('\u{E0A4}', gx, y, k, own);
             let mut q = edge + 2;
             while q <= pos {
                 d.line([gx - 0.25 * sp, d.y(q)], [gx + 1.0 * sp, d.y(q)], 0.13, None);
@@ -867,17 +868,17 @@ fn chord(d: &mut D, ix: usize, p: &P) {
                 q -= 2;
             }
             if w.alter != key_alter(d.s.shift_at(ix, p.bar).2, w.step) {
-                d.g(acc_char(w.alter), gx - 0.8 * sp, y, k, el(0));
+                d.g(acc_char(w.alter), gx - 0.8 * sp, y, k, own);
             }
         }
         let sx = gx + 1.18 * k * sp - 0.05 * sp;
-        d.line([sx, top - 0.1 * sp], [sx, top - 2.3 * sp], 0.09, el(0));
+        d.line([sx, top - 0.1 * sp], [sx, top - 2.3 * sp], 0.09, own);
         if g.dur.base >= 3 {
             let f = char::from_u32((0xE240 + (g.dur.base as i32 - 3) * 2) as u32).unwrap();
-            d.g(f, sx, top - 2.3 * sp, k, el(0));
+            d.g(f, sx, top - 2.3 * sp, k, own);
         }
         if g.slash {
-            d.line([sx - 0.6 * sp, top - 1.0 * sp], [sx + 0.7 * sp, top - 1.9 * sp], 0.1, el(0));
+            d.line([sx - 0.6 * sp, top - 1.0 * sp], [sx + 0.7 * sp, top - 1.9 * sp], 0.1, own);
         }
         if g.notes.iter().any(|n| n.pitch.alter != 0) {
             gx -= 0.7 * sp;

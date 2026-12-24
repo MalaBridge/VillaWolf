@@ -504,7 +504,7 @@ impl Score {
     pub fn copy(&self, s0: usize, s1: usize, from: (usize, Tick), to: (usize, Tick)) -> Clip {
         let start = self.bar_start(from.0) + from.1;
         let end = self.bar_start(to.0) + to.1;
-        let mut clip = Clip { len: end - start, staves: vec![], from: self.instr_at(s0, from.0).abbr.clone() };
+        let mut clip = Clip { len: end - start, staves: vec![], from: self.instr_at(s0, from.0).abbr.clone(), picked: None };
         for s in s0..=s1.min(self.staves.len() - 1) {
             let mut cs = ClipStaff::default();
             let mut base = self.bar_start(from.0);
@@ -563,7 +563,10 @@ impl Score {
             if cs.linked {
                 continue;
             }
-            self.clear_range(s, (at, at + clip.len), None);
+            // Single things join what is there; a passage takes its place.
+            if clip.picked.is_none() {
+                self.clear_range(s, (at, at + clip.len), None);
+            }
             let mut i = 0;
             while i < cs.events.len() {
                 let (v, p, e) = &cs.events[i];
@@ -608,12 +611,15 @@ impl Score {
             }
             for (p, m) in &cs.marks {
                 if let Some((b, tk)) = self.locate(at + p) {
-                    self.cell_mut(s, b).marks.push(Mark { id: new_id(), tick: tk, ..m.clone() });
+                    crate::act::put_mark(self, s, b, Mark { id: new_id(), tick: tk, ..m.clone() });
                 }
             }
             let id = self.staves[self.source(s)].id;
             for (a, b, sp) in &cs.spans {
                 if let (Some(x), Some(y)) = (self.locate(at + a), self.locate(at + b)) {
+                    if clip.picked.is_some() {
+                        self.spans.retain(|o| (o.staff, o.kind, o.voice, o.b0, o.t0) != (id, sp.kind, sp.voice, x.0, x.1));
+                    }
                     self.spans.push(Span { id: new_id(), staff: id, b0: x.0, t0: x.1, b1: y.0, t1: y.1, ..sp.clone() });
                 }
             }
@@ -841,6 +847,8 @@ pub struct Clip {
     pub len: Tick,
     pub staves: Vec<ClipStaff>,
     pub from: String,
+    /// Set when single things were copied instead of a whole passage.
+    pub picked: Option<crate::filter::Picked>,
 }
 
 /// New blank score.

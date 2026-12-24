@@ -75,21 +75,23 @@ pub enum Pane {
     Parts,
     History,
     Checks,
+    Filter,
 }
 impl Pane {
-    pub const ALL: [(Pane, &'static str); 6] = [
+    pub const ALL: [(Pane, &'static str); 7] = [
         (Pane::Keypad, "Keypad"),
         (Pane::Inspector, "Inspector"),
         (Pane::Mixer, "Mixer"),
         (Pane::Parts, "Parts"),
         (Pane::History, "History"),
         (Pane::Checks, "Checks"),
+        (Pane::Filter, "Filter"),
     ];
     pub fn name(&self) -> &'static str {
         Self::ALL.iter().find(|p| p.0 == *self).unwrap().1
     }
 }
-/// The keypad or the inspector as a small window over the score.
+/// The keypad, the inspector or the filters as a small window over the score.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Float {
@@ -122,6 +124,7 @@ pub struct Prefs {
     pub right: Vec<Pane>,
     pub float: Float,
     pub float_inspector: Float,
+    pub float_filter: Float,
     /// Widths of the two sides.
     pub left_w: f32,
     pub right_w: f32,
@@ -146,6 +149,7 @@ impl Default for Prefs {
             right: vec![Pane::Inspector],
             float: Float::default(),
             float_inspector: Float { x: 320.0, w: 290.0, left: false, ..Float::default() },
+            float_filter: Float { x: 620.0, w: 260.0, left: false, ..Float::default() },
             left_w: 178.0,
             right_w: 232.0,
             recent: vec![],
@@ -165,6 +169,7 @@ impl Prefs {
         match p {
             Pane::Keypad => Some(&self.float),
             Pane::Inspector => Some(&self.float_inspector),
+            Pane::Filter => Some(&self.float_filter),
             _ => None,
         }
     }
@@ -172,6 +177,7 @@ impl Prefs {
         match p {
             Pane::Keypad => Some(&mut self.float),
             Pane::Inspector => Some(&mut self.float_inspector),
+            Pane::Filter => Some(&mut self.float_filter),
             _ => None,
         }
     }
@@ -191,7 +197,7 @@ impl Prefs {
         }
         if !on && was {
             let side = if left { &mut self.left } else { &mut self.right };
-            side.insert(if p == Pane::Keypad { 0 } else { side.len() }, p);
+            side.insert(if matches!(p, Pane::Keypad | Pane::Filter) { 0 } else { side.len() }, p);
         }
     }
     fn path() -> PathBuf {
@@ -288,6 +294,10 @@ pub struct App {
     /// Written pitch the next letter is measured from.
     pub last_pitch: Pitch,
     pub clip: Option<Clip>,
+    pub filter: Option<crate::filter::Filter>,
+    pub filter_counts: crate::filter::Counts,
+    /// What is typed in the search field of the filters.
+    pub filter_find: String,
     pub typing: Option<Typing>,
     pub fret_typed: Option<(Instant, u8)>,
 
@@ -344,6 +354,9 @@ impl App {
             pen: Pen { dur: Dur::new(2, 0), acc: None, art: 0, voice: 0, grace: 0, head: None, tie: None, more: Extras::default() },
             last_pitch: Pitch::new(0, 0, 5),
             clip: None,
+            filter: None,
+            filter_counts: Default::default(),
+            filter_find: String::new(),
             typing: None,
             fret_typed: None,
             tab: 0,
@@ -617,6 +630,7 @@ impl App {
             Elem::Note { staff, bar, voice, ev, n } => staff < ns && bar < nb && s.find_event(staff, bar, voice, ev).map_or(false, |e| n < e.1.notes.len()),
             Elem::Rest { staff, bar, voice, ev } => staff < ns && bar < nb && s.find_event(staff, bar, voice, ev).map_or(false, |e| e.1.is_rest()),
             Elem::Lyric { staff, bar, voice, ev, verse } => staff < ns && bar < nb && s.find_event(staff, bar, voice, ev).map_or(false, |e| e.1.lyrics.iter().any(|l| l.verse == verse)),
+            Elem::Grace { staff, bar, voice, ev } => staff < ns && bar < nb && s.find_event(staff, bar, voice, ev).map_or(false, |e| !e.1.grace.is_empty()),
             Elem::BarRest { staff, bar } => staff < ns && bar < nb,
             Elem::Mark { staff, bar, id } => staff < ns && bar < nb && s.cell(staff, bar).marks.iter().any(|m| m.id == id),
             Elem::Span { id } => s.spans.iter().any(|x| x.id == id),
@@ -708,7 +722,10 @@ impl App {
         match &self.sel {
             Sel::Range(r) => Some((r.s0, r.a.0, r.a.1)),
             Sel::Items(v) => v.iter().find_map(|e| match *e {
-                Elem::BarRest { staff, bar } | Elem::Mark { staff, bar, .. } => Some((staff, bar, 0)),
+                Elem::BarRest { staff, bar } => Some((staff, bar, 0)),
+                Elem::Mark { staff, bar, id } => Some((staff, bar, self.s().cell(staff, bar).marks.iter().find(|m| m.id == id).map_or(0, |m| m.tick))),
+                Elem::Grace { staff, bar, voice, ev } => Some((staff, bar, self.s().find_event(staff, bar, voice, ev)?.0)),
+                Elem::Span { id } => self.s().spans.iter().find(|x| x.id == id).and_then(|x| Some((self.s().staves.iter().position(|y| y.id == x.staff)?, x.b0, x.t0))),
                 Elem::Clef { staff, bar, tick } => Some((staff, bar, tick)),
                 Elem::Barline { bar } => Some((top(), (bar + 1).min(self.s().bars.len() - 1), 0)),
                 Elem::Key { bar } | Elem::Time { bar } | Elem::Rehearsal { bar } | Elem::Tempo { bar, .. } | Elem::Jump { bar, .. } => Some((top(), bar, 0)),
@@ -767,6 +784,7 @@ impl App {
                 let b1 = if r.b.1 == 0 && r.b.0 > 0 { r.b.0 - 1 } else { r.b.0 };
                 format!("Bars {}–{}, {} {}", num(r.a.0), num(b1), r.s1 - r.s0 + 1, if r.s0 == r.s1 { "staff" } else { "staves" })
             }
+            Sel::Items(v) if self.filter_active() => format!("{}: {} selected", self.filter_name().unwrap_or_default(), v.len()),
             Sel::Items(v) if v.len() > 1 => format!("{} things selected", v.len()),
             Sel::Items(v) => match v[0] {
                 Elem::Note { staff, bar, voice, ev, n } => match s.find_event(staff, bar, voice, ev) {
@@ -778,6 +796,8 @@ impl App {
                     None => String::new(),
                 },
                 Elem::Rest { staff, bar, voice, ev } => s.find_event(staff, bar, voice, ev).map_or(String::new(), |(t, e)| format!("{} rest, {}, {}", e.dur.name(), s.player_of(staff).instr.name, place(bar, t))),
+                Elem::Grace { staff, bar, voice, ev } => format!("Grace notes, {}, {}", s.player_of(staff).instr.name, place(bar, s.find_event(staff, bar, voice, ev).map_or(0, |e| e.0))),
+                Elem::BarRest { staff, bar } if s.cell(staff, bar).simile => format!("Repeat of the bar before, bar {}, {}", num(bar), s.player_of(staff).instr.name),
                 Elem::BarRest { staff, bar } => format!("Empty bar {}, {}", num(bar), s.player_of(staff).instr.name),
                 Elem::Lyric { staff, bar, voice, ev, verse } => s.find_event(staff, bar, voice, ev).and_then(|e| e.1.lyrics.iter().find(|l| l.verse == verse)).map_or(String::new(), |l| format!("Lyric “{}”", l.text)),
                 Elem::Mark { staff, bar, id } => s.cell(staff, bar).marks.iter().find(|m| m.id == id).map_or(String::new(), |m| match &m.kind {

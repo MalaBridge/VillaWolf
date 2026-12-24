@@ -80,6 +80,7 @@ pub const STATUS: &[(&str, &str, &str)] = &[
     ("Works", "Linked parts", "Parts follow the score and have their own page set-up and breaks. Extraction to a separate score."),
     ("Works", "Players", "Sixty-eight instruments with transposition and ranges, instrument changes, ossia staves, hiding empty staves."),
     ("Works", "Guitar tablature", "Linked or on its own, string choice, bends, slides, palm mute, let ring."),
+    ("Works", "Filters", "Select a passage and keep only one kind of thing in it, such as lyrics, dynamics or the top note of each chord, then copy, cut or delete just that. Comments, page numbers and instrument changes can't be filtered."),
     ("Works", "Project files", "Documented plain-text format, safe saving, recovery copies, fifteen backups per score."),
     ("Works", "PDF, PNG and SVG", "Exact page sizes and vector outlines."),
     ("Basic", "Playback", "Built-in synthesized instruments with mixer, loop, metronome, speed, repeats, dynamics and gradual tempo changes. No sampled sounds or plug-ins."),

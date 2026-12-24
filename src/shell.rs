@@ -206,8 +206,8 @@ impl Shell {
                         done = true;
                         continue;
                     }
-                    // Shift turns a digit into another sign, a different one in every country.
-                    let row = physical_key.filter(|k| modifiers.shift_only() && k.name().len() == 1 && k.name().parse::<u8>().is_ok());
+                    // Shift, or Ctrl and Alt together, turn a digit into another sign, a different one in every country.
+                    let row = physical_key.filter(|k| (modifiers.shift_only() || modifiers.ctrl && modifiers.alt) && k.name().len() == 1 && k.name().parse::<u8>().is_ok());
                     let key = &row.unwrap_or(*key);
                     // Digits are frets while the caret stands on tablature.
                     let tab = self.app.caret.map_or(false, |c| self.app.s().staves[c.staff].kind == StaffKind::Tab);
