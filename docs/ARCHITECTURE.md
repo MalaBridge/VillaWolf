@@ -12,6 +12,7 @@ printed page use the same list, so they agree.
 | `files`, `musicxml`, `midi_in` | projects, backups, recovery, PDF, SVG, PNG, MIDI and WAV; MusicXML; MIDI keyboards |
 | `guitar`, `check`, `sample` | chord shapes; score checks; sample score and templates |
 | `app`, `act`, `commands` | open score, undo and selection; what each command does; the command list |
+| `keypad` | the six pages, tied to the places of the number pad; `vendor/egui-winit` tells that pad from the top row |
 | `shell`, `canvas`, `panes`, `dialogs`, `look`, `help` | the window |
 | `selftest`, `tests` | scripted use of the real window; automatic tests |
 

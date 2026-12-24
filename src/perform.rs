@@ -444,7 +444,8 @@ fn figure(e: &Event, n: &Note, key: i8, trill_line: bool, secs: f64) -> Vec<(i32
         return (0..k).map(|i| (if i % 2 == 0 { 0 } else { up }, 1.0)).collect();
     }
     if e.trem > 0 {
-        let per = Dur::new(e.trem as i8 + 2 + (e.dur.base - 2).max(0), 0).ticks();
+        // A buzz roll sounds like the closest strokes.
+        let per = Dur::new(e.trem.min(4) as i8 + 2 + (e.dur.base - 2).max(0), 0).ticks();
         let k = (e.dur.ticks() / per).clamp(2, 64) as usize;
         return vec![(0, 1.0); k];
     }

@@ -3,11 +3,15 @@
 pub const ARTICLES: &[(&str, &str)] = &[
     (
         "First steps",
-        "Choose New, pick a starting point and press Create score. The red caret shows where the next note goes.\nPress 3 for a quarter note, then type C D E F. That's all it takes: digits set the note value, letters write the notes, 0 writes a rest.\nPress Escape to stop writing. The arrow keys then walk through the music, and up and down change the pitch.\nPress Space to hear it. Save with Ctrl+S.",
+        "Choose New, pick a starting point and press Create score. The red caret shows where the next note goes.\nPress 4 on the number pad for a quarter note, then type C D E F. That's all it takes: the number pad sets the note value, letters write the notes, 0 writes a rest.\nPress Escape to stop writing. The arrow keys then walk through the music, and up and down change the pitch.\nPress Space to hear it. Save with Ctrl+S.",
     ),
     (
         "Writing notes",
-        "Press N to start or stop. The caret appears at the selected note or bar.\nDigits 1 to 7 choose whole, half, quarter, eighth, 16th, 32nd and 64th. The full stop adds a dot.\nLetters pick the nearest octave to the last note. Ctrl+Up and Ctrl+Down move the note you just wrote by an octave.\n[ writes a flat, ] a sharp and \\ a natural on the next note. T ties the last note to the next.\nBackspace takes back the last note. R repeats what is selected.\nWith the mouse: click on the staff to write, click above or below a note to build a chord. Hold Alt to replace instead.",
+        "Press N to start or stop. The caret appears at the selected note or bar.\nOn the number pad 6 is a whole note, 5 a half, 4 a quarter, 3 an eighth, 2 a 16th and 1 a 32nd. The full stop adds a dot.\nThe digits above the letters add an interval to the note you just wrote, or to the selected ones: 3 adds a third above, 8 an octave. With Shift the new note goes below.\nLetters pick the nearest octave to the last note. Ctrl+Up and Ctrl+Down move the note you just wrote by an octave.\n[ writes a flat, ] a sharp and \\ a natural on the next note. T, or Enter on the number pad, ties the last note to the next: press it, then type the same letter.\nBackspace takes back the last note. R repeats what is selected.\nWith the mouse: click on the staff to write, click above or below a note to build a chord. Hold Alt to replace instead.",
+    ),
+    (
+        "The keypad",
+        "The keypad is laid out like the number pad on your keyboard. Pressing a key there and clicking the button in the same place do the same, with Num Lock on or off.\nThe six pages are on F7 to F12: common notes, more notes, beams and tremolos, articulations, jazz articulations, accidentals. The plus key goes to the next page.\nWhile you write, a button sets what the next notes get. With notes selected, it changes them.\nHold the button with the two arrows and drag to correct a pitch: up and down by steps, left for flat, right for sharp. The one below it adds a third above; drag to choose another note.\nDrag the keypad by its title to lift it off the side and put it anywhere over the score; drag its lower right corner to make it larger or smaller. The button in its title docks it again. Alt+K hides it, Alt+Shift+K floats or docks it. The inspector does the same with Alt+I and Alt+Shift+I.\nDrag the edge between a side and the score to make that side wider or narrower.\nFaded buttons are in Sibelius but can't be written in VillaWolf yet.\nWithout a number pad, click the buttons, or give a note value its own shortcut in Preferences.",
     ),
     (
         "Chords, voices and grace notes",
@@ -43,7 +47,7 @@ pub const ARTICLES: &[(&str, &str)] = &[
     ),
     (
         "Guitar and tablature",
-        "Choose a guitar with tablature and both staves show the same music. Write in either.\nOn the tablature staff, up and down choose the string, digits write the fret, and Shift with a digit sets the note value.\nAlt+Shift with up or down moves a note to another string at the same pitch.\nShift+K draws a chord diagram: type a name such as Am7, or frets such as x02210.\nBends, slides, palm mute and let ring are in the Sound workspace and on the Guitar page of the keypad.",
+        "Choose a guitar with tablature and both staves show the same music. Write in either.\nOn the tablature staff, up and down choose the string, the digits above the letters write the fret, and the number pad sets the note value.\nAlt+Shift with up or down moves a note to another string at the same pitch.\nShift+K draws a chord diagram: type a name such as Am7, or frets such as x02210.\nBends, slides, palm mute and let ring are in the Sound workspace and under “Guitar and extras” below the keypad.",
     ),
     (
         "Drums",
@@ -84,6 +88,7 @@ pub const STATUS: &[(&str, &str, &str)] = &[
     ("Basic", "MIDI keyboard", "Step entry with chords. Checked with simulated keys only, not yet with real keyboards."),
     ("Basic", "Cue notes", "Pasted in small size. They don't yet carry the name of the other player by themselves."),
     ("Basic", "Screen readers", "Controls are labelled and the selection is described. Not yet tried by daily screen-reader users."),
+    ("Basic", "Keypad", "Six pages in the places of the number pad. Not yet: 256th and 512th notes, longa, beat slashes, beams over rests, feathered beams, tremolos between two notes, two- and four-bar repeats, all voices at once."),
     ("Planned", "Tuplets inside tuplets", "One level only for now."),
     ("Planned", "Beams across two staves", "Notes stay on the staff they are written on."),
     ("Planned", "Recording in real time", "MIDI notes are entered one after another, not from a live performance."),

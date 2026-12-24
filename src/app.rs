@@ -46,6 +46,21 @@ pub struct Pen {
     /// 0 normal, 1 slashed grace, 2 plain grace
     pub grace: u8,
     pub head: Option<Head>,
+    /// The note that waits for the next one of the same pitch to be tied to it.
+    pub tie: Option<Id>,
+    pub more: Extras,
+}
+/// The rarer things a keypad button can put on the next notes.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Extras {
+    pub trem: u8,
+    pub beam: BeamMode,
+    pub sub: bool,
+    pub arpeggio: Option<i8>,
+    pub cue: bool,
+    pub paren: bool,
+    /// For one note only, like the accidental itself.
+    pub acc: AccMode,
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Showing {
@@ -74,6 +89,27 @@ impl Pane {
         Self::ALL.iter().find(|p| p.0 == *self).unwrap().1
     }
 }
+/// The keypad or the inspector as a small window over the score.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Float {
+    /// It floats; else it sits in a dock like the other panes.
+    pub on: bool,
+    /// Shown, while it floats.
+    pub open: bool,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    /// Height of what is inside, 0 to follow the contents.
+    pub h: f32,
+    /// The side it goes back to.
+    pub left: bool,
+}
+impl Default for Float {
+    fn default() -> Self {
+        Float { on: false, open: false, x: 60.0, y: 180.0, w: 190.0, h: 0.0, left: true }
+    }
+}
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
@@ -84,6 +120,11 @@ pub struct Prefs {
     pub keys: BTreeMap<String, String>,
     pub left: Vec<Pane>,
     pub right: Vec<Pane>,
+    pub float: Float,
+    pub float_inspector: Float,
+    /// Widths of the two sides.
+    pub left_w: f32,
+    pub right_w: f32,
     pub recent: Vec<PathBuf>,
     pub autosave_secs: u32,
     pub backups: bool,
@@ -103,6 +144,10 @@ impl Default for Prefs {
             keys: BTreeMap::new(),
             left: vec![Pane::Keypad],
             right: vec![Pane::Inspector],
+            float: Float::default(),
+            float_inspector: Float { x: 320.0, w: 290.0, left: false, ..Float::default() },
+            left_w: 178.0,
+            right_w: 232.0,
             recent: vec![],
             autosave_secs: 20,
             backups: true,
@@ -116,6 +161,39 @@ impl Default for Prefs {
     }
 }
 impl Prefs {
+    pub fn float_of(&self, p: Pane) -> Option<&Float> {
+        match p {
+            Pane::Keypad => Some(&self.float),
+            Pane::Inspector => Some(&self.float_inspector),
+            _ => None,
+        }
+    }
+    pub fn float_mut(&mut self, p: Pane) -> Option<&mut Float> {
+        match p {
+            Pane::Keypad => Some(&mut self.float),
+            Pane::Inspector => Some(&mut self.float_inspector),
+            _ => None,
+        }
+    }
+    /// Lift a pane out of its dock, or put it back on the side it came from.
+    pub fn float_pane(&mut self, p: Pane, on: bool) {
+        let (l, r) = (self.left.contains(&p), self.right.contains(&p));
+        let Some(f) = self.float_mut(p) else { return };
+        let was = f.on;
+        if on && (l || r) {
+            f.left = l;
+        }
+        let left = f.left;
+        (f.on, f.open) = (on, on);
+        if on || was {
+            self.left.retain(|x| *x != p);
+            self.right.retain(|x| *x != p);
+        }
+        if !on && was {
+            let side = if left { &mut self.left } else { &mut self.right };
+            side.insert(if p == Pane::Keypad { 0 } else { side.len() }, p);
+        }
+    }
     fn path() -> PathBuf {
         files::data_dir().join("settings.json")
     }
@@ -263,7 +341,7 @@ impl App {
             sel: Sel::None,
             sel_rev: 0,
             caret: None,
-            pen: Pen { dur: Dur::new(2, 0), acc: None, art: 0, voice: 0, grace: 0, head: None },
+            pen: Pen { dur: Dur::new(2, 0), acc: None, art: 0, voice: 0, grace: 0, head: None, tie: None, more: Extras::default() },
             last_pitch: Pitch::new(0, 0, 5),
             clip: None,
             typing: None,
@@ -755,6 +833,8 @@ impl App {
         self.caret = None;
         self.pen.grace = 0;
         self.pen.art = 0;
+        self.pen.tie = None;
+        self.pen.more = Extras::default();
     }
     /// Written pitch to start guessing octaves from.
     pub fn near_pitch(&self, staff: usize, bar: usize, tick: Tick) -> Pitch {

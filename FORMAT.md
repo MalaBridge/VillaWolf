@@ -37,11 +37,12 @@ A reader refuses a `version` above the one it knows.
 instrument. A voice is empty or fills its bar exactly.
 
 **Event** (a chord, or a rest when `notes` is empty): `dur` (`base` 0 = whole, 2 = quarter, −1 = breve; `dots`),
-`tup` (`n` notes in the time of `m`, of length `base`), `notes`, `art` (bit set), `trem`, `arpeggio`, `grace`, `stem`,
-`beam`, `lyrics`, `finger`, `cue`, `hidden`, `dx`, `dy`, `color`.
+`tup` (`n` notes in the time of `m`, of length `base`), `notes`, `art` (bit set), `trem` (6 = buzz roll), `arpeggio`,
+`arp_dir` (1 up, −1 down), `grace`, `stem`, `beam`, `sub` (inner beams split here), `lyrics`, `finger`, `cue`, `hidden`, `dx`, `dy`, `color`.
 
 `art` bits, from 1 upwards: staccato, tenuto, accent, marcato, staccatissimo, fermata, up-bow, down-bow, harmonic,
-left-hand pizzicato, trill, mordent, short trill, turn, inverted turn, breath mark, caesura, snap pizzicato.
+left-hand pizzicato, trill, mordent, short trill, turn, inverted turn, breath mark, caesura, snap pizzicato, scoop,
+plop, fall, doit.
 
 **Mark kinds:** `Dynamic`, `Text` (with style), `Chord`, `Frets` (lowest string first, −1 = not played).
 

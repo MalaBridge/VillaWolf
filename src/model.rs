@@ -145,7 +145,8 @@ impl Dur {
         match self.dots {
             0 => n.into(),
             1 => format!("dotted {n}"),
-            _ => format!("double-dotted {n}"),
+            2 => format!("double-dotted {n}"),
+            _ => format!("triple-dotted {n}"),
         }
     }
 }
@@ -245,10 +246,13 @@ pub struct Note {
     /// Slide into the next note.
     #[serde(default, skip_serializing_if = "is_def")]
     pub slide: bool,
+    /// The notehead stands in brackets.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub paren: bool,
 }
 impl Note {
     pub fn new(pitch: Pitch) -> Self {
-        Note { pitch, tie: false, acc: AccMode::Auto, head: Head::Normal, string: None, bend: 0, slide: false }
+        Note { pitch, tie: false, acc: AccMode::Auto, head: Head::Normal, string: None, bend: 0, slide: false, paren: false }
     }
 }
 
@@ -272,8 +276,14 @@ pub mod art {
     pub const BREATH: u32 = 1 << 15;
     pub const CAESURA: u32 = 1 << 16;
     pub const SNAP: u32 = 1 << 17;
+    pub const SCOOP: u32 = 1 << 18;
+    pub const PLOP: u32 = 1 << 19;
+    pub const FALL: u32 = 1 << 20;
+    pub const DOIT: u32 = 1 << 21;
+    /// Marks that belong to the end of a note: the last one, when it is split over a barline.
+    pub const AT_END: u32 = FERMATA | FALL | DOIT;
     /// (bit, name, MusicXML element)
-    pub const ALL: [(u32, &str, &str); 18] = [
+    pub const ALL: [(u32, &str, &str); 22] = [
         (STACCATO, "Staccato", "staccato"),
         (TENUTO, "Tenuto", "tenuto"),
         (ACCENT, "Accent", "accent"),
@@ -292,6 +302,10 @@ pub mod art {
         (BREATH, "Breath mark", "breath-mark"),
         (CAESURA, "Caesura", "caesura"),
         (SNAP, "Snap pizzicato", "snap-pizzicato"),
+        (SCOOP, "Scoop", "scoop"),
+        (PLOP, "Plop", "plop"),
+        (FALL, "Fall", "falloff"),
+        (DOIT, "Doit", "doit"),
     ];
 }
 
@@ -322,6 +336,8 @@ pub enum BeamMode {
     Break,
     /// Join to the previous note.
     Join,
+    /// Join to the previous note and close the beam.
+    End,
     /// Never beam.
     None,
 }
@@ -337,11 +353,14 @@ pub struct Event {
     pub notes: Vec<Note>,
     #[serde(default, skip_serializing_if = "is_def")]
     pub art: u32,
-    /// Tremolo strokes through the stem.
+    /// Tremolo strokes through the stem. 6 is a buzz roll.
     #[serde(default, skip_serializing_if = "is_def")]
     pub trem: u8,
     #[serde(default, skip_serializing_if = "is_def")]
     pub arpeggio: bool,
+    /// Arrow on the arpeggio: 1 up, -1 down, 0 none.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub arp_dir: i8,
     #[serde(default, skip_serializing_if = "is_def")]
     pub grace: Vec<Grace>,
     /// 1 up, -1 down, 0 automatic.
@@ -349,6 +368,9 @@ pub struct Event {
     pub stem: i8,
     #[serde(default, skip_serializing_if = "is_def")]
     pub beam: BeamMode,
+    /// Only the outermost beam reaches this note from the one before.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub sub: bool,
     #[serde(default, skip_serializing_if = "is_def")]
     pub lyrics: Vec<Lyric>,
     #[serde(default, skip_serializing_if = "is_def")]
@@ -375,9 +397,11 @@ impl Event {
             art: 0,
             trem: 0,
             arpeggio: false,
+            arp_dir: 0,
             grace: vec![],
             stem: 0,
             beam: BeamMode::Auto,
+            sub: false,
             lyrics: vec![],
             finger: String::new(),
             cue: false,

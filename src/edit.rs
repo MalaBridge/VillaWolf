@@ -72,12 +72,12 @@ fn pieces(e: &Event, durs: Vec<Dur>, tie_last: bool) -> Vec<Event> {
                 p.id = new_id();
                 p.lyrics.clear();
                 p.grace.clear();
-                p.art &= art::FERMATA;
+                p.art &= art::AT_END;
                 p.finger.clear();
                 p.arpeggio = false;
             }
             if i + 1 < n {
-                p.art &= !art::FERMATA;
+                p.art &= !art::AT_END;
             }
             for (k, x) in p.notes.iter_mut().enumerate() {
                 x.tie = i + 1 < n || (tie_last && e.notes[k].tie);

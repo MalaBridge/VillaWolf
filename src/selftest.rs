@@ -35,6 +35,16 @@ fn key(k: Key, m: Modifiers) -> Vec<Event> {
     v.push(e(false));
     v
 }
+/// A key on the number pad: the same key, from another place.
+fn pad(k: Key, place: Key) -> Vec<Event> {
+    let mut v = key(k, Modifiers::NONE);
+    for e in &mut v {
+        if let Event::Key { physical_key, .. } = e {
+            *physical_key = Some(place);
+        }
+    }
+    v
+}
 const CTRL: Modifiers = Modifiers { alt: false, ctrl: true, shift: false, mac_cmd: false, command: true };
 
 impl SelfTest {
@@ -97,17 +107,19 @@ impl SelfTest {
                     self.count = a.s().note_count();
                     press(Key::N, Modifiers::NONE);
                 }
-                8 => press(Key::Num4, Modifiers::NONE),
+                8 => raw.events.extend(pad(Key::Num3, Key::F23)),
                 11 => press(Key::C, Modifiers::NONE),
                 14 => press(Key::D, Modifiers::NONE),
                 17 => press(Key::E, Modifiers::NONE),
                 20 => press(Key::F, Modifiers::NONE),
                 23 => press(Key::A, Modifiers::SHIFT),
-                27 => {
+                // The same digit above the letters adds a third.
+                25 => press(Key::Num3, Modifiers::NONE),
+                28 => {
                     let staff = a.caret.map_or(0, |c| c.staff);
                     let got: Vec<String> = a.events(staff, 0, 0).iter().take(4).map(|(_, e)| format!("{} {}", e.dur.name(), e.notes.iter().map(|n| n.pitch.transpose(a.s().shift_at(staff, 0).0, a.s().shift_at(staff, 0).1).name()).collect::<Vec<_>>().join("+"))).collect();
-                    let ok = got.len() == 4 && got.iter().all(|g| g.starts_with("eighth")) && got[0].contains('C') && got[1].contains('D') && got[2].contains('E') && got[3].contains('F') && got[3].contains('A') && crate::edit::check_sums(a.s()).is_ok();
-                    let d = format!("typing 4, C, D, E, F, Shift+A wrote: {}; the score went from {} to {} notes", got.join(", "), self.count, a.s().note_count());
+                    let ok = got.len() == 4 && got.iter().all(|g| g.starts_with("eighth")) && got[0].contains('C') && got[1].contains('D') && got[2].contains('E') && got[3].contains('F') && got[3].contains('A') && got[3].contains('C') && crate::edit::check_sums(a.s()).is_ok();
+                    let d = format!("3 on the number pad, then C, D, E, F, Shift+A and 3 above the letters wrote: {}; the score went from {} to {} notes", got.join(", "), self.count, a.s().note_count());
                     self.step("act", ok, d);
                 }
                 _ => {}

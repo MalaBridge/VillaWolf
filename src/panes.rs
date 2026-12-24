@@ -21,23 +21,65 @@ pub fn button(ui: &mut Ui, app: &App, t: &Theme, id: &str, size: Vec2, label: bo
     chip(ui, t, Chip { icon, label: if label { c.label } else { "" }, name: c.name, tip, on: app.is_on(id), enabled: app.can(id), size })
 }
 
+/// What is in a pane, under its title.
+pub fn body(ui: &mut Ui, app: &mut App, t: &Theme, p: Pane) {
+    match p {
+        Pane::Keypad => crate::keypad::show(ui, app, t),
+        Pane::Inspector => inspector(ui, app, t),
+        Pane::Mixer => mixer(ui, app, t),
+        Pane::Parts => parts(ui, app, t),
+        Pane::History => history(ui, app, t),
+        Pane::Checks => checks(ui, app, t),
+    }
+}
+/// The left or right side with its panes. Its inner edge can be dragged; the width is kept.
+/// None when nothing is docked there.
+pub fn side(ctx: &Context, app: &mut App, t: &Theme, left: bool) -> Option<Option<egui::Id>> {
+    let list = if left { &app.prefs.left } else { &app.prefs.right };
+    if list.is_empty() {
+        return None;
+    }
+    let least = if list.iter().all(|p| *p == Pane::Keypad) { 140.0 } else { 170.0 };
+    // The score always keeps some room.
+    let other = if left && !app.prefs.right.is_empty() { app.prefs.right_w } else { 0.0 };
+    let most = (ctx.available_rect().width() - other - 240.0).clamp(least, 900.0);
+    let (name, w) = if left { ("left", app.prefs.left_w) } else { ("right", app.prefs.right_w) };
+    let p = if left { SidePanel::left(name) } else { SidePanel::right(name) };
+    let fr = Frame::new().fill(t.ground).inner_margin(6);
+    let r = p.default_width(w).width_range(least..=most).resizable(true).show_separator_line(false).frame(fr).show(ctx, |ui| dock(ui, app, t, left));
+    // Show where to take hold of the edge.
+    let edge = ctx.read_response(egui::Id::new(name).with("__resize"));
+    let hot = edge.as_ref().is_some_and(|e| e.hovered() || e.dragged());
+    let b = r.response.rect;
+    let x = if left { b.right() - 2.5 } else { b.left() + 2.5 };
+    let half = if hot { b.height() / 2.0 } else { 24.0 };
+    let bar = Rect::from_center_size(pos2(x, b.center().y), vec2(3.0, half * 2.0));
+    ctx.layer_painter(LayerId::background()).rect_filled(bar, 0.0, if hot { t.red } else { t.dim });
+    if edge.is_some_and(|e| e.drag_stopped()) {
+        *(if left { &mut app.prefs.left_w } else { &mut app.prefs.right_w }) = b.width();
+        app.prefs.save();
+    }
+    Some(r.inner)
+}
+
 /// Draw a dock's panes one under another. Returns the id of the first control, for F6.
 pub fn dock(ui: &mut Ui, app: &mut App, t: &Theme, left: bool) -> Option<egui::Id> {
     let list = if left { app.prefs.left.clone() } else { app.prefs.right.clone() };
     let mut first = None;
+    // A wide side must not grow the keypad so high that the panes under it go out of sight.
+    let share = if list.len() > 1 { 0.6 } else { 1.0 };
+    let keys = ((ui.available_height() * share - 45.0) / 1.78).max(126.0);
     ScrollArea::vertical().id_salt(("dock", left)).auto_shrink([false, true]).show(ui, |ui| {
         for (i, p) in list.iter().enumerate() {
             let mut r = None;
             look::pane(t, false).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 r = Some(header(ui, app, t, *p, left, i, list.len()));
-                ui.push_id(p.name(), |ui| match p {
-                    Pane::Keypad => keypad(ui, app, t),
-                    Pane::Inspector => inspector(ui, app, t),
-                    Pane::Mixer => mixer(ui, app, t),
-                    Pane::Parts => parts(ui, app, t),
-                    Pane::History => history(ui, app, t),
-                    Pane::Checks => checks(ui, app, t),
+                ui.push_id(p.name(), |ui| {
+                    if *p == Pane::Keypad {
+                        ui.set_max_width(ui.available_width().min(keys));
+                    }
+                    body(ui, app, t, *p)
                 });
             });
             first = first.or(r);
@@ -50,8 +92,16 @@ fn header(ui: &mut Ui, app: &mut App, t: &Theme, p: Pane, left: bool, i: usize, 
         let (r, _) = ui.allocate_exact_size(vec2(6.0, 16.0), Sense::hover());
         ui.painter().rect_filled(r, 0.0, t.red);
         ui.label(RichText::new(p.name().to_uppercase()).font(look::poster(13.0)).color(t.text));
+        crate::float::pull_out(ui, app, t, p);
         ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
             let m = ui.menu_button(RichText::new("···").font(bold(14.0)), |ui| {
+                if let Some(float) = crate::float::command(p) {
+                    if ui.button("Float over the score").clicked() {
+                        app.run(float);
+                        ui.close_menu();
+                        return;
+                    }
+                }
                 let Prefs { left: l, right: r, .. } = &mut app.prefs;
                 let (here, there) = if left { (l, r) } else { (r, l) };
                 let mut done = false;
@@ -85,7 +135,7 @@ fn header(ui: &mut Ui, app: &mut App, t: &Theme, p: Pane, left: bool, i: usize, 
     .inner
 }
 
-fn grid(ui: &mut Ui, app: &mut App, t: &Theme, cols: usize, h: f32, ids: &[&'static str]) {
+pub fn grid(ui: &mut Ui, app: &mut App, t: &Theme, cols: usize, h: f32, ids: &[&'static str]) {
     let gap = 3.0;
     let w = ((ui.available_width() - gap * (cols - 1) as f32) / cols as f32).floor();
     ui.spacing_mut().item_spacing = vec2(gap, gap);
@@ -101,52 +151,18 @@ fn grid(ui: &mut Ui, app: &mut App, t: &Theme, cols: usize, h: f32, ids: &[&'sta
         });
     }
 }
-fn keypad(ui: &mut Ui, app: &mut App, t: &Theme) {
-    ui.horizontal(|ui| {
-        for (i, n) in ["Notes", "Marks", "Guitar"].iter().enumerate() {
-            let r = chip(ui, t, Chip { icon: Icon::None, label: n, name: &format!("{n} keypad"), tip: String::new(), on: app.keypad_page == i, enabled: true, size: vec2(44.0, 22.0) });
-            if r.clicked() {
-                app.keypad_page = i;
-            }
-        }
-    });
-    ui.add_space(2.0);
-    match app.keypad_page {
-        0 => {
-            grid(ui, app, t, 4, 32.0, &["dur.0", "dur.1", "dur.2", "dur.3", "dur.4", "dur.5", "dur.6", "dur.dot"]);
-            ui.add_space(3.0);
-            grid(ui, app, t, 4, 30.0, &["write.rest", "note.tie", "tup.3", "grace.1"]);
-            ui.add_space(3.0);
-            grid(ui, app, t, 5, 30.0, &["acc.-2", "acc.-1", "acc.0", "acc.1", "acc.2"]);
-            ui.add_space(3.0);
-            grid(ui, app, t, 4, 28.0, &["art.0", "art.1", "art.2", "art.3"]);
-            ui.add_space(3.0);
-            look::caption(ui, t, "Voice");
-            grid(ui, app, t, 4, 26.0, &["voice.0", "voice.1", "voice.2", "voice.3"]);
-        }
-        1 => {
-            grid(ui, app, t, 4, 30.0, &["art.0", "art.1", "art.2", "art.3", "art.4", "art.5", "art.6", "art.7", "art.8", "art.9", "art.15", "art.17"]);
-            ui.add_space(3.0);
-            grid(ui, app, t, 4, 30.0, &["art.10", "art.11", "art.12", "art.13", "trem.1", "trem.2", "trem.3", "mark.arpeggio"]);
-            ui.add_space(3.0);
-            grid(ui, app, t, 4, 30.0, &["dyn.pp", "dyn.p", "dyn.mp", "dyn.mf", "dyn.f", "dyn.ff", "span.1", "span.2"]);
-        }
-        _ => {
-            grid(ui, app, t, 3, 30.0, &["gtr.bend.1", "gtr.bend.2", "gtr.slide", "span.13", "span.14", "art.8"]);
-            ui.add_space(3.0);
-            grid(ui, app, t, 2, 30.0, &["gtr.string.up", "gtr.string.down", "type.chord", "type.diagram"]);
-            ui.add_space(3.0);
-            ui.label(RichText::new("With the caret on tablature, digits write frets and the up and down keys choose the string. Shift and a digit sets the note value.").font(narrow(13.0)).color(t.dim));
-        }
-    }
-}
 
 /// Text beside a control, in one column.
 fn row<R>(ui: &mut Ui, t: &Theme, name: &str, f: impl FnOnce(&mut Ui) -> R) -> R {
-    ui.horizontal(|ui| {
-        let (r, _) = ui.allocate_exact_size(vec2(78.0, 22.0), Sense::hover());
+    // What doesn't fit beside the name goes on to a new line, so a pane can be made narrow.
+    if ui.available_width() < 185.0 {
+        ui.label(RichText::new(name).font(narrow(14.0)).color(t.dim));
+        return ui.horizontal_wrapped(f).inner;
+    }
+    ui.horizontal_top(|ui| {
+        let (r, _) = ui.allocate_exact_size(vec2(78.0, ui.spacing().interact_size.y), Sense::hover());
         ui.painter().text(r.left_center(), Align2::LEFT_CENTER, name, narrow(14.0), t.dim);
-        f(ui)
+        ui.horizontal_wrapped(f).inner
     })
     .inner
 }
@@ -213,7 +229,7 @@ fn note_details(ui: &mut Ui, app: &mut App, t: &Theme) {
         }
         row(ui, t, "Notehead", |ui| {
             let now = Head::ALL.iter().find(|h| h.0 == nt.head).unwrap().1;
-            ComboBox::from_id_salt("head").selected_text(now).width(110.0).show_ui(ui, |ui| {
+            ComboBox::from_id_salt("head").selected_text(now).width(110.0_f32.min(ui.available_width())).show_ui(ui, |ui| {
                 for (h, name) in Head::ALL {
                     if ui.selectable_label(h == nt.head, name).clicked() {
                         app.head(h);
@@ -224,7 +240,7 @@ fn note_details(ui: &mut Ui, app: &mut App, t: &Theme) {
         row(ui, t, "Accidental", |ui| {
             let names = [(AccMode::Auto, "Automatic"), (AccMode::Show, "Always show"), (AccMode::Paren, "In brackets"), (AccMode::Hide, "Hidden")];
             let now = names.iter().find(|h| h.0 == nt.acc).unwrap().1;
-            ComboBox::from_id_salt("acc").selected_text(now).width(110.0).show_ui(ui, |ui| {
+            ComboBox::from_id_salt("acc").selected_text(now).width(110.0_f32.min(ui.available_width())).show_ui(ui, |ui| {
                 for (h, name) in names {
                     if ui.selectable_label(h == nt.acc, name).clicked() {
                         app.heads("Accidental", |n| n.acc = h);
@@ -242,8 +258,8 @@ fn note_details(ui: &mut Ui, app: &mut App, t: &Theme) {
             }
         });
         row(ui, t, "Tremolo", |ui| {
-            for v in 0..4u8 {
-                if ui.selectable_label(e.trem == v, if v == 0 { "None".into() } else { v.to_string() }).clicked() {
+            for v in 0..7u8 {
+                if ui.selectable_label(e.trem == v, match v { 0 => "None".into(), 6 => "z".into(), v => v.to_string() }).clicked() {
                     app.each("Tremolo", |e, _| e.trem = if e.is_rest() { 0 } else { v });
                 }
             }
@@ -277,7 +293,7 @@ fn note_details(ui: &mut Ui, app: &mut App, t: &Theme) {
             }
         });
     }
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let (mut cue, mut hid) = (e.cue, e.hidden);
         if ui.checkbox(&mut cue, "Cue size").changed() {
             app.each("Cue size", |e, _| e.cue = cue);
@@ -381,7 +397,7 @@ fn mixer(ui: &mut Ui, app: &mut App, t: &Theme) {
         ui.push_id(p.id, |ui| {
             ui.separator();
             ui.horizontal(|ui| {
-                let w = ui.available_width() - 62.0;
+                let w = ui.available_width() - 48.0 - 2.0 * ui.spacing().item_spacing.x;
                 ui.allocate_ui_with_layout(vec2(w, 20.0), egui::Layout::left_to_right(Align::Center), |ui| {
                     ui.set_min_width(w);
                     ui.add(Label::new(RichText::new(crate::staffdraw::pretty(&p.instr.name)).font(bold(14.0))).truncate());
@@ -394,7 +410,7 @@ fn mixer(ui: &mut Ui, app: &mut App, t: &Theme) {
                 }
             });
             let now = SOUNDS.iter().find(|x| x.0 == p.instr.program).map_or("Other", |x| x.1);
-            ComboBox::from_id_salt("sound").selected_text(now).width(ui.available_width() - 8.0).show_ui(ui, |ui| {
+            ComboBox::from_id_salt("sound").truncate().selected_text(now).width(ui.available_width() - 8.0).show_ui(ui, |ui| {
                 for (g, name) in SOUNDS.iter().filter(|x| (x.0 == 128) == (p.instr.program == 128)) {
                     if ui.selectable_label(*g == p.instr.program, *name).clicked() {
                         change(app, p.id, "Sound", |q| q.instr.program = *g);

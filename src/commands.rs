@@ -93,16 +93,37 @@ static LIST: &[Command] = &[
     k("add.4", "Add G to the chord", "Write", "Shift+G", None, "", ""),
     k("add.5", "Add A to the chord", "Write", "Shift+A", None, "", ""),
     k("add.6", "Add B to the chord", "Write", "Shift+B", None, "", ""),
+    k("int.1", "Add a unison above", "Intervals", "1", None, "", "interval chord harmony"),
+    k("int.2", "Add a second above", "Intervals", "2", None, "", "interval chord harmony"),
+    k("int.3", "Add a third above", "Intervals", "3", None, "", "interval chord harmony"),
+    k("int.4", "Add a fourth above", "Intervals", "4", None, "", "interval chord harmony"),
+    k("int.5", "Add a fifth above", "Intervals", "5", None, "", "interval chord harmony"),
+    k("int.6", "Add a sixth above", "Intervals", "6", None, "", "interval chord harmony"),
+    k("int.7", "Add a seventh above", "Intervals", "7", None, "", "interval chord harmony"),
+    k("int.8", "Add an octave above", "Intervals", "8", None, "", "interval chord harmony"),
+    k("int.9", "Add a ninth above", "Intervals", "9", None, "", "interval chord harmony"),
+    k("int.-1", "Add a unison below", "Intervals", "Shift+1", None, "", "interval chord harmony"),
+    k("int.-2", "Add a second below", "Intervals", "Shift+2", None, "", "interval chord harmony"),
+    k("int.-3", "Add a third below", "Intervals", "Shift+3", None, "", "interval chord harmony"),
+    k("int.-4", "Add a fourth below", "Intervals", "Shift+4", None, "", "interval chord harmony"),
+    k("int.-5", "Add a fifth below", "Intervals", "Shift+5", None, "", "interval chord harmony"),
+    k("int.-6", "Add a sixth below", "Intervals", "Shift+6", None, "", "interval chord harmony"),
+    k("int.-7", "Add a seventh below", "Intervals", "Shift+7", None, "", "interval chord harmony"),
+    k("int.-8", "Add an octave below", "Intervals", "Shift+8", None, "", "interval chord harmony"),
+    k("int.-9", "Add a ninth below", "Intervals", "Shift+9", None, "", "interval chord harmony"),
+    k("write.barrest", "Bar rest", "Write", "", Music('\u{E4E3}'), "", "whole empty silence measure"),
     k("dur.-1", "Breve", "Note values", "", Music(NOTE_CHARS[0]), "", "double whole"),
-    k("dur.0", "Whole note", "Note values", "1 Shift+1", Music(NOTE_CHARS[1]), "", "semibreve"),
-    k("dur.1", "Half note", "Note values", "2 Shift+2", Music(NOTE_CHARS[2]), "", "minim"),
-    k("dur.2", "Quarter note", "Note values", "3 Shift+3", Music(NOTE_CHARS[3]), "", "crotchet"),
-    k("dur.3", "Eighth note", "Note values", "4 Shift+4", Music(NOTE_CHARS[4]), "", "quaver"),
-    k("dur.4", "16th note", "Note values", "5 Shift+5", Music(NOTE_CHARS[5]), "", "semiquaver"),
-    k("dur.5", "32nd note", "Note values", "6 Shift+6", Music(NOTE_CHARS[6]), "", "demisemiquaver"),
-    k("dur.6", "64th note", "Note values", "7 Shift+7", Music(NOTE_CHARS[7]), "", ""),
+    k("dur.0", "Whole note", "Note values", "", Music(NOTE_CHARS[1]), "", "semibreve"),
+    k("dur.1", "Half note", "Note values", "", Music(NOTE_CHARS[2]), "", "minim"),
+    k("dur.2", "Quarter note", "Note values", "", Music(NOTE_CHARS[3]), "", "crotchet"),
+    k("dur.3", "Eighth note", "Note values", "", Music(NOTE_CHARS[4]), "", "quaver"),
+    k("dur.4", "16th note", "Note values", "", Music(NOTE_CHARS[5]), "", "semiquaver"),
+    k("dur.5", "32nd note", "Note values", "", Music(NOTE_CHARS[6]), "", "demisemiquaver"),
+    k("dur.6", "64th note", "Note values", "", Music(NOTE_CHARS[7]), "", ""),
     k("dur.7", "128th note", "Note values", "", Music(NOTE_CHARS[8]), "", ""),
     k("dur.dot", "Dot", "Note values", ".", Music('\u{E1E7}'), "", "dotted augmentation"),
+    k("dur.dots2", "Double dot", "Note values", "", Line("dots-2"), "", "dotted augmentation"),
+    k("dur.dots3", "Triple dot", "Note values", "", Line("dots-3"), "", "dotted augmentation"),
     k("acc.-2", "Double flat", "Accidentals", "", Music('\u{E264}'), "", ""),
     k("acc.-1", "Flat", "Accidentals", "[", Music('\u{E260}'), "", "bemol"),
     k("acc.0", "Natural", "Accidentals", "\\", Music('\u{E261}'), "", ""),
@@ -126,9 +147,11 @@ static LIST: &[Command] = &[
     k("voice.next", "Next voice", "Voices", "V", Line("swap"), "", "layer"),
     k("stem.flip", "Flip stems, or a slur's side", "Beams and stems", "X", Line("flip"), "Flip", "direction"),
     k("beam.auto", "Automatic beams", "Beams and stems", "", Word("Auto"), "", ""),
-    k("beam.break", "Start a new beam here", "Beams and stems", "", Word("Split"), "", "break"),
-    k("beam.join", "Join to the beam before", "Beams and stems", "", Word("Join"), "", ""),
-    k("beam.none", "No beam", "Beams and stems", "", Word("Off"), "", "flag"),
+    k("beam.break", "Start a new beam here", "Beams and stems", "", Line("beam-start"), "", "break"),
+    k("beam.join", "Join to the beam before", "Beams and stems", "", Line("beam-mid"), "", ""),
+    k("beam.none", "No beam", "Beams and stems", "", Music('\u{E1D7}'), "", "flag"),
+    k("beam.end", "End the beam here", "Beams and stems", "", Line("beam-end"), "", "last"),
+    k("beam.sub", "Split the inner beams here", "Beams and stems", "", Line("beam-sub"), "", "secondary break"),
     k("note.cue", "Cue size", "Write", "", Music('\u{E1D5}'), "Cue", "small"),
     k("note.hide", "Hide or show notes and rests", "Write", "Ctrl+H", Line("hide"), "Hide", "invisible"),
     // marks
@@ -150,10 +173,19 @@ static LIST: &[Command] = &[
     k("art.15", "Breath mark", "Articulation", "", Music('\u{E4CE}'), "", "comma"),
     k("art.16", "Caesura", "Articulation", "", Music('\u{E4D1}'), "", "railroad"),
     k("art.17", "Snap pizzicato", "Articulation", "", Music('\u{E631}'), "", "bartok"),
+    k("art.18", "Scoop", "Jazz", "", Line("scoop"), "", "slide into"),
+    k("art.19", "Plop", "Jazz", "", Line("plop"), "", "slide into"),
+    k("art.20", "Fall", "Jazz", "", Line("fall"), "", "drop falloff"),
+    k("art.21", "Doit", "Jazz", "", Line("doit"), "", "lift rise"),
+    k("mark.arpup", "Arpeggio upwards", "Ornaments", "", Music('\u{E634}'), "", "roll spread arrow"),
+    k("mark.arpdown", "Arpeggio downwards", "Ornaments", "", Music('\u{E635}'), "", "roll spread arrow"),
     k("mark.arpeggio", "Arpeggio", "Ornaments", "", Music('\u{E63C}'), "", "roll spread"),
     k("trem.1", "Tremolo, one stroke", "Ornaments", "", Music('\u{E220}'), "", ""),
     k("trem.2", "Tremolo, two strokes", "Ornaments", "", Music('\u{E221}'), "", ""),
     k("trem.3", "Tremolo, three strokes", "Ornaments", "", Music('\u{E222}'), "", ""),
+    k("trem.4", "Tremolo, four strokes", "Ornaments", "", Music('\u{E223}'), "", ""),
+    k("trem.5", "Tremolo, five strokes", "Ornaments", "", Music('\u{E224}'), "", ""),
+    k("trem.6", "Buzz roll", "Ornaments", "", Music('\u{E22A}'), "", "tremolo z drum"),
     k("dyn.ppp", "ppp", "Dynamics", "", Music('\u{E52A}'), "", "dynamic softest"),
     k("dyn.pp", "pp", "Dynamics", "", Music('\u{E52B}'), "", "dynamic pianissimo"),
     k("dyn.p", "p", "Dynamics", "", Music('\u{E520}'), "", "dynamic piano soft"),
@@ -219,6 +251,7 @@ static LIST: &[Command] = &[
     k("head.4", "Triangle notehead", "Noteheads", "", Music('\u{E0BE}'), "", ""),
     k("head.5", "Circled cross notehead", "Noteheads", "", Music('\u{E0B3}'), "", ""),
     k("head.6", "No notehead", "Noteheads", "", Line("hide"), "", "stem only"),
+    k("head.paren", "Bracketed notehead", "Noteheads", "", Line("paren-head"), "", "ghost note parentheses"),
     // words
     k("type.lyric.0", "Lyrics, verse 1", "Words", "L", Line("lyric"), "Verse 1", "text sing words"),
     k("type.lyric.1", "Lyrics, verse 2", "Words", "Shift+L", Line("lyric"), "Verse 2", "text sing words"),
@@ -293,7 +326,16 @@ static LIST: &[Command] = &[
     k("arr.retro", "Reverse the order of notes", "Arrange", "", Line("retro"), "Reverse", "retrograde"),
     k("arr.invert", "Mirror the melody", "Arrange", "", Line("invert"), "Mirror", "inversion"),
     // panes and app
+    k("pad.0", "Keypad: common notes", "Keypad", "F7", None, "", "page"),
+    k("pad.1", "Keypad: more notes", "Keypad", "F8", None, "", "page"),
+    k("pad.2", "Keypad: beams and tremolos", "Keypad", "F9", None, "", "page"),
+    k("pad.3", "Keypad: articulations", "Keypad", "F10", None, "", "page"),
+    k("pad.4", "Keypad: jazz articulations", "Keypad", "F11", None, "", "page"),
+    k("pad.5", "Keypad: accidentals", "Keypad", "F12", None, "", "page"),
+    k("pad.next", "Next keypad page", "Keypad", "", None, "", "layout"),
     k("pane.keypad", "Show or hide the keypad", "Panes", "Alt+K", Line("keys"), "Keypad", "panel"),
+    k("pane.float", "Float the keypad over the score, or dock it", "Panes", "Alt+Shift+K", Line("float"), "Float keypad", "undock detach move window"),
+    k("pane.floatinsp", "Float the inspector over the score, or dock it", "Panes", "Alt+Shift+I", Line("float"), "Float inspector", "undock detach move window properties"),
     k("pane.inspector", "Show or hide the inspector", "Panes", "Alt+I", Line("info"), "Inspector", "properties panel"),
     k("pane.mixer", "Show or hide the mixer", "Panes", "Ctrl+Alt+M", Line("mixer"), "Mixer", "volume sounds panel"),
     k("pane.parts", "Show or hide the parts list", "Panes", "", Line("part"), "Parts", "panel"),
@@ -331,7 +373,7 @@ pub const TABS: &[(&str, &[(&str, &[&str])])] = &[
             ("Notes", &["write.toggle", "note.tie", "grace.1", "grace.2", "note.cue", "note.hide"]),
             ("Tuplets", &["tup.3", "tup.2", "tup.5", "tup.6", "tup.7", "tup.other"]),
             ("Pitch", &["pitch.up", "pitch.down", "pitch.oct.up", "pitch.oct.down", "pitch.semi.up", "pitch.semi.down", "pitch.transpose", "pitch.respell"]),
-            ("Beams and stems", &["beam.auto", "beam.break", "beam.join", "beam.none", "stem.flip"]),
+            ("Beams and stems", &["beam.auto", "beam.break", "beam.join", "beam.end", "beam.sub", "beam.none", "stem.flip"]),
             ("Bars", &["bars.add", "bars.insert", "bars.many", "bars.delete"]),
             ("Signatures", &["bar.key", "bar.time"]),
         ],
@@ -341,12 +383,13 @@ pub const TABS: &[(&str, &[(&str, &[&str])])] = &[
         &[
             ("Dynamics", &["dyn.pp", "dyn.p", "dyn.mp", "dyn.mf", "dyn.f", "dyn.ff", "dyn.sfz", "dyn.fp", "span.1", "span.2"]),
             ("Lines", &["span.0", "span.7", "span.3", "span.4", "span.8", "span.9", "span.11", "span.12"]),
-            ("Articulation", &["art.0", "art.1", "art.2", "art.3", "art.4", "art.5", "art.6", "art.7", "art.8", "art.9", "art.15", "art.16"]),
-            ("Ornaments", &["art.10", "art.11", "art.12", "art.13", "mark.arpeggio", "trem.1", "trem.2", "trem.3"]),
+            ("Articulation", &["art.0", "art.1", "art.2", "art.3", "art.4", "art.5", "art.6", "art.7", "art.8", "art.9", "art.17", "art.15", "art.16"]),
+            ("Jazz", &["art.18", "art.19", "art.20", "art.21"]),
+            ("Ornaments", &["art.10", "art.11", "art.12", "art.13", "art.14", "mark.arpeggio", "mark.arpup", "mark.arpdown", "trem.1", "trem.2", "trem.3", "trem.6"]),
             ("Clefs", &["clef.0", "clef.1", "clef.2", "clef.3", "clef.4", "clef.8"]),
             ("Barlines", &["line.0", "line.1", "line.2", "line.3", "rep.start", "rep.end", "rep.simile", "volta.1", "volta.2"]),
             ("Jumps", &["jump.0", "jump.1", "jump.2", "jump.3", "jump.4", "jump.5", "jump.7", "jump.9"]),
-            ("Noteheads", &["head.0", "head.1", "head.2", "head.3", "head.4", "head.5"]),
+            ("Noteheads", &["head.0", "head.1", "head.2", "head.3", "head.4", "head.5", "head.paren"]),
         ],
     ),
     (
@@ -403,7 +446,7 @@ pub const TABS: &[(&str, &[(&str, &[&str])])] = &[
         &[
             ("Proof", &["pane.checks", "pane.history"]),
             ("Safety", &["file.backups"]),
-            ("Panes", &["pane.keypad", "pane.inspector", "pane.mixer", "pane.parts"]),
+            ("Panes", &["pane.keypad", "pane.float", "pane.inspector", "pane.floatinsp", "pane.mixer", "pane.parts"]),
             ("Look", &["app.theme", "app.paper", "app.ribbon"]),
             ("VillaWolf", &["app.help", "app.tour", "app.status", "app.prefs"]),
         ],
@@ -524,7 +567,7 @@ fn tail<T: std::str::FromStr>(id: &str) -> Option<T> {
 }
 /// Commands that make sense without an open score.
 pub fn always(id: &str) -> bool {
-    id.starts_with("app.") || matches!(id, "file.new" | "file.open" | "file.sample" | "file.backups" | "file.quit" | "play.midi" | "play.hear")
+    id.starts_with("app.") || id.starts_with("pad.") || matches!(id, "file.new" | "file.open" | "file.sample" | "file.backups" | "file.quit" | "play.midi" | "play.hear")
 }
 
 impl App {
@@ -549,7 +592,13 @@ impl App {
             "play.midi" => return self.midi_in.open.is_some(),
             _ => {}
         }
+        if let Some(p) = crate::float::pane_for(id) {
+            return self.prefs.float_of(p).is_some_and(|f| f.on);
+        }
         if let Some(p) = pane_of(id) {
+            if let Some(f) = self.prefs.float_of(p).filter(|f| f.on) {
+                return f.open;
+            }
             return self.prefs.left.contains(&p) || self.prefs.right.contains(&p);
         }
         let Some(s) = &self.score else { return false };
@@ -580,8 +629,22 @@ impl App {
         };
         if self.caret.is_some() {
             let p = &self.pen;
+            let m = &p.more;
             return match id {
-                "dur.dot" => p.dur.dots > 0,
+                "dur.dot" => p.dur.dots == 1,
+                "dur.dots2" => p.dur.dots == 2,
+                "dur.dots3" => p.dur.dots == 3,
+                "note.tie" => p.tie.is_some() || self.prev_event().and_then(|x| s.find_event(x.0, x.1, x.2, x.3)).map_or(false, |e| !e.1.is_rest() && e.1.notes.iter().all(|n| n.tie)),
+                "note.cue" => m.cue,
+                "head.paren" => m.paren,
+                "acc.paren" => m.acc == AccMode::Paren,
+                "acc.hide" => m.acc == AccMode::Hide,
+                "mark.arpeggio" => m.arpeggio == Some(0),
+                "mark.arpup" => m.arpeggio == Some(1),
+                "mark.arpdown" => m.arpeggio == Some(-1),
+                "beam.sub" => m.sub,
+                _ if id.starts_with("beam.") => beam_mode(id) == Some(m.beam),
+                _ if id.starts_with("trem.") => tail(id) == Some(m.trem),
                 _ if id.starts_with("dur.") => tail(id) == Some(p.dur.base),
                 _ if id.starts_with("acc.") => p.acc.is_some() && tail(id) == p.acc,
                 _ if id.starts_with("voice.") => tail(id) == Some(p.voice),
@@ -599,16 +662,19 @@ impl App {
             _ => e.notes.first(),
         };
         match id {
-            "dur.dot" => e.dur.dots > 0,
+            "dur.dot" => e.dur.dots == 1,
+            "dur.dots2" => e.dur.dots == 2,
+            "dur.dots3" => e.dur.dots == 3,
+            "head.paren" => n.map_or(false, |n| n.paren),
             "write.rest" => e.is_rest(),
             "note.tie" => n.map_or(false, |n| n.tie),
             "note.cue" => e.cue,
             "note.hide" => e.hidden,
-            "mark.arpeggio" => e.arpeggio,
-            "beam.auto" => e.beam == BeamMode::Auto,
-            "beam.break" => e.beam == BeamMode::Break,
-            "beam.join" => e.beam == BeamMode::Join,
-            "beam.none" => e.beam == BeamMode::None,
+            "mark.arpeggio" => e.arpeggio && e.arp_dir == 0,
+            "mark.arpup" => e.arpeggio && e.arp_dir > 0,
+            "mark.arpdown" => e.arpeggio && e.arp_dir < 0,
+            "beam.sub" => e.sub,
+            _ if id.starts_with("beam.") => beam_mode(id) == Some(e.beam),
             "gtr.slide" => n.map_or(false, |n| n.slide),
             _ if id.starts_with("gtr.bend.") => n.map_or(false, |n| Some(n.bend) == tail(id)),
             _ if id.starts_with("dur.") => tail(id) == Some(e.dur.base),
@@ -653,6 +719,11 @@ impl App {
         match (head, n) {
             ("note", Some(n)) => self.letter(n as i8, false),
             ("add", Some(n)) => self.letter(n as i8, true),
+            ("int", Some(n)) => self.interval(n as i32),
+            ("pad", Some(n)) => {
+                self.keypad_page = n as usize;
+                self.name_page();
+            }
             ("dur", Some(n)) => self.set_dur(n as i8),
             ("acc", Some(n)) => self.accidental(n as i8),
             ("tup", Some(n)) => {
@@ -698,7 +769,18 @@ impl App {
         Option::None
     }
     fn run_named(&mut self, id: &'static str) -> Option<Ask> {
+        if let Some(p) = crate::float::pane_for(id) {
+            let on = self.prefs.float_of(p).is_some_and(|f| f.on);
+            self.prefs.float_pane(p, !on);
+            self.prefs.save();
+            return Option::None;
+        }
         if let Some(p) = pane_of(id) {
+            if let Some(f) = self.prefs.float_mut(p).filter(|f| f.on) {
+                f.open = !f.open;
+                self.prefs.save();
+                return Option::None;
+            }
             let (l, r) = (&mut self.prefs.left, &mut self.prefs.right);
             if l.contains(&p) || r.contains(&p) {
                 l.retain(|x| *x != p);
@@ -811,7 +893,15 @@ impl App {
             "write.toggle" if self.caret.is_some() => return self.run_named("edit.escape"),
             "write.toggle" => self.start_input(),
             "write.rest" => self.write_rest(),
-            "dur.dot" => self.dot(),
+            "write.barrest" => self.bar_rest(),
+            "pad.next" => {
+                self.keypad_page = (self.keypad_page + 1) % crate::keypad::PAGES.len();
+                self.name_page();
+            }
+            "dur.dot" => self.dot(1),
+            "dur.dots2" => self.dot(2),
+            "dur.dots3" => self.dot(3),
+            "head.paren" | "mark.arpup" | "mark.arpdown" => self.note_opt(id),
             "acc.paren" | "acc.hide" | "stem.flip" => self.note_opt(id),
             "note.tie" => self.tie(),
             "tup.other" => self.dialog = Some(Dialog::Tuplet),
@@ -1007,6 +1097,12 @@ impl App {
         }
         Option::None
     }
+    /// Say which keypad page is on when the pane isn't there to show it.
+    fn name_page(&mut self) {
+        if !self.is_on("pane.keypad") {
+            self.say(&format!("Keypad: {}", crate::keypad::PAGES[self.keypad_page].name));
+        }
+    }
     pub fn show(&mut self, to: Showing) {
         self.showing = to;
         self.caret = Option::None;
@@ -1085,6 +1181,16 @@ impl App {
             }
         });
     }
+}
+pub fn beam_mode(id: &str) -> Option<BeamMode> {
+    Some(match id {
+        "beam.auto" => BeamMode::Auto,
+        "beam.break" => BeamMode::Break,
+        "beam.join" => BeamMode::Join,
+        "beam.end" => BeamMode::End,
+        "beam.none" => BeamMode::None,
+        _ => return Option::None,
+    })
 }
 fn pane_of(id: &str) -> Option<Pane> {
     Some(match id {

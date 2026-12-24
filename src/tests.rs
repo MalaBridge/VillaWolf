@@ -52,6 +52,10 @@ pub fn busy() -> Score {
     e.finger = "3".into();
     e.lyrics.push(Lyric { text: "Lu".into(), hyphen: true, verse: 1 });
     s.cell_mut(v, 1).voices[0][2].trem = 3;
+    s.cell_mut(v, 4).voices[0].iter_mut().filter(|e| !e.is_rest()).for_each(|e| {
+        (e.trem, e.arpeggio, e.arp_dir) = (6, true, -1);
+        e.notes[0].paren = true;
+    });
     s.cell_mut(v, 2).voices[0][1].stem = -1;
     s.cell_mut(v, 9).clefs.push(ClefChange { tick: 0, clef: Clef::Alto });
     s.cell_mut(v, 11).clefs.push(ClefChange { tick: 2 * Q, clef: Clef::Treble });
@@ -231,7 +235,7 @@ fn musicxml_round_trip() {
             assert_eq!(s.clef_at(st, i, 0), b.clef_at(st, i, 0), "clef {st} {i}");
             let ly = |c: &Cell| c.voices.iter().flatten().flat_map(|e| e.lyrics.iter().map(|l| (l.text.clone(), l.hyphen, l.verse))).collect::<Vec<_>>();
             assert_eq!(ly(c), ly(d), "lyrics {st} {i}");
-            let ar = |c: &Cell| c.voices.iter().flatten().filter(|e| !e.is_rest()).map(|e| (e.art, e.trem, e.grace.len(), e.arpeggio)).collect::<Vec<_>>();
+            let ar = |c: &Cell| c.voices.iter().flatten().filter(|e| !e.is_rest()).map(|e| (e.art, e.trem, e.grace.len(), e.arpeggio, e.arp_dir, e.notes.iter().map(|n| n.paren).collect::<Vec<_>>())).collect::<Vec<_>>();
             assert_eq!(ar(c), ar(d), "articulations {st} {i}");
             let mk = |c: &Cell| {
                 let mut v: Vec<String> = c.marks.iter().map(|m| match &m.kind {

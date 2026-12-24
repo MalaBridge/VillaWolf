@@ -221,13 +221,13 @@ fn beam_groups(chords: &mut [Ch], ts: TimeSig) {
                 continue;
             }
             let b = bucket(chords[i].t);
-            let joins = last.is_some() && e.beam != BeamMode::Break && (last == Some(b) || e.beam == BeamMode::Join);
+            let joins = last.is_some() && e.beam != BeamMode::Break && (last == Some(b) || matches!(e.beam, BeamMode::Join | BeamMode::End));
             if joins {
                 runs.last_mut().unwrap().push(i);
             } else {
                 runs.push(vec![i]);
             }
-            last = Some(b);
+            last = if e.beam == BeamMode::End { None } else { Some(b) };
         }
         for r in runs.into_iter().filter(|r| r.len() > 1) {
             // The whole group takes the direction of the note furthest from the middle.
@@ -249,6 +249,10 @@ fn beam_groups(chords: &mut [Ch], ts: TimeSig) {
         }
     }
 }
+
+/// Room for a bracket beside a notehead, and for a scoop or plop before one.
+pub const PAREN_ROOM: f32 = 0.55;
+pub const SCOOP_ROOM: f32 = 1.5;
 
 /// Spread seconds either side of the stem and stack accidentals; fills in the extents.
 pub fn finish_chord(c: &mut Ch, st: &Style) {
@@ -272,6 +276,10 @@ pub fn finish_chord(c: &mut Ch, st: &Style) {
         }
         prev = Some((p, flip));
     }
+    if c.ev.notes.iter().any(|n| n.paren) {
+        c.left += PAREN_ROOM * c.k;
+        right += PAREN_ROOM * c.k;
+    }
     let base_left = c.left;
     let mut cols: Vec<(f32, Vec<i32>)> = vec![];
     for i in (0..n).rev() {
@@ -294,6 +302,12 @@ pub fn finish_chord(c: &mut Ch, st: &Style) {
     }
     if base >= 3 && c.beam.is_none() && c.up {
         right = right.max(w + 1.0 * c.k);
+    }
+    if c.ev.art & (art::FALL | art::DOIT) != 0 {
+        right += 1.7;
+    }
+    if c.ev.art & (art::SCOOP | art::PLOP) != 0 {
+        c.left += SCOOP_ROOM;
     }
     if c.ev.arpeggio {
         c.left += 1.0;

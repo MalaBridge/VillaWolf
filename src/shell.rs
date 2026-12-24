@@ -7,6 +7,8 @@ use crate::commands::{self, Ask, TABS};
 use crate::dialogs::{self, Form};
 use crate::draw::Elem;
 use crate::files;
+use crate::float;
+use crate::keypad;
 use crate::look::{self, bold, chip, mono, narrow, poster, Chip, Icon, Theme};
 use crate::model::*;
 use crate::panes::{self, button};
@@ -91,7 +93,7 @@ const ON_CARET: Groups = &[
 
 const TOUR: [(&str, &str); 5] = [
     ("This is a real score", "“Night March” is yours to take apart. Click any note, then try the up and down keys. Undo is Ctrl+Z."),
-    ("Write something", "Press N. Pick a value with the digits 1 to 7, then type letters: C D E F. Escape stops."),
+    ("Write something", "Press N. Pick a value on the number pad, 4 for a quarter note, then type letters: C D E F. Escape stops."),
     ("Find any command", "Ctrl+Space opens the command search. Type what you want in plain words, such as “triplet” or “pdf”."),
     ("Listen", "Space plays from where you are. The Sound workspace has the mixer, loop and metronome."),
     ("Start your own", "File, New score has starting points from piano to orchestra. Help is on F1. That's all you need."),
@@ -171,6 +173,8 @@ impl Shell {
         if self.form.catching.is_some() && self.app.dialog.is_some() {
             for e in &events {
                 match e {
+                    // Stand-ins for number-pad keys can't be shortcuts.
+                    Event::Key { key: Key::F25 | Key::F31, .. } => continue,
                     Event::Key { key, pressed: true, modifiers, .. } => dialogs::caught(&mut self.app, &mut self.form, (*key != Key::Escape).then(|| commands::spell(*modifiers, *key))),
                     Event::Copy => dialogs::caught(&mut self.app, &mut self.form, Some("Ctrl+C".into())),
                     Event::Cut => dialogs::caught(&mut self.app, &mut self.form, Some("Ctrl+X".into())),
@@ -193,7 +197,18 @@ impl Shell {
         let mut done = false;
         for e in events {
             let name = match &e {
-                Event::Key { key, pressed: true, modifiers, .. } => {
+                Event::Key { key, physical_key, pressed: true, modifiers, repeat } => {
+                    // The number pad is the keypad, key for key. Ctrl and Alt keep their own meaning.
+                    if let (Some(p), true) = (keypad::pressed(*key, *physical_key), modifiers.is_none()) {
+                        if !repeat {
+                            self.app.pad(p);
+                        }
+                        done = true;
+                        continue;
+                    }
+                    // Shift turns a digit into another sign, a different one in every country.
+                    let row = physical_key.filter(|k| modifiers.shift_only() && k.name().len() == 1 && k.name().parse::<u8>().is_ok());
+                    let key = &row.unwrap_or(*key);
                     // Digits are frets while the caret stands on tablature.
                     let tab = self.app.caret.map_or(false, |c| self.app.s().staves[c.staff].kind == StaffKind::Tab);
                     let digit = key.name().parse::<u8>().ok().filter(|_| key.name().len() == 1);
@@ -726,22 +741,24 @@ impl eframe::App for Shell {
         self.top_bar(ctx, &t);
         self.ribbon(ctx, &t);
         self.status(ctx, &t);
+        // Decided before the docks are drawn: a pane's title may only appear once a frame.
+        let floating = float::open(&self.app);
         if self.app.score.is_some() {
             for left in [true, false] {
-                if (if left { &self.app.prefs.left } else { &self.app.prefs.right }).is_empty() {
-                    continue;
+                if let Some(id) = panes::side(ctx, &mut self.app, &t, left) {
+                    self.seen.docks += 1;
+                    self.areas.extend(id);
                 }
-                let fr = Frame::new().fill(t.ground).inner_margin(6);
-                let p = if left { SidePanel::left("left").default_width(178.0).width_range(160.0..=340.0) } else { SidePanel::right("right").default_width(232.0).width_range(200.0..=420.0) };
-                let id = p.resizable(true).show_separator_line(false).frame(fr).show(ctx, |ui| panes::dock(ui, &mut self.app, &t, left)).inner;
-                self.seen.docks += 1;
-                self.areas.extend(id);
             }
             CentralPanel::default().frame(Frame::new().fill(t.ground).inner_margin(Margin { left: 0, right: 0, top: 5, bottom: 4 })).show(ctx, |ui| {
                 self.part_tabs(ui, &t);
                 self.canvas.show(ui, &mut self.app, &t);
                 self.seen.canvas = true;
             });
+            for p in floating {
+                let over = self.canvas.rect.union(ctx.available_rect());
+                self.areas.extend(float::show(ctx, &mut self.app, &t, p, over));
+            }
             // Arrow keys belong to the music while the page has the focus.
             ctx.memory_mut(|m| {
                 if m.focused().is_none() && self.app.dialog.is_none() && self.app.palette.is_none() {

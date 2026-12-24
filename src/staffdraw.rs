@@ -714,13 +714,14 @@ fn stems(d: &mut D, ps: &mut [P]) {
                     continue;
                 }
                 let mut e = j;
-                while e + 1 < ids.len() && has(e + 1) {
+                let split = |j: usize| lv > 0 && ps[ids[j]].c.ev.sub;
+                while e + 1 < ids.len() && has(e + 1) && !split(e + 1) {
                     e += 1;
                 }
                 let (mut x0, mut x1) = (sx(&ps[ids[j]]) - hw, sx(&ps[ids[e]]) + hw);
                 if e == j {
                     // A lone short note gets a stub pointing into its beat.
-                    if j > 0 { x0 = x1 - 1.1 * sp } else { x1 = x0 + 1.1 * sp }
+                    if j > 0 && (!split(j) || j + 1 == ids.len()) { x0 = x1 - 1.1 * sp } else { x1 = x0 + 1.1 * sp }
                 }
                 let inward = -sign * th;
                 let q = [[x0, at(x0) + off], [x1, at(x1) + off], [x1, at(x1) + off + inward], [x0, at(x0) + off + inward]];
@@ -731,6 +732,37 @@ fn stems(d: &mut D, ps: &mut [P]) {
         for &j in &ids {
             let x = sx(&ps[j]);
             ps[j].stem = Some((x, at(x) - sign * 0.1 * sp));
+        }
+    }
+}
+
+/// One to five strokes, then the z of a buzz roll.
+fn trem_char(n: u8) -> char {
+    if n > 5 { '\u{E22A}' } else { char::from_u32(0xE21F + n as u32).unwrap() }
+}
+
+/// Scoops and plops lead into the noteheads, falls and doits leave them.
+fn jazz(d: &mut D, p: &P, e: Option<Elem>) {
+    let c = p.c;
+    let sp = d.sp;
+    let w = 0.16 * sp;
+    let before = p.x - (c.heads.iter().map(|h| (-h.acc_x).max(-h.x)).fold(0.0, f32::max) + 0.25 + if c.ev.notes.iter().any(|n| n.paren) { crate::engrave::PAREN_ROOM } else { 0.0 }) * sp;
+    let jazz = art::SCOOP | art::PLOP | art::FALL | art::DOIT;
+    let after = p.x + (c.right - 1.45) * sp;
+    for h in c.heads.iter().filter(|_| c.ev.art & jazz != 0) {
+        let y = d.y(h.pos);
+        // Down the page is positive.
+        for (bit, s) in [(art::SCOOP, 1.0), (art::PLOP, -1.0)] {
+            if c.ev.art & bit != 0 {
+                let (a, b) = (before - 1.2 * sp, y + 1.3 * s * sp);
+                d.push(Shape::Curve([[a, b], [a + 0.15 * sp, y + 0.5 * s * sp], [before - 0.6 * sp, y + 0.1 * s * sp], [before, y]], w), e, true);
+            }
+        }
+        for (bit, s) in [(art::FALL, 1.0), (art::DOIT, -1.0)] {
+            if c.ev.art & bit != 0 {
+                let (a, b) = (after + 1.3 * sp, y + 1.6 * s * sp);
+                d.push(Shape::Curve([[after, y], [after + 0.7 * sp, y + 0.1 * s * sp], [a - 0.15 * sp, y + 0.6 * s * sp], [a, b]], w), e, true);
+            }
         }
     }
 }
@@ -754,7 +786,11 @@ fn chord(d: &mut D, ix: usize, p: &P) {
         let y = d.y(h.pos);
         let note = &c.ev.notes[h.n];
         if let Some(g) = head_char(note.head, c.ev.dur.base) {
-            d.g(g, p.x + h.x * sp, y, k, el(h.n));
+            let r = d.g(g, p.x + h.x * sp, y, k, el(h.n));
+            if note.paren {
+                d.g('\u{E0F5}', p.x + h.x * sp - (gw('\u{E0F5}') + 0.12) * k * sp, y, k, el(h.n));
+                d.g('\u{E0F6}', r[2] + 0.12 * k * sp, y, k, el(h.n));
+            }
         }
         if let Some((a, paren)) = h.acc {
             let mut ax = p.x + h.acc_x * sp;
@@ -774,7 +810,7 @@ fn chord(d: &mut D, ix: usize, p: &P) {
                 q -= 2;
             }
             dots.push(q);
-            let x = p.x + p.w + (c.heads.iter().map(|h| h.x).fold(0.0, f32::max) + d.s.style.dot_gap) * sp;
+            let x = p.x + p.w + (c.heads.iter().map(|h| h.x).fold(0.0, f32::max) + d.s.style.dot_gap + if c.ev.notes.iter().any(|n| n.paren) { crate::engrave::PAREN_ROOM * k } else { 0.0 }) * sp;
             for i in 0..c.ev.dur.dots {
                 d.g('\u{E1E7}', x + i as f32 * d.s.style.dot_between * sp, d.y(q), k, el(h.n));
             }
@@ -789,12 +825,12 @@ fn chord(d: &mut D, ix: usize, p: &P) {
             d.g(g, sx - d.s.style.stem_w * sp / 2.0, sy, k, el(0));
         }
         if c.ev.trem > 0 {
-            let g = char::from_u32(0xE21F + c.ev.trem.min(5) as u32).unwrap();
+            let g = trem_char(c.ev.trem);
             let near = if c.up { p.top } else { p.bot };
             d.g(g, sx, (sy + near) / 2.0, k, el(0));
         }
     } else if c.ev.trem > 0 {
-        let g = char::from_u32(0xE21F + c.ev.trem.min(5) as u32).unwrap();
+        let g = trem_char(c.ev.trem);
         d.g(g, p.mid(), p.top - 1.5 * sp, k, el(0));
     }
     if c.ev.arpeggio {
@@ -808,9 +844,14 @@ fn chord(d: &mut D, ix: usize, p: &P) {
             y = n;
             s = -s;
         }
+        if c.ev.arp_dir != 0 {
+            let (tip, s) = if c.ev.arp_dir > 0 { (p.top - 1.0 * sp, 1.0) } else { (y + 0.8 * sp, -1.0) };
+            d.push(Shape::Poly(vec![[x, tip], [x + 0.4 * sp, tip + 0.9 * s * sp], [x - 0.4 * sp, tip + 0.9 * s * sp]]), el(0), true);
+        }
     }
+    jazz(d, p, el(0));
     // Grace notes, right to left.
-    let mut gx = p.x - (c.heads.iter().map(|h| -h.acc_x).fold(0.0, f32::max) + 0.5) * sp;
+    let mut gx = p.x - (c.heads.iter().map(|h| -h.acc_x).fold(0.0, f32::max) + 0.5 + if c.ev.art & (art::SCOOP | art::PLOP) != 0 { crate::engrave::SCOOP_ROOM } else { 0.0 }) * sp;
     for g in c.ev.grace.iter().rev() {
         let k = 0.62;
         gx -= 1.3 * sp;

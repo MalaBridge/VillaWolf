@@ -18,6 +18,9 @@ sounds were made for this project.
 Each font's copyright notice and license text is in `assets/fonts/licenses` (`licenses` in the release downloads).
 Keep them with the fonts when you redistribute them.
 
+`vendor/egui-winit` is egui-winit by Emil Ernerfeldt and contributors (MIT or Apache-2.0) with one small change, described
+in its `VILLAWOLF.md`.
+
 ## Libraries
 
 eframe/egui, tiny-skia, ttf-parser, serde, serde_json, roxmltree, zip, midly, pdf-writer,

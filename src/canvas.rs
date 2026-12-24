@@ -760,7 +760,7 @@ impl Canvas {
         if app.s().note_count() == 0 && app.caret.is_none() && app.typing.is_none() {
             let r = Rect::from_center_size(pos2(self.rect.center().x, self.rect.bottom() - 34.0), vec2(520.0, 34.0));
             p.rect_filled(r, 0.0, t.red);
-            p.text(r.center(), Align2::CENTER_CENTER, "Press N, then type letters A to G. Digits 1 to 7 set the note value.", look::bold(16.0), t.on_red);
+            p.text(r.center(), Align2::CENTER_CENTER, "Press N, then type letters A to G. The number pad sets the note value.", look::bold(16.0), t.on_red);
         }
     }
 

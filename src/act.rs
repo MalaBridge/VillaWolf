@@ -2,6 +2,7 @@
 //! typing words. Each is one undoable step.
 
 use crate::app::*;
+use crate::commands::beam_mode;
 use crate::draw::Elem;
 use crate::edit::*;
 use crate::engrave::analyse;
@@ -124,6 +125,16 @@ impl App {
     pub fn write_notes(&mut self, notes: Vec<Note>, advance: bool) {
         let Some(c) = self.caret else { return };
         let pen = self.pen.clone();
+        let mut notes = notes;
+        // A tie asked for after the last note, now that its second note is here.
+        let held = pen.tie.and_then(|id| self.prev_event().filter(|p| p.3 == id));
+        let more = &pen.more;
+        for n in &mut notes {
+            n.paren |= more.paren;
+            if more.acc != AccMode::Auto {
+                n.acc = more.acc;
+            }
+        }
         self.hear(c.staff, c.bar, &notes);
         if pen.grace > 0 {
             // Grace notes hang on the note at the caret.
@@ -148,7 +159,15 @@ impl App {
             let mut e = Event::new(pen.dur, notes);
             e.tup = s.tup_at(c.staff, c.bar, pen.voice, c.tick).map(|t| t.0);
             e.art = pen.art;
+            e.cue = more.cue;
+            if !e.is_rest() {
+                (e.trem, e.beam, e.sub) = (more.trem, more.beam, more.sub);
+                (e.arpeggio, e.arp_dir) = (more.arpeggio.is_some(), more.arpeggio.unwrap_or(0));
+            }
             let r = s.put(c.staff, c.bar, c.tick, pen.voice, e);
+            if let Some(x) = held.and_then(|p| s.event_mut(p.0, p.1, p.2, p.3)) {
+                x.notes.iter_mut().for_each(|n| n.tie = true);
+            }
             s.fix_ties(c.staff);
             // Always leave a fresh bar to write into.
             if advance && r.0 .0 >= s.bars.len() {
@@ -159,8 +178,137 @@ impl App {
         if advance {
             self.caret = Some(Caret { bar: end.0, tick: end.1, ..c });
         }
+        if let Some(p) = held {
+            if !self.s().find_event(p.0, p.1, p.2, p.3).map_or(false, |e| e.1.notes.iter().any(|n| n.tie)) {
+                self.warn("A tie needs the same pitch again, so it was left out.");
+            }
+        }
+        self.pen.tie = None;
         self.pen.acc = None;
+        self.pen.more.acc = AccMode::Auto;
         self.reveal = true;
+    }
+    /// Empty the whole bar in the voice being written, or in the bars of the selected notes.
+    pub fn bar_rest(&mut self) {
+        let mut at: Vec<(usize, usize, usize)> = match self.caret {
+            Some(c) => vec![(c.staff, c.bar, self.pen.voice)],
+            None => self.targets().iter().map(|t| (t.0, t.1, t.2)).collect(),
+        };
+        at.dedup();
+        if at.is_empty() {
+            return self.warn("Select a note in the bar that should rest.");
+        }
+        let caret = self.caret;
+        self.edit("Bar rest", |s| {
+            for &(st, b, v) in &at {
+                let c = s.cell_mut(st, b);
+                c.voices[v].clear();
+                c.simile = false;
+                s.fix_ties(st);
+            }
+            if caret.map_or(false, |c| c.bar + 1 >= s.bars.len()) {
+                s.insert_bars(s.bars.len(), 1);
+            }
+        });
+        if let Some(c) = &mut self.caret {
+            (c.bar, c.tick) = (c.bar + 1, 0);
+            self.reveal = true;
+        } else if !matches!(self.sel, Sel::Range(_)) {
+            self.select(Sel::Items(vec![Elem::BarRest { staff: at[0].0, bar: at[0].1 }]));
+        }
+    }
+    /// Add the note `n` steps of the scale away, counted as musicians do: 3 is a third above,
+    /// -3 a third below. Starts from the chosen head, else from the top or bottom of the chord.
+    pub fn interval(&mut self, n: i32) {
+        let by = n.signum() * (n.abs() - 1);
+        let writing = self.caret.is_some();
+        if let (Some(c), 1..) = (self.caret, self.pen.grace) {
+            // The last grace note before the note at the caret.
+            let v = self.pen.voice;
+            let Some(id) = self.events(c.staff, c.bar, v).iter().find(|e| e.0 == c.tick && !e.1.grace.is_empty()).map(|e| e.1.id) else {
+                return self.warn("Write a grace note first, then add to it.");
+            };
+            let (d, cc, key) = self.s().shift_at(c.staff, c.bar);
+            return self.edit("Add interval", |s| {
+                if let Some(g) = s.event_mut(c.staff, c.bar, v, id).and_then(|e| e.grace.last_mut()) {
+                    add_interval(&mut g.notes, None, by, n > 0, (d, cc, key), false);
+                }
+            });
+        }
+        let tg: Vec<Target> = if writing { self.prev_event().into_iter().collect() } else { self.targets() };
+        let s = self.s();
+        let sound: Vec<Target> = tg.into_iter().filter(|t| s.find_event(t.0, t.1, t.2, t.3).map_or(false, |e| !e.1.is_rest())).collect();
+        if sound.is_empty() {
+            return self.warn(if writing { "Write a note first. A digit then adds an interval to it." } else { "Select a note first. A digit then adds an interval to it." });
+        }
+        if !writing && sound.iter().all(|t| s.staves[t.0].kind == StaffKind::Tab) {
+            return self.warn("On tablature the digits are frets. Press N first, then type them.");
+        }
+        // With several heads of one chord chosen, the outermost counts.
+        let from: Vec<Option<usize>> = sound
+            .iter()
+            .map(|t| match &self.sel {
+                Sel::Items(v) if !writing => {
+                    let hs = v.iter().filter_map(|x| if let Elem::Note { ev, n, .. } = x { (*ev == t.3).then_some(*n) } else { None });
+                    if n > 0 { hs.max() } else { hs.min() }
+                }
+                _ => None,
+            })
+            .collect();
+        let items = matches!(self.sel, Sel::Items(_));
+        let new = self.edit("Add interval", |s| {
+            let mut new = vec![];
+            for (&(staff, bar, voice, ev, _), h) in sound.iter().zip(from) {
+                let shift = s.shift_at(staff, bar);
+                let perc = s.staves[staff].kind == StaffKind::Percussion;
+                if let Some(e) = s.event_mut(staff, bar, voice, ev) {
+                    new.push(Elem::Note { staff, bar, voice, ev, n: add_interval(&mut e.notes, h, by, n > 0, shift, perc) });
+                }
+                s.fix_ties(staff);
+            }
+            new
+        });
+        if !writing && items {
+            self.select(Sel::Items(new));
+        }
+        let t = sound[0];
+        let ns = self.s().find_event(t.0, t.1, t.2, t.3).map(|e| e.1.notes.clone()).unwrap_or_default();
+        self.hear(t.0, t.1, &ns);
+    }
+    /// The pitch tools of the keypad: move by staff steps, then flatten or sharpen. `again` goes
+    /// on with the same drag, as one undo step.
+    pub fn correct(&mut self, steps: i32, acc: i32, again: bool) {
+        let was = self.sel.clone();
+        if self.caret.is_some() {
+            let el = self.prev_event().and_then(|p| self.s().find_event(p.0, p.1, p.2, p.3).map(|e| self.elem_at(p.0, p.1, p.2, e.1)));
+            self.sel = Sel::Items(el.into_iter().collect());
+        }
+        let shift: BTreeMap<Id, (i32, i32)> = self.targets().iter().map(|t| (t.3, self.s().shift_at(t.0, t.1))).map(|(i, x)| (i, (x.0, x.1))).collect();
+        let base = self.undo.len() + !again as usize;
+        if shift.is_empty() {
+            self.warn("Write or select a note first.");
+        } else {
+            if steps != 0 {
+                self.nudge_sel(steps, 0);
+            }
+            if acc != 0 {
+                self.each("Move notes", |e, h| {
+                    let (d, c) = shift[&e.id];
+                    for (_, n) in e.notes.iter_mut().enumerate().filter(|x| h.map_or(true, |h| h == x.0)) {
+                        let w = n.pitch.transpose(d, c);
+                        n.pitch = Pitch { alter: (w.alter as i32 + acc).clamp(-2, 2) as i8, ..w }.transpose(-d, -c);
+                        n.string = None;
+                    }
+                });
+            }
+            while self.undo.len() > base {
+                self.undo.pop();
+            }
+        }
+        if let Some(c) = self.caret {
+            self.sel = was;
+            self.last_pitch = self.near_pitch(c.staff, c.bar, c.tick);
+        }
     }
     pub fn write_rest(&mut self) {
         if self.caret.is_some() {
@@ -302,11 +450,24 @@ impl App {
             self.redur(|d| Dur::new(base, if d.base == base { d.dots } else { 0 }));
         }
     }
-    pub fn dot(&mut self) {
+    /// Switch one, two or three dots on or off.
+    pub fn dot(&mut self, n: u8) {
+        // The smallest dot must still fit the smallest step, a 128th.
+        let fits = |d: Dur| d.base + n as i8 <= 7;
+        let to = |d: Dur| Dur::new(d.base, if d.dots == n { 0 } else { n });
         if self.caret.is_none() && self.has_notes() {
-            self.redur(|d| Dur::new(d.base, (d.dots + 1) % 3));
+            let s = self.s();
+            let evs: Vec<Dur> = self.targets().iter().filter_map(|t| s.find_event(t.0, t.1, t.2, t.3)).map(|e| e.1.dur).collect();
+            if evs.iter().any(|d| !fits(*d)) {
+                return self.warn("These notes are too short for that many dots.");
+            }
+            // A mixed selection gets the dots; a second press takes them all off.
+            let off = evs.iter().all(|d| d.dots == n);
+            self.redur(|d| Dur::new(d.base, if off { 0 } else { n }));
+        } else if !fits(self.pen.dur) {
+            self.warn("This note value is too short for that many dots.");
         } else {
-            self.pen.dur.dots = (self.pen.dur.dots + 1) % 3;
+            self.pen.dur = to(self.pen.dur);
         }
     }
     fn redur(&mut self, f: impl Fn(Dur) -> Dur) {
@@ -466,14 +627,29 @@ impl App {
         });
     }
     pub fn tie(&mut self) {
-        let t: Vec<Target> = if self.caret.is_some() { self.prev_event().into_iter().collect() } else { self.targets() };
+        if self.caret.is_some() {
+            // While writing, the tie waits for the next note, which is typed as usual.
+            let Some(p) = self.prev_event() else { return self.warn("Write the first of the two notes, then tie it.") };
+            let Some(e) = self.s().find_event(p.0, p.1, p.2, p.3).map(|e| e.1.clone()) else { return };
+            if e.is_rest() {
+                return self.warn("A rest can't be tied.");
+            }
+            if self.pen.tie == Some(p.3) {
+                self.pen.tie = None;
+            } else if e.notes.iter().any(|n| n.tie) {
+                self.edit("Remove tie", |s| s.event_mut(p.0, p.1, p.2, p.3).into_iter().flat_map(|e| e.notes.iter_mut()).for_each(|n| n.tie = false));
+            } else {
+                self.pen.tie = Some(p.3);
+            }
+            return;
+        }
+        let t = self.targets();
         if t.is_empty() {
             return self.warn("Select the first of the two notes to tie.");
         }
-        let caret = self.caret;
         // Tie, writing the second note if the space after the first is free.
-        let end = self.edit("Tie", |s| {
-            let mut end = None;
+        self.edit("Tie", |s| {
+            let mut end: Option<(usize, Tick)> = None;
             for x in &t {
                 let Some((tick, e)) = s.find_event(x.0, x.1, x.2, x.3).map(|e| (e.0, e.1.clone())) else { continue };
                 if e.is_rest() {
@@ -504,11 +680,7 @@ impl App {
             if end.map_or(false, |e| e.0 >= s.bars.len()) {
                 s.insert_bars(s.bars.len(), 1);
             }
-            end
         });
-        if let (Some(c), Some(e)) = (caret, end) {
-            self.caret = Some(Caret { bar: e.0, tick: e.1, ..c });
-        }
     }
     /// `n` in the time of `m`: at the caret, or by dividing the selected note.
     pub fn tuplet(&mut self, n: u16, m: u16) {
@@ -576,8 +748,36 @@ impl App {
         }
     }
     pub fn note_opt(&mut self, id: &str) {
+        if self.caret.is_some() {
+            // While writing, these go onto the next notes.
+            let m = &mut self.pen.more;
+            let acc = |now: AccMode, to: AccMode| if now == to { AccMode::Auto } else { to };
+            match id {
+                "arpeggio" | "mark.arpup" | "mark.arpdown" => m.arpeggio = Some(arp_dir(id)).filter(|d| m.arpeggio != Some(*d)),
+                "cue.toggle" => m.cue = !m.cue,
+                "head.paren" => m.paren = !m.paren,
+                "acc.paren" => m.acc = acc(m.acc, AccMode::Paren),
+                "acc.hide" => m.acc = acc(m.acc, AccMode::Hide),
+                "beam.sub" => m.sub = !m.sub,
+                _ => match beam_mode(id) {
+                    Some(b) => m.beam = if m.beam == b { BeamMode::Auto } else { b },
+                    None => self.warn("Press Escape to stop writing, then select the notes to change."),
+                },
+            }
+            return;
+        }
+        if let Some(b) = beam_mode(id) {
+            // Pressing it again gives the beam back to VillaWolf.
+            let to = if self.is_on(id) { BeamMode::Auto } else { b };
+            return self.each("Change beam", |e, _| e.beam = to);
+        }
         match id {
-            "arpeggio" => self.each("Arpeggio", |e, _| e.arpeggio = !e.arpeggio && !e.is_rest()),
+            "arpeggio" | "mark.arpup" | "mark.arpdown" => {
+                let d = arp_dir(id);
+                self.each("Arpeggio", |e, _| (e.arpeggio, e.arp_dir) = if e.is_rest() || (e.arpeggio && e.arp_dir == d) { (false, 0) } else { (true, d) })
+            }
+            "head.paren" => self.heads("Bracketed notehead", |n| n.paren = !n.paren),
+            "beam.sub" => self.each("Split inner beams", |e, _| e.sub = !e.sub && !e.is_rest()),
             "stem.flip" => {
                 if let Sel::Items(v) = &self.sel {
                     if let Some(Elem::Span { id }) = v.first().copied() {
@@ -593,10 +793,6 @@ impl App {
                 }
                 self.each("Flip stems", |e, _| e.stem = if up.get(&e.id).copied().unwrap_or(true) { -1 } else { 1 })
             }
-            "beam.auto" => self.each("Automatic beam", |e, _| e.beam = BeamMode::Auto),
-            "beam.break" => self.each("Break beam", |e, _| e.beam = BeamMode::Break),
-            "beam.join" => self.each("Join beam", |e, _| e.beam = BeamMode::Join),
-            "beam.none" => self.each("No beam", |e, _| e.beam = BeamMode::None),
             "cue.toggle" => self.each("Cue size", |e, _| e.cue = !e.cue),
             "hide" => self.each("Hide or show", |e, _| e.hidden = !e.hidden),
             "acc.paren" => self.heads("Bracketed accidental", |n| n.acc = if n.acc == AccMode::Paren { AccMode::Auto } else { AccMode::Paren }),
@@ -618,6 +814,10 @@ impl App {
         }
     }
     pub fn tremolo(&mut self, n: u8) {
+        if self.caret.is_some() {
+            self.pen.more.trem = if self.pen.more.trem == n { 0 } else { n };
+            return;
+        }
         self.each("Tremolo", |e, _| e.trem = if e.trem == n || e.is_rest() { 0 } else { n });
     }
     pub fn bend(&mut self, n: u8) {
@@ -712,7 +912,7 @@ impl App {
         let len = clip.len;
         let evs = || clip.staves.iter().flat_map(|x| x.events.iter());
         let k = if id == "double" { -1 } else { 1 };
-        if matches!(id, "double" | "halve") && evs().any(|e| !(-1..=7).contains(&(e.2.dur.base + k))) {
+        if matches!(id, "double" | "halve") && evs().any(|e| !(-1..=7).contains(&(e.2.dur.base + k)) || e.2.dur.base + k + e.2.dur.dots as i8 > 7) {
             return self.warn("Some notes are already as long or as short as they can be.");
         }
         if id == "retro" && evs().any(|e| e.2.tup.is_some()) {
@@ -981,7 +1181,7 @@ impl App {
         self.edit("Reset position", |s| {
             for x in &t {
                 if let Some(e) = s.event_mut(x.0, x.1, x.2, x.3) {
-                    (e.dx, e.dy, e.stem, e.beam) = (0.0, 0.0, 0, BeamMode::Auto);
+                    (e.dx, e.dy, e.stem, e.beam, e.sub) = (0.0, 0.0, 0, BeamMode::Auto, false);
                 }
             }
             match sel {
@@ -1184,6 +1384,37 @@ impl App {
     }
 }
 
+fn arp_dir(id: &str) -> i8 {
+    match id {
+        "mark.arpup" => 1,
+        "mark.arpdown" => -1,
+        _ => 0,
+    }
+}
+/// Add a note `by` staff steps from head `from`, or from the outside of the chord, in the key.
+/// Returns where the new head ends up. A pitch that is there already isn't doubled, except by a
+/// unison.
+fn add_interval(notes: &mut Vec<Note>, from: Option<usize>, by: i32, up: bool, (d, c, key): (i32, i32, i8), perc: bool) -> usize {
+    let i = from.unwrap_or(if up { notes.len() - 1 } else { 0 }).min(notes.len() - 1);
+    let di = notes[i].pitch.transpose(d, c).diatonic() + by;
+    if by != 0 {
+        if let Some(i) = notes.iter().position(|n| n.pitch.transpose(d, c).diatonic() == di) {
+            return i;
+        }
+    }
+    let p = match by {
+        0 => notes[i].pitch,
+        _ => Pitch::from_diatonic(di, if perc { 0 } else { key_alter(key, di.rem_euclid(7) as i8) }).transpose(-d, -c),
+    };
+    if !(0..=127).contains(&p.midi()) {
+        return i;
+    }
+    notes.push(Note { head: if perc { drum_head(di) } else { notes[i].head }, ..Note::new(p) });
+    notes.sort_by_key(|n| (n.pitch.midi(), n.pitch.diatonic()));
+    let at = |n: &Note| n.pitch == p;
+    if up { notes.iter().rposition(at) } else { notes.iter().position(at) }.unwrap_or(0)
+}
+
 /// Add a mark; a second dynamic, chord or diagram in the same place replaces the first.
 fn put_mark(s: &mut Score, staff: usize, bar: usize, m: Mark) {
     let c = s.cell_mut(staff, bar);
@@ -1323,4 +1554,123 @@ pub fn parse_tempo(t: &str, now: f32) -> Tempo {
         out.bpm = x.1;
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keypad::Pad;
+
+    /// Writing at the first bar of the voice staff of the sample, in C.
+    fn writing() -> App {
+        let mut a = App::new(Prefs::default(), true);
+        a.open_score(crate::sample::sample(), None, true);
+        let st = a.s().staves.iter().position(|x| a.s().player(x.player).unwrap().family == "Voice").unwrap();
+        a.edit("key", |s| s.bar_mut(0).key = Some(0));
+        a.select(Sel::Items(vec![Elem::BarRest { staff: st, bar: 0 }]));
+        a.start_input();
+        a.pad(Pad::K4);
+        a
+    }
+    fn first(a: &App) -> Event {
+        let st = a.caret.map_or_else(|| a.targets()[0].0, |c| c.staff);
+        first_in(a, st)
+    }
+    fn first_in(a: &App, st: usize) -> Event {
+        a.events(st, 0, 0)[0].1.clone()
+    }
+    fn names(e: &Event) -> String {
+        e.notes.iter().map(|n| n.pitch.name()).collect::<Vec<_>>().join(" ")
+    }
+    #[test]
+    fn digits_stack_intervals() {
+        let mut a = writing();
+        let st = a.caret.unwrap().staff;
+        a.run("note.0");
+        let c = first(&a).notes[0].pitch;
+        a.run("int.3");
+        a.run("int.3");
+        a.run("int.-8");
+        let d: Vec<i32> = first(&a).notes.iter().map(|n| n.pitch.diatonic() - c.diatonic()).collect();
+        assert_eq!(d, [-7, 0, 2, 4], "{}", names(&first(&a)));
+        // The same on a selected note, always from the note added last.
+        a.run("edit.escape");
+        (0..3).for_each(|_| a.undo());
+        let (e, t) = (first_in(&a, st), st);
+        a.select(Sel::Items(vec![Elem::Note { staff: t, bar: 0, voice: 0, ev: e.id, n: 0 }]));
+        a.run("int.3");
+        a.run("int.3");
+        let d: Vec<i32> = first(&a).notes.iter().map(|n| n.pitch.diatonic() - c.diatonic()).collect();
+        assert_eq!(d, [0, 2, 4]);
+        a.run("int.1");
+        assert_eq!(first(&a).notes.len(), 4, "a unison doubles the note");
+        crate::edit::check_sums(a.s()).unwrap();
+        a.ensure_layout();
+    }
+    #[test]
+    fn tie_waits_for_the_next_note() {
+        let mut a = writing();
+        a.run("note.0");
+        a.pad(Pad::Enter);
+        assert!(a.is_on("note.tie"));
+        let n = a.s().note_count();
+        a.run("note.0");
+        assert!(first(&a).notes[0].tie && !a.is_on("note.tie"));
+        assert!(a.s().note_count() <= n + 1);
+        a.pad(Pad::Enter);
+        a.run("note.2");
+        assert!(!a.events(a.caret.unwrap().staff, 0, 0)[1].1.notes[0].tie, "another pitch can't be tied");
+    }
+    #[test]
+    fn keypad_settings_reach_the_next_note() {
+        let mut a = writing();
+        a.pad(Pad::Decimal);
+        a.pad(Pad::Multiply);
+        a.run("pad.4");
+        a.pad(Pad::K8);
+        a.pad(Pad::Multiply);
+        a.run("pad.2");
+        a.pad(Pad::K6);
+        a.run("pad.1");
+        a.pad(Pad::Subtract);
+        a.run("note.4");
+        let e = first(&a);
+        assert_eq!((e.dur, e.trem, e.arpeggio, e.arp_dir, e.notes[0].paren), (Dur::new(2, 1), 6, true, 1, true));
+        assert_eq!(e.art, art::STACCATO | art::FALL);
+        // The page turns with plus, and comes round again.
+        (0..5).for_each(|_| a.pad(Pad::Add));
+        assert_eq!(a.keypad_page, 0);
+        // A bar rest empties the bar and moves on.
+        a.caret.as_mut().unwrap().bar = 0;
+        a.run("write.barrest");
+        let c = a.caret.unwrap();
+        assert_eq!((c.bar, c.tick), (1, 0));
+        assert!(a.s().cell(c.staff, 0).voices[0].is_empty());
+    }
+    #[test]
+    fn dots_switch_on_and_off() {
+        let mut a = writing();
+        a.run("note.0");
+        a.run("edit.escape");
+        for (id, n) in [("dur.dot", 1), ("dur.dots2", 2), ("dur.dots3", 3), ("dur.dots3", 0), ("dur.dot", 1), ("dur.dot", 0)] {
+            a.run(id);
+            assert_eq!(first(&a).dur, Dur::new(2, n), "{id}");
+            crate::edit::check_sums(a.s()).unwrap();
+        }
+        a.run("dur.7");
+        a.run("dur.dot");
+        assert_eq!(first(&a).dur, Dur::new(7, 0), "no room for a dot");
+    }
+    #[test]
+    fn dragging_a_pitch_is_one_step() {
+        let mut a = writing();
+        a.run("note.0");
+        let (was, n) = (first(&a).notes[0].pitch, a.undo.len());
+        a.correct(2, 0, false);
+        a.correct(1, -1, true);
+        let now = first(&a).notes[0].pitch;
+        assert_eq!((now.diatonic() - was.diatonic(), now.alter, a.undo.len()), (3, -1, n + 1));
+        a.undo();
+        assert_eq!(first(&a).notes[0].pitch, was);
+    }
 }

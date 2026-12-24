@@ -449,6 +449,7 @@ fn note_out(s: &Score, lines: &HashMap<Id, u8>, staff: usize, k: usize, bar: usi
         }
         x
     };
+    let arp = ["<arpeggiate direction=\"down\"/>", "<arpeggiate/>", "<arpeggiate direction=\"up\"/>"][(e.arp_dir.signum() + 1) as usize];
     if e.is_rest() {
         let ferm = if e.art & art::FERMATA != 0 { "<fermata/>" } else { "" };
         let n = if tup_notes.is_empty() && ferm.is_empty() { String::new() } else { format!("<notations>{tup_notes}{ferm}</notations>") };
@@ -477,8 +478,9 @@ fn note_out(s: &Score, lines: &HashMap<Id, u8>, staff: usize, k: usize, bar: usi
         if e.stem != 0 {
             *o += if e.stem > 0 { "<stem>up</stem>" } else { "<stem>down</stem>" };
         }
-        if let Some(h) = head_name(n.head) {
-            *o += &format!("<notehead>{h}</notehead>");
+        let h = head_name(n.head);
+        if h.is_some() || n.paren {
+            *o += &format!("<notehead{}>{}</notehead>", if n.paren { " parentheses=\"yes\"" } else { "" }, h.unwrap_or("normal"));
         }
         *o += &format!("<staff>{}</staff>", k + 1);
         let mut nt = String::new();
@@ -540,13 +542,13 @@ fn note_out(s: &Score, lines: &HashMap<Id, u8>, staff: usize, k: usize, bar: usi
                 }
             }
             if e.trem > 0 {
-                orns += &format!("<tremolo type=\"single\">{}</tremolo>", e.trem);
+                orns += &if e.trem > 5 { "<tremolo type=\"unmeasured\">0</tremolo>".to_string() } else { format!("<tremolo type=\"single\">{}</tremolo>", e.trem) };
             }
             if !e.finger.is_empty() {
                 tech += &format!("<fingering>{}</fingering>", esc(&e.finger));
             }
             if e.arpeggio {
-                nt += "<arpeggiate/>";
+                nt += arp;
             }
             if !orns.is_empty() {
                 nt += &format!("<ornaments>{orns}</ornaments>");
@@ -555,7 +557,7 @@ fn note_out(s: &Score, lines: &HashMap<Id, u8>, staff: usize, k: usize, bar: usi
                 nt += &format!("<articulations>{arts}</articulations>");
             }
         } else if e.arpeggio {
-            nt += "<arpeggiate/>";
+            nt += arp;
         }
         if !tech.is_empty() {
             nt += &format!("<technical>{tech}</technical>");
@@ -1071,7 +1073,14 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
                             match x.tag_name().name() {
                                 "tuplet" if x.attribute("type") == Some("stop") => tup_end = true,
                                 "fermata" => e.art |= art::FERMATA,
-                                "arpeggiate" => e.arpeggio = true,
+                                "arpeggiate" => {
+                                    e.arpeggio = true;
+                                    e.arp_dir = match x.attribute("direction") {
+                                        Some("up") => 1,
+                                        Some("down") => -1,
+                                        _ => 0,
+                                    };
+                                }
                                 "articulations" | "ornaments" | "technical" => {
                                     let wave = x.children().any(|c| c.has_tag_name("wavy-line") && c.attribute("type") == Some("start"));
                                     for a in x.children().filter(|c| c.is_element()) {
@@ -1099,6 +1108,7 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
                                             e.art |= f.0;
                                         } else {
                                             match t {
+                                                "tremolo" if a.attribute("type") == Some("unmeasured") => e.trem = 6,
                                                 "tremolo" => e.trem = a.text().and_then(|t| t.trim().parse().ok()).unwrap_or(3),
                                                 "fingering" => e.finger = a.text().unwrap_or("").trim().into(),
                                                 "string" | "fret" | "bend" => {}
@@ -1261,6 +1271,7 @@ fn read_note(n: Node, shift: (i32, i32), perc: bool, tab: bool, said: &mut BTree
         return None;
     };
     note.head = head;
+    note.paren = kid(n, "notehead").and_then(|h| h.attribute("parentheses")) == Some("yes");
     note.tie = n.children().any(|c| c.has_tag_name("tie") && c.attribute("type") == Some("start"));
     if let Some(a) = kid(n, "accidental") {
         if a.attribute("parentheses") == Some("yes") {
