@@ -235,7 +235,9 @@ pub fn perform(s: &Score) -> Performance {
             for t in bar.tempos.iter().filter(|t| t.tick == w[0]) {
                 bpm = t.quarter_bpm().max(5.0);
                 let low = t.text.to_lowercase();
-                if low.contains("swing") {
+                if let (true, Some(x)) = (t.capsule, crate::jazz::swings(&low)) {
+                    swing = x;
+                } else if low.contains("swing") {
                     swing = true;
                 } else if low.contains("straight") {
                     swing = false;
@@ -308,7 +310,9 @@ pub fn perform(s: &Score) -> Performance {
                     if t >= pass.len {
                         break;
                     }
-                    if e.is_rest() || e.cue {
+                    // Stemless slashes leave the rhythm to the player, so there is nothing definite to play.
+                    let free = e.slash == Slash::Time || e.slash == Slash::Kick && st.kind != StaffKind::Percussion;
+                    if e.is_rest() || e.cue || free {
                         open.clear();
                         t = end;
                         continue;
@@ -339,7 +343,7 @@ pub fn perform(s: &Score) -> Performance {
                     if within(&mutes).is_some() { gate = 0.35 }
                     let (a, z) = (sec(t), sec(end));
                     let ring = within(&pedals).map(|x| (x.1 - starts[b]).max(end)).map(|t| sec(t.min(pass.len)));
-                    let keys: Vec<(u8, bool, &Note)> = e.notes.iter().map(|n| (if st.kind == StaffKind::Percussion { drum_midi(&n.pitch, n.head) } else { n.pitch.midi().clamp(0, 127) as u8 }, n.tie, n)).collect();
+                    let keys: Vec<(u8, bool, &Note)> = e.notes.iter().map(|n| (if e.slash != Slash::No && st.kind == StaffKind::Percussion { 38 } else if st.kind == StaffKind::Percussion { drum_midi(&n.pitch, n.head) } else { n.pitch.midi().clamp(0, 127) as u8 }, n.tie, n)).collect();
                     let push = |p: &mut Performance, at: f64, dur: f64, key: u8, vel: f32, tk: Tick, tks: Tick| {
                         p.hits.push(Hit { at: at.max(0.0), dur: dur.max(0.02), tick: pass.tick + tk, ticks: tks.max(Q / 64), key, vel, player: pi, program });
                         p.hits.len() - 1

@@ -867,7 +867,7 @@ pub fn blank(title: &str, composer: &str, players: &[&str], bars: usize, ts: Tim
     let b = s.bar_mut(0);
     b.time = Some(ts);
     b.key = Some(key);
-    b.tempos.push(Tempo { id: new_id(), tick: 0, text: String::new(), bpm, beat: Dur::new(2, ts.compound() as u8), show_bpm: true, dx: 0.0, dy: 0.0 });
+    b.tempos.push(Tempo { id: new_id(), tick: 0, text: String::new(), bpm, beat: Dur::new(2, ts.compound() as u8), show_bpm: true, capsule: false, dx: 0.0, dy: 0.0 });
     let n = s.bars.len();
     s.bar_mut(n - 1).barline = Barline::Final;
     for p in players {

@@ -38,13 +38,17 @@ instrument. A voice is empty or fills its bar exactly.
 
 **Event** (a chord, or a rest when `notes` is empty): `dur` (`base` 0 = whole, 2 = quarter, −1 = breve; `dots`),
 `tup` (`n` notes in the time of `m`, of length `base`), `notes`, `art` (bit set), `trem` (6 = buzz roll), `arpeggio`,
-`arp_dir` (1 up, −1 down), `grace`, `stem`, `beam`, `sub` (inner beams split here), `lyrics`, `finger`, `cue`, `hidden`, `dx`, `dy`, `color`.
+`arp_dir` (1 up, −1 down), `grace`, `stem`, `beam`, `sub` (inner beams split here), `lyrics`, `finger`, `cue`,
+`slash` (`Time` = stemless slash, `Rhythm` = slash with a stem, `Kick` = small note above the staff; drawn at a fixed height), `hidden`, `dx`, `dy`, `color`.
 
 `art` bits, from 1 upwards: staccato, tenuto, accent, marcato, staccatissimo, fermata, up-bow, down-bow, harmonic,
 left-hand pizzicato, trill, mordent, short trill, turn, inverted turn, breath mark, caesura, snap pizzicato, scoop,
 plop, fall, doit.
 
-**Mark kinds:** `Dynamic`, `Text` (with style), `Chord`, `Frets` (lowest string first, −1 = not played).
+A tempo with `capsule` shows its text as a jazz style, under a rounded bracket.
+
+**Mark kinds:** `Dynamic`, `Text` (with style; `Capsule` = under a rounded bracket),
+`Chord` (`C/G` = C with G in the bass, `F|C` = the polychord F over C), `Frets` (lowest string first, −1 = not played).
 
 ## Safety
 

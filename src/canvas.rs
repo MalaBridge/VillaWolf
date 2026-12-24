@@ -793,7 +793,8 @@ impl Canvas {
         pos.y = pos.y.clamp(self.rect.top() + 4.0, (self.rect.bottom() - 64.0).max(self.rect.top() + 4.0));
         let (title, hints): (&str, &[&str]) = match ty.what {
             Words::Lyric(v) => (["Verse 1", "Verse 2", "Verse 3", "Verse 4"][v.min(3) as usize], &[]),
-            Words::Chord => ("Chord", &[]),
+            Words::Chord => ("Chord, such as Am7 or C/G", &[]),
+            Words::Poly => ("Polychord, such as F/C", &[]),
             Words::Diagram => ("Chord name, or frets such as x02210", &[]),
             Words::Finger => ("Fingering", &[]),
             Words::Rehearsal => ("Rehearsal mark", &[]),
@@ -801,6 +802,7 @@ impl Canvas {
             Words::Dynamic => ("Dynamic", &["pp", "p", "mp", "mf", "f", "ff", "sfz"]),
             Words::Text(TextStyle::Technique) => ("Technique", &["pizz.", "arco", "con sord.", "senza sord.", "solo", "tutti"]),
             Words::Text(TextStyle::Expression) => ("Expression", &["dolce", "cantabile", "espressivo", "leggiero", "marcato"]),
+            Words::Text(TextStyle::Capsule) => ("Style or cue", &["SWING", "LATIN", "FUNK", "TIME", "FILL", "SOLO"]),
             Words::Text(_) => ("Text", &[]),
         };
         let id = Id::new("typing on the page");

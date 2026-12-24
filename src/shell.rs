@@ -823,12 +823,13 @@ impl Shell {
         s.frames += 1;
         if s.frames == 20 {
             for c in s.steps.clone() {
-                // "id", "tab=3", "note=staff,bar,index", "bars=staff,first,last", "zoom=1.5", "find=text"
+                // "id", "tab=3", "note=staff,bar,index", "bars=staff,first,last", "zoom=1.5", "find=text", "write=file.vwolf", "clear" closes a window
                 let nums = |v: &str| v.split(',').filter_map(|x| x.parse::<usize>().ok()).collect::<Vec<_>>();
                 match c.split_once('=') {
                     Some(("tab", v)) => self.app.tab = v.parse().unwrap_or(0),
                     Some(("zoom", v)) => self.canvas.zoom_by(v.parse::<f32>().unwrap_or(1.0) / self.canvas.zoom),
                     Some(("find", v)) => self.app.palette = Some(v.into()),
+                    Some(("write", v)) => std::fs::write(v, crate::files::to_text(self.app.s())).unwrap_or_default(),
                     Some(("note", v)) => {
                         let v = nums(v);
                         let e = self.app.events(v[0], v[1], 0)[v[2]].1.clone();
@@ -842,6 +843,7 @@ impl Shell {
                         self.app.select(Sel::Range(Range { s0: v[0], s1: v[0], a: (v[1], 0), b: end }));
                         self.app.reveal = true;
                     }
+                    _ if c == "clear" => self.app.dialog = None,
                     _ => self.run(ctx, &c),
                 }
             }

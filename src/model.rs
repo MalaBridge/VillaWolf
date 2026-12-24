@@ -378,6 +378,8 @@ pub struct Event {
     #[serde(default, skip_serializing_if = "is_def")]
     pub cue: bool,
     #[serde(default, skip_serializing_if = "is_def")]
+    pub slash: Slash,
+    #[serde(default, skip_serializing_if = "is_def")]
     pub hidden: bool,
     /// Manual shift in staff spaces.
     #[serde(default, skip_serializing_if = "is_def")]
@@ -386,6 +388,18 @@ pub struct Event {
     pub dy: f32,
     #[serde(default, skip_serializing_if = "is_def")]
     pub color: Option<[u8; 3]>,
+}
+/// Rhythm-section notation. These stay at a fixed height whatever pitch is stored.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
+pub enum Slash {
+    #[default]
+    No,
+    /// A stemless slash: keep time, any voicing and any rhythm in the style.
+    Time,
+    /// A slash with a stem: exactly this rhythm.
+    Rhythm,
+    /// A small note above the staff: a hit to catch while keeping time.
+    Kick,
 }
 impl Event {
     pub fn new(dur: Dur, notes: Vec<Note>) -> Self {
@@ -405,6 +419,7 @@ impl Event {
             lyrics: vec![],
             finger: String::new(),
             cue: false,
+            slash: Slash::No,
             hidden: false,
             dx: 0.0,
             dy: 0.0,
@@ -435,6 +450,8 @@ pub enum TextStyle {
     Expression,
     Plain,
     Boxed,
+    /// Bold, under a rounded bracket, like TIME or FILL in a drum part.
+    Capsule,
 }
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub enum MarkKind {
@@ -588,6 +605,9 @@ pub struct Tempo {
     pub bpm: f32,
     pub beat: Dur,
     pub show_bpm: bool,
+    /// A jazz style, drawn under a rounded bracket.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub capsule: bool,
     #[serde(default, skip_serializing_if = "is_def")]
     pub dx: f32,
     #[serde(default, skip_serializing_if = "is_def")]

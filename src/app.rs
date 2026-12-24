@@ -217,6 +217,8 @@ impl Prefs {
 pub enum Words {
     Lyric(u8),
     Chord,
+    /// A polychord, where a slash stands for the line between two chords.
+    Poly,
     Text(TextStyle),
     Dynamic,
     Tempo,
@@ -790,6 +792,15 @@ impl App {
                 Elem::Note { staff, bar, voice, ev, n } => match s.find_event(staff, bar, voice, ev) {
                     Some((t, e)) => {
                         let (d, c, _) = s.shift_at(staff, bar);
+                        let what = match e.slash {
+                            Slash::Time => Some("Stemless slash"),
+                            Slash::Rhythm => Some("Rhythm slash"),
+                            Slash::Kick => Some("Kick"),
+                            Slash::No => None,
+                        };
+                        if let Some(what) = what {
+                            return format!("{what}, {}, {}, {}", e.dur.name(), s.player_of(staff).instr.name, place(bar, t));
+                        }
                         let w = e.notes[n].pitch.transpose(d, c);
                         format!("{} {}, {}, {}", w.name(), e.dur.name(), s.player_of(staff).instr.name, place(bar, t))
                     }
@@ -803,11 +814,15 @@ impl App {
                 Elem::Mark { staff, bar, id } => s.cell(staff, bar).marks.iter().find(|m| m.id == id).map_or(String::new(), |m| match &m.kind {
                     MarkKind::Dynamic(t) => format!("Dynamic {t}"),
                     MarkKind::Text(t, _) => format!("Text “{t}”"),
+                    MarkKind::Chord(t) if t.contains('|') => format!("Polychord {}", t.replace('|', " over ")),
                     MarkKind::Chord(t) => format!("Chord symbol {t}"),
                     MarkKind::Frets(_) => "Chord diagram".into(),
                 }),
                 Elem::Span { id } => s.spans.iter().find(|x| x.id == id).map_or(String::new(), |x| x.kind.name().into()),
-                Elem::Tempo { .. } => "Tempo mark".into(),
+                Elem::Tempo { bar, id } => match s.bars[bar].tempos.iter().find(|t| t.id == id) {
+                    Some(t) if t.capsule => format!("Style {}", t.text),
+                    _ => "Tempo mark".into(),
+                },
                 Elem::Rehearsal { .. } => "Rehearsal mark".into(),
                 Elem::Jump { bar, ix } => s.bars[bar].jumps[ix].text().into(),
                 Elem::Barline { bar } => format!("Barline after bar {}", num(bar)),

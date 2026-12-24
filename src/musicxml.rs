@@ -44,6 +44,11 @@ fn clef_xml(c: Clef) -> (&'static str, i32, i32) {
 }
 /// Chord text to root, alteration, kind and bass.
 fn harmony(t: &str) -> Option<String> {
+    if t.contains('|') {
+        // One chord over another: several roots in one harmony, the top one first.
+        let all: Option<Vec<String>> = t.split('|').map(harmony).collect();
+        return Some(all?.join("").replace("<harmony>", "")).map(|h| format!("<harmony arrangement=\"vertical\">{h}"));
+    }
     let (body, bass) = t.split_once('/').map_or((t, None), |(a, b)| (a, Some(b)));
     let root = |s: &str| -> Option<(char, i32, usize)> {
         let c = s.chars().next().filter(|c| ('A'..='G').contains(c))?;
@@ -244,7 +249,7 @@ fn bar_out(s: &Score, staves: &[usize], b: usize, first: bool, lines: &HashMap<I
             for t in &bar.tempos {
                 let mut d = String::new();
                 if !t.text.is_empty() {
-                    d += &format!("<direction-type><words font-weight=\"bold\">{}</words></direction-type>", esc(&t.text));
+                    d += &format!("<direction-type><words font-weight=\"bold\"{}>{}</words></direction-type>", if t.capsule { " enclosure=\"bracket\"" } else { "" }, esc(&t.text));
                 }
                 if t.show_bpm {
                     d += &format!("<direction-type><metronome><beat-unit>{}</beat-unit>{}<per-minute>{}</per-minute></metronome></direction-type>", TYPES[(t.beat.base + 1) as usize], "<beat-unit-dot/>".repeat(t.beat.dots as usize), t.bpm);
@@ -275,6 +280,7 @@ fn bar_out(s: &Score, staves: &[usize], b: usize, first: bool, lines: &HashMap<I
                     MarkKind::Dynamic(t) => dir(&format!("<dynamics><other-dynamics>{}</other-dynamics></dynamics>", esc(t)), false, k, ""),
                     MarkKind::Text(t, TextStyle::Expression) => dir(&format!("<words font-style=\"italic\">{}</words>", esc(t)), false, k, ""),
                     MarkKind::Text(t, TextStyle::Boxed) => dir(&format!("<words enclosure=\"rectangle\">{}</words>", esc(t)), true, k, ""),
+                    MarkKind::Text(t, TextStyle::Capsule) => dir(&format!("<words font-weight=\"bold\" enclosure=\"bracket\">{}</words>", esc(t)), true, k, ""),
                     MarkKind::Text(t, _) => dir(&format!("<words>{}</words>", esc(t)), true, k, ""),
                     MarkKind::Chord(t) => match harmony(t) {
                         Some(h) => format!("{h}<staff>{}</staff></harmony>", k + 1),
@@ -474,10 +480,13 @@ fn note_out(s: &Score, lines: &HashMap<Id, u8>, staff: usize, k: usize, bar: usi
             }
             _ => String::new(),
         };
-        *o += &format!("<note{}>{}{}{}<duration>{dur}</duration>{ties}{}", if e.hidden { " print-object=\"no\"" } else { "" }, if e.cue { "<cue/>" } else { "" }, if j > 0 { "<chord/>" } else { "" }, pitch(n), if e.cue { tail.replace("@ACC@", &format!("{acc}")).replacen("</type>", "</type>", 1) } else { tail.replace("@ACC@", &acc) });
-        if e.stem != 0 {
-            *o += if e.stem > 0 { "<stem>up</stem>" } else { "<stem>down</stem>" };
-        }
+        *o += &format!("<note{}>{}{}{}<duration>{dur}</duration>{ties}{}", if e.hidden { " print-object=\"no\"" } else { "" }, if e.cue || e.slash == Slash::Kick { "<cue/>" } else { "" }, if j > 0 { "<chord/>" } else { "" }, pitch(n), if e.cue { tail.replace("@ACC@", &format!("{acc}")).replacen("</type>", "</type>", 1) } else { tail.replace("@ACC@", &acc) });
+        *o += match (e.slash, e.stem) {
+            (Slash::Time, _) => "<stem>none</stem>",
+            (Slash::Kick, _) | (_, 1) => "<stem>up</stem>",
+            (Slash::Rhythm, _) | (_, -1) => "<stem>down</stem>",
+            _ => "",
+        };
         let h = head_name(n.head);
         if h.is_some() || n.paren {
             *o += &format!("<notehead{}>{}</notehead>", if n.paren { " parentheses=\"yes\"" } else { "" }, h.unwrap_or("normal"));
@@ -719,7 +728,7 @@ fn read_score(root: Node) -> Result<(Score, Vec<String>), String> {
         s.setup.staff_mm = staff_size_for(s.staves.len());
     }
     if !metro {
-        s.bar_mut(0).tempos.push(Tempo { id: new_id(), tick: 0, text: String::new(), bpm: 120.0, beat: Dur::new(2, 0), show_bpm: false, dx: 0.0, dy: 0.0 });
+        s.bar_mut(0).tempos.push(Tempo { id: new_id(), tick: 0, text: String::new(), bpm: 120.0, beat: Dur::new(2, 0), show_bpm: false, capsule: false, dx: 0.0, dy: 0.0 });
     }
     // "To Piccolo" and the like name a change of instrument.
     for st in 0..s.staves.len() {
@@ -930,7 +939,12 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
                     let none = kind.and_then(|x| x.text()) == Some("none");
                     let r = kid(n, "root");
                     let acc = |a: f32| if a > 0.0 { "#" } else if a < 0.0 { "b" } else { "" };
-                    if let (Some(r), false) = (r, none) {
+                    if let (Some(_), false) = (r, none) {
+                        // Several roots in one harmony are a polychord, the top chord first.
+                        let mut names: Vec<String> = vec![];
+                        for r in n.children().filter(|c| c.has_tag_name("root")) {
+                        let after = |tag: &str| r.next_siblings().skip(1).take_while(|c| !c.has_tag_name("root")).find(|c| c.has_tag_name(tag));
+                        let kind = after("kind");
                         let mut t = format!("{}{}", txt(r, "root-step").unwrap_or("C"), acc(num(r, "root-alter").unwrap_or(0.0)));
                         t += &match kind.and_then(|k| k.attribute("text")) {
                             Some(x) => x.to_string(),
@@ -954,10 +968,12 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
                             }
                             .to_string(),
                         };
-                        if let Some(x) = kid(n, "bass") {
+                        if let Some(x) = after("bass") {
                             t += &format!("/{}{}", txt(x, "bass-step").unwrap_or("C"), acc(num(x, "bass-alter").unwrap_or(0.0)));
                         }
-                        s.cell_mut(base + k, b).marks.push(Mark { id: new_id(), tick: at, kind: MarkKind::Chord(t), dx: 0.0, dy: 0.0 });
+                        names.push(t);
+                        }
+                        s.cell_mut(base + k, b).marks.push(Mark { id: new_id(), tick: at, kind: MarkKind::Chord(names.join("|")), dx: 0.0, dy: 0.0 });
                     }
                     if let Some(f) = kid(n, "frame") {
                         let c = num::<usize>(f, "frame-strings").unwrap_or(6).clamp(3, 10);
@@ -1026,6 +1042,9 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
                         }
                     }
                     e.cue = kid(n, "cue").is_some();
+                    if txt(n, "stem") == Some("none") && matches!(&e.notes[..], [n] if n.head == Head::Slash) {
+                        e.slash = Slash::Time;
+                    }
                     e.hidden = n.attribute("print-object") == Some("no");
                     e.grace = std::mem::take(&mut grace);
                     e.stem = match txt(n, "stem") {
@@ -1132,7 +1151,7 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
                 "sound" => {
                     if let (Some(t), false) = (n.attribute("tempo").and_then(|t| t.parse::<f32>().ok()), *metro) {
                         *metro = true;
-                        s.bar_mut(b).tempos.push(Tempo { id: new_id(), tick: pos, text: String::new(), bpm: t, beat: Dur::new(2, 0), show_bpm: false, dx: 0.0, dy: 0.0 });
+                        s.bar_mut(b).tempos.push(Tempo { id: new_id(), tick: pos, text: String::new(), bpm: t, beat: Dur::new(2, 0), show_bpm: false, capsule: false, dx: 0.0, dy: 0.0 });
                     }
                 }
                 _ => {}
@@ -1164,6 +1183,7 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
             *i += 1;
         }
     }
+    (0..nst).for_each(|k| s.spot_slashes(base + k));
     // Tablature that repeats the staff above becomes linked again.
     for k in 1..nst {
         if clefs[k] == Clef::Tab && clefs[k - 1] != Clef::Tab {
@@ -1382,13 +1402,15 @@ fn direction(s: &mut Score, n: Node, b: usize, at: Tick, base: usize, nst: usize
                 let per = txt(*m, "per-minute").and_then(|t| t.trim_matches(|c: char| !c.is_ascii_digit()).parse::<f32>().ok());
                 n = per.unwrap_or_else(|| bpm.map_or(120.0, |q| q * Q as f32 / beat.ticks() as f32));
             }
-            s.bar_mut(b).tempos.push(Tempo { id: new_id(), tick: at, text: text.clone(), bpm: n.clamp(5.0, 999.0), beat, show_bpm: met.is_some(), dx: 0.0, dy: 0.0 });
+            s.bar_mut(b).tempos.push(Tempo { id: new_id(), tick: at, text: text.clone(), bpm: n.clamp(5.0, 999.0), beat, show_bpm: met.is_some(), capsule: words.iter().any(|w| w.attribute("enclosure") == Some("bracket")), dx: 0.0, dy: 0.0 });
         }
         return;
     }
     if !text.is_empty() {
         let w = words[0];
-        let style = if w.attribute("enclosure").map_or(false, |e| e != "none") {
+        let style = if w.attribute("enclosure") == Some("bracket") {
+            TextStyle::Capsule
+        } else if w.attribute("enclosure").map_or(false, |e| e != "none") {
             TextStyle::Boxed
         } else if w.attribute("font-style") == Some("italic") || n.attribute("placement") == Some("below") {
             TextStyle::Expression

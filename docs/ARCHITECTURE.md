@@ -13,6 +13,7 @@ printed page use the same list, so they agree.
 | `guitar`, `check`, `sample` | chord shapes; score checks; sample score and templates |
 | `app`, `act`, `commands` | open score, undo and selection; what each command does; the command list |
 | `keypad` | the six pages, tied to the places of the number pad; `vendor/egui-winit` tells that pad from the top row |
+| `jazz` | time slashes, kicks over time, stop time, polychords and styles |
 | `filter` | narrowing a selection to one kind of thing, and copying only that |
 | `icons` | the SVG icons in `assets/icons`, each drawn at exactly its size on the screen |
 | `shell`, `canvas`, `panes`, `dialogs`, `look`, `help` | the window |

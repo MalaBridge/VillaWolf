@@ -58,12 +58,16 @@ pub const ARTICLES: &[(&str, &str)] = &[
         "Open reads VillaWolf scores, MusicXML (.musicxml, .xml, .mxl) and MIDI files. After an import you see what couldn't be read.\nExport writes PDF, PNG, SVG, MusicXML, MIDI and WAV.\nMusicXML carries the notes and most marks to other programs, but not hand-made placement, ossia staves or house style.\nMIDI carries only the performance. Imported MIDI is fitted to sixteenths and triplets, so expect to tidy it.\nVillaWolf's own files are plain text and their format is documented, so your music is never locked in.",
     ),
     (
+        "Jazz charts",
+        "The Jazz workspace holds the tools for lead sheets and rhythm-section parts. Select a passage, then press a button.\nFill with slashes writes stemless slashes, one to a beat: any voicing and any rhythm in the style. They make no sound.\nStop time turns the notes into slashes with stems: play exactly this rhythm. Half notes and longer become open diamonds.\nKicks over time is for drums. Paste a part from another instrument and press it: the staff fills with slashes and the rhythm moves above it as small notes, bar by bar.\nPolychord stacks one chord on another. Type F/C there for F over C with a line between. Type C/G in a chord symbol for C with G in the bass. In a chord symbol, F|C is a polychord too. The Polychord button also turns a selected slash chord into a polychord and back.\nStyles sit on top of the score and every part. The swing styles swing the eighths in playback; Bossa, Latin, Funk and Straight play them even.",
+    ),
+    (
         "If something goes wrong",
         "VillaWolf writes a recovery copy shortly after every change. After a crash or power cut it offers that copy at the next start.\nEvery time you save, the version is also kept as a backup: Review, then Backups.\nSaving writes a new file first and only then replaces the old one, so a full disk can't destroy your score.\nUndo goes back through everything since the score was opened. The History pane jumps to any point.",
     ),
     (
         "Working without a mouse",
-        "F6 moves between the score, the ribbon and the panes; Tab moves inside them; Space or Enter presses a button. A red outline shows where you are.\nCtrl+Space finds any command by name and shows its shortcut.\nAlt+1 to Alt+8 switch workspaces.\nScreen readers hear the name of every control and a description of the selected note. Navigation by note is spoken; the page itself is a picture.\nPreferences change every shortcut, the colours and the size of the interface.",
+        "F6 moves between the score, the ribbon and the panes; Tab moves inside them; Space or Enter presses a button. A red outline shows where you are.\nCtrl+Space finds any command by name and shows its shortcut.\nAlt+1 to Alt+9 switch workspaces.\nScreen readers hear the name of every control and a description of the selected note. Navigation by note is spoken; the page itself is a picture.\nPreferences change every shortcut, the colours and the size of the interface.",
     ),
     (
         "Checking the score",
@@ -76,6 +80,7 @@ pub const STATUS: &[(&str, &str, &str)] = &[
     ("Works", "Writing and editing notes", "Keyboard and mouse, chords, four voices, ties, tuplets, grace notes, copy, repeat, transpose, undo and redo."),
     ("Works", "Marks", "Articulations, ornaments, dynamics, hairpins, slurs, pedal, octave lines, tempo, rehearsal marks, repeats, endings and jumps."),
     ("Works", "Words", "Lyrics in several verses, chord symbols, chord diagrams, technique and expression text, fingering."),
+    ("Works", "Jazz notation", "Polychords, stemless slashes, stop time, kicks over time and styles in a rounded bracket. Kicks work in whole bars and follow one voice."),
     ("Works", "Automatic engraving", "Spacing, line and page breaks, stems, beams, accidentals, collision avoidance, multi-bar rests, page and staff settings, house style."),
     ("Works", "Linked parts", "Parts follow the score and have their own page set-up and breaks. Extraction to a separate score."),
     ("Works", "Players", "Sixty-eight instruments with transposition and ranges, instrument changes, ossia staves, hiding empty staves."),

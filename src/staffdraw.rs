@@ -231,6 +231,17 @@ impl<'s> D<'s> {
         }
     }
     fn chord_symbol(&mut self, t: &str, x: f32, y: f32, e: Elem) -> f32 {
+        if let Some((over, under)) = t.rsplit_once('|') {
+            // A polychord: one chord on top of another, with a line between them.
+            let (sp, ts) = (self.sp, self.s.style.text_scale);
+            let (a, b) = (chord_width(over, &self.s.style) * sp, chord_width(under, &self.s.style) * sp);
+            let w = a.max(b);
+            self.chord_symbol(under, x + (w - b) / 2.0, y, e);
+            let line = y - 2.3 * ts * sp;
+            self.line([x - 0.2 * sp, line], [x + w + 0.2 * sp, line], 0.16, Some(e));
+            self.chord_symbol(over, x + (w - a) / 2.0, line - 0.5 * ts * sp, e);
+            return x + w;
+        }
         let mut p = x;
         for (s, k, up) in chord_parts(t) {
             let f = text_font(self.font, true, false);
@@ -317,6 +328,9 @@ pub fn chord_parts(t: &str) -> Vec<(String, f32, f32)> {
     out
 }
 pub fn chord_width(t: &str, st: &Style) -> f32 {
+    if let Some((a, b)) = t.rsplit_once('|') {
+        return chord_width(a, st).max(chord_width(b, st));
+    }
     let f = text_font(&st.text_font, true, false);
     chord_parts(t).iter().map(|(s, k, _)| text_width(f, s, 2.5 * k * st.text_scale)).sum()
 }
@@ -474,11 +488,11 @@ pub fn staff(s: &Score, v: &View, sys: &Sys, ix: usize, an: &[StaffBar], is_top:
                 ps.push(P { c, bar: b, x, w: gw(rest_char(c.ev.dur.base)) * sp, top: y - sp, bot: y + sp, stem: None });
                 continue;
             }
-            let w = c.ev.notes.first().and_then(|n| head_char(n.head, c.ev.dur.base)).map_or(1.18, gw) * c.k * sp;
+            let w = event_head(c.ev).map_or(1.18, gw) * c.k * sp;
             let (top, bot) = if tab {
                 (0.0, height)
             } else {
-                (d.y(c.heads.last().unwrap().pos) - 0.5 * sp * c.k, d.y(c.heads[0].pos) + 0.5 * sp * c.k)
+                (d.y(c.heads.last().unwrap().pos) - half_head(c.ev) * sp * c.k, d.y(c.heads[0].pos) + half_head(c.ev) * sp * c.k)
             };
             ps.push(P { c, bar: b, x, w, top, bot, stem: None });
         }
@@ -517,7 +531,13 @@ pub fn staff(s: &Score, v: &View, sys: &Sys, ix: usize, an: &[StaffBar], is_top:
                     }
                     let a = p.x + p.w + (h.x.max(0.0) + 0.12) * sp + if p.c.ev.dur.dots > 0 { 0.9 * sp } else { 0.0 };
                     let next = line.get(i + 1);
-                    let b = next.map_or(sys.x1 - 0.3 * sp, |q| q.x - 0.12 * sp);
+                    let mut a = a;
+                    let mut b = next.map_or(sys.x1 - 0.3 * sp, |q| q.x - 0.12 * sp);
+                    if half_head(p.c.ev) > 0.5 {
+                        // Over slashes there is room to go from middle to middle.
+                        a = p.x + 0.6 * p.w;
+                        b = next.map_or(b, |q| q.x + 0.45 * q.w);
+                    }
                     let e = Elem::Note { staff: ix, bar: p.bar, voice: v, ev: p.c.ev.id, n: h.n };
                     tie(&mut d, p, h.pos, a, b, Some(e));
                 }
@@ -633,7 +653,12 @@ fn new_key(s: &Score, v: &View, b: usize) -> bool {
 fn rest(d: &mut D, ix: usize, b: usize, c: &Ch, x: f32) {
     let base = c.ev.dur.base;
     let ch = rest_char(base);
-    let off = if c.multi { if c.v % 2 == 0 { -2.0 } else { 2.0 } } else { 0.0 };
+    let off = match c.ev.slash {
+        // Centred a little above the small notes of the other hits.
+        Slash::Kick => -((d.st.lines.max(1) as f32 - 1.0) / 2.0 + 1.5),
+        _ if c.multi => if c.high() { -2.0 } else { 2.0 },
+        _ => 0.0,
+    };
     let line = if base == 0 && d.st.lines >= 5 { d.mid - 1.0 } else { d.mid };
     let y = (line + off + c.ev.dy) * d.sp;
     let e = Some(Elem::Rest { staff: ix, bar: b, voice: c.v, ev: c.ev.id });
@@ -641,7 +666,7 @@ fn rest(d: &mut D, ix: usize, b: usize, c: &Ch, x: f32) {
     let bb = d.g(ch, x, y, c.k, e);
     for k in 0..c.ev.dur.dots {
         let dx = d.s.style.dot_rest_gap + d.s.style.dot_between * k as f32;
-        d.g('\u{E1E7}', bb[2] + dx * d.sp, y - 0.5 * d.sp, 1.0, e);
+        d.g('\u{E1E7}', bb[2] + dx * d.sp, y - 0.5 * d.sp, c.k, e);
     }
     if c.ev.art & art::FERMATA != 0 {
         let fy = d.above(x, bb[2], 0.5, 0.8);
@@ -659,7 +684,7 @@ fn stems(d: &mut D, ps: &mut [P]) {
     let mut done = vec![false; ps.len()];
     for i in 0..ps.len() {
         let c = ps[i].c;
-        if done[i] || c.ev.is_rest() || c.ev.dur.base < 1 {
+        if done[i] || c.ev.is_rest() || c.ev.dur.base < 1 || c.ev.slash == Slash::Time {
             continue;
         }
         let ids: Vec<usize> = match c.beam {
@@ -769,7 +794,7 @@ fn chord(d: &mut D, ix: usize, p: &P) {
     let (lo, hi) = (c.heads[0].pos, c.heads.last().unwrap().pos);
     let (lx, rx) = c.heads.iter().fold((0.0f32, 0.0f32), |a, h| (a.0.min(h.x), a.1.max(h.x)));
     let (lx, rx) = (p.x + (lx - 0.35 * k) * sp, p.x + p.w + (rx + 0.35 * k) * sp);
-    let ledgers: Vec<i32> = (1..20).flat_map(|i| [edge + 2 * i, -edge - 2 * i]).filter(|q| *q <= hi && *q > 0 || *q >= lo && *q < 0).collect();
+    let ledgers: Vec<i32> = (1..20).flat_map(|i| [edge + 2 * i, -edge - 2 * i]).filter(|q| c.ev.slash == Slash::No && (*q <= hi && *q > 0 || *q >= lo && *q < 0)).collect();
     for q in ledgers {
         d.line([lx, d.y(q)], [rx, d.y(q)], 0.16, None);
     }
@@ -777,7 +802,7 @@ fn chord(d: &mut D, ix: usize, p: &P) {
     for h in &c.heads {
         let y = d.y(h.pos);
         let note = &c.ev.notes[h.n];
-        if let Some(g) = head_char(note.head, c.ev.dur.base) {
+        if let Some(g) = if c.ev.slash == Slash::Time { event_head(c.ev) } else { head_char(note.head, c.ev.dur.base) } {
             let r = d.g(g, p.x + h.x * sp, y, k, el(h.n));
             if note.paren {
                 d.g('\u{E0F5}', p.x + h.x * sp - (gw('\u{E0F5}') + 0.12) * k * sp, y, k, el(h.n));
@@ -809,7 +834,10 @@ fn chord(d: &mut D, ix: usize, p: &P) {
         }
     }
     if let Some((sx, sy)) = p.stem {
-        let from = if c.up { d.y(lo) - 0.17 * sp * k } else { d.y(hi) + 0.17 * sp * k };
+        // Slashes meet the stem at their tips.
+        let tip = |h: Head| if h == Head::Slash { if c.ev.dur.base < 2 { 0.0 } else { 0.95 } } else { 0.17 } * sp * k;
+        let (low, high) = (&c.heads[0], c.heads.last().unwrap());
+        let from = if c.up { d.y(lo) - tip(c.ev.notes[low.n].head) } else { d.y(hi) + tip(c.ev.notes[high.n].head) };
         d.line([sx, from], [sx, sy], d.s.style.stem_w, el(0));
         let f = c.ev.dur.base - 3;
         if c.beam.is_none() && f >= 0 {
@@ -894,7 +922,7 @@ fn tie(d: &mut D, p: &P, pos: i32, a: f32, b: f32, e: Option<Elem>) {
     let c = p.c;
     let sp = d.sp;
     let up = if c.multi {
-        c.v % 2 == 0
+        c.high()
     } else if c.heads.len() > 1 {
         let i = c.heads.iter().position(|h| h.pos == pos).unwrap_or(0);
         i * 2 >= c.heads.len()
@@ -904,7 +932,7 @@ fn tie(d: &mut D, p: &P, pos: i32, a: f32, b: f32, e: Option<Elem>) {
     let s = if up { -1.0 } else { 1.0 };
     let len = (b - a) / sp;
     let h = (0.35 + len * 0.07).clamp(0.4, 1.3) * sp * s;
-    let y = d.y(pos) + 0.38 * sp * s;
+    let y = d.y(pos) + if half_head(c.ev) > 0.5 { 1.2 } else { 0.38 } * sp * s;
     let q = (b - a) * 0.22;
     d.push(Shape::Curve([[a, y], [a + q, y + h * 1.33], [b - q, y + h * 1.33], [b, y]], d.s.style.slur_w * sp), e, true);
 }
@@ -919,7 +947,7 @@ fn note_marks(d: &mut D, ix: usize, p: &P) {
     let e = Some(Elem::Note { staff: ix, bar: p.bar, voice: c.v, ev: ev.id, n: 0 });
     let tab = d.st.kind == StaffKind::Tab;
     // Next to the notehead, away from the stem; with two voices, on the outside.
-    let up = tab || if c.multi { c.v % 2 == 0 } else { !c.up || ev.dur.base < 1 };
+    let up = tab || if c.multi { c.high() } else { !c.up || ev.dur.base < 1 };
     let on_stem = c.multi && p.stem.is_some();
     let mut near = if up { c.heads.last().map_or(4, |h| h.pos) } else { c.heads.first().map_or(-4, |h| h.pos) };
     if on_stem {
@@ -1080,7 +1108,7 @@ fn tuplets(d: &mut D, ps: &[P], quiet: bool) {
         let t = g[0].c.ev.tup.unwrap();
         let (a, z) = (g[0], g[g.len() - 1]);
         let sounding: Vec<&&P> = g.iter().filter(|p| !p.c.ev.is_rest()).collect();
-        let up = if a.c.multi { a.c.v % 2 == 0 } else { sounding.iter().filter(|p| p.c.up).count() * 2 >= sounding.len().max(1) };
+        let up = if a.c.multi { a.c.high() } else { sounding.iter().filter(|p| p.c.up).count() * 2 >= sounding.len().max(1) };
         let joined = a.c.beam.is_some() && g.iter().all(|p| p.c.beam == a.c.beam);
         let (x0, x1) = (a.x - 0.2 * sp, z.x + z.w + 0.2 * sp);
         let text = if t.m == 2 && t.n == 3 || t.n > t.m && t.n < t.m * 2 { t.n.to_string() } else { format!("{}:{}", t.n, t.m) };
@@ -1273,7 +1301,8 @@ fn rows(d: &mut D, ix: usize, bars: &[&SysBar], ps: &[P], mine: &[&Span], ends: 
             if *st == TextStyle::Expression {
                 continue;
             }
-            let f = text_font(d.font, false, false);
+            let capsule = *st == TextStyle::Capsule;
+            let f = text_font(d.font, capsule, false);
             let size = 2.2 * sp * ts;
             let x = x + m.dx * sp;
             let w = text_width(f, t, size);
@@ -1282,6 +1311,9 @@ fn rows(d: &mut D, ix: usize, bars: &[&SysBar], ps: &[P], mine: &[&Span], ends: 
             let r = d.text(f, t, size, x, y, Some(el(*b, m)));
             if *st == TextStyle::Boxed {
                 frame(d, r, 0.4, el(*b, m));
+            }
+            if capsule {
+                bracket(d, [x, y, x + w], size, el(*b, m));
             }
         }
     }
@@ -1296,6 +1328,36 @@ fn rows(d: &mut D, ix: usize, bars: &[&SysBar], ps: &[P], mine: &[&Span], ends: 
     let ys = d.row(&ch.iter().map(|c| (c.1, c.1 + chord_width(c.3, &s.style) * sp)).collect::<Vec<_>>(), true, 0.7, 1.6);
     for ((b, x, m, t), y) in ch.into_iter().zip(ys) {
         d.chord_symbol(t, x + m.dx * sp, y + m.dy * sp, el(b, m));
+    }
+}
+/// The rounded bracket over a jazz style: a heavy bar whose ends curve down beside the words.
+/// `r` is the left edge, baseline and right edge of the text.
+fn bracket(d: &mut D, r: [f32; 3], size: f32, e: Elem) {
+    let sp = d.sp;
+    let (top, bot) = (r[1] - 0.72 * size - 0.55 * sp, r[1] + 0.1 * size);
+    let bend = 0.9 * sp;
+    let (a, z) = (r[0] - 0.75 * sp, r[2] + 0.75 * sp);
+    d.line([a + bend * 0.5, top], [z - bend * 0.5, top], 0.34, Some(e));
+    for (x, s) in [(a, 1.0), (z, -1.0)] {
+        // Thick at the bar, thin at the foot, like a pen stroke.
+        let n = 14;
+        let edge = |out: f32| -> Vec<[f32; 2]> {
+            (0..=n)
+                .map(|i| {
+                    let u = i as f32 / n as f32;
+                    let q = 1.0 - u;
+                    let p = |a: f32, b: f32, c: f32, d: f32| q * q * q * a + 3.0 * q * q * u * b + 3.0 * q * u * u * c + u * u * u * d;
+                    let half = (0.17 - 0.09 * u) * sp * out;
+                    let (px, py) = (p(bend * 0.55, -0.02 * sp, -0.02 * sp, 0.3 * sp), p(top, top, (top + bot) / 2.0 + 0.3 * sp, bot));
+                    // The outside faces up at the bar and sideways lower down.
+                    let turn = (u * 2.5).min(1.0) * std::f32::consts::FRAC_PI_2;
+                    [x + s * (px - half * turn.sin()), py - half * turn.cos()]
+                })
+                .collect()
+        };
+        let mut pts = edge(1.0);
+        pts.extend(edge(-1.0).into_iter().rev());
+        d.push(Shape::Poly(pts), Some(e), true);
     }
 }
 fn frame(d: &mut D, r: [f32; 4], pad: f32, e: Elem) {
@@ -1362,6 +1424,9 @@ fn system_marks(d: &mut D, sys: &Sys, bars: &[&SysBar], ends: &dyn Fn(&Span) -> 
             if t.show_bpm {
                 w += 6.0 * sp;
             }
+            if t.capsule {
+                w += 2.6 * sp;
+            }
             row.push((b.bar, x + t.dx * sp, w, t));
         }
     }
@@ -1372,7 +1437,12 @@ fn system_marks(d: &mut D, sys: &Sys, bars: &[&SysBar], ends: &dyn Fn(&Span) -> 
         let size = 2.5 * sp * ts;
         let mut x = x;
         if !t.text.is_empty() {
-            x = d.text(bold, &t.text, size, x, y, e)[2] + 0.8 * sp;
+            let w = text_width(bold, &t.text, size);
+            if t.capsule {
+                x += 0.8 * sp;
+                bracket(d, [x, y, x + w], size, Elem::Tempo { bar, id: t.id });
+            }
+            x = d.text(bold, &t.text, size, x, y, e)[2] + if t.capsule { 1.7 } else { 0.8 } * sp;
         }
         if t.show_bpm {
             let g = match t.beat.base {
@@ -1432,6 +1502,17 @@ fn tab_notes(d: &mut D, ix: usize, ps: &[P], tuning: &[u8], linked: bool) {
             if tied && c.t != 0 {
                 continue;
             }
+            if c.ev.slash != Slash::No {
+                // Rhythm notation looks the same here as on a staff; kicks belong to drums.
+                if let (true, Some(g)) = (n == 0 && c.ev.slash != Slash::Kick, event_head(c.ev)) {
+                    d.ink = Ink::Paper;
+                    let (a, z, m) = (p.x - 0.2 * sp, p.x + p.w + 0.2 * sp, d.mid * sp);
+                    d.push(Shape::Poly(vec![[a, m - 0.1 * sp], [z, m - 0.1 * sp], [z, m + 0.1 * sp], [a, m + 0.1 * sp]]), None, false);
+                    d.ink = c.ev.color.map_or(Ink::Ink, Ink::Rgb);
+                    d.g(g, p.x, m, 1.0, e);
+                }
+                continue;
+            }
             let t = match note.head {
                 Head::Cross => "x".to_string(),
                 Head::Diamond => format!("<{fret}>"),
@@ -1470,7 +1551,7 @@ fn tab_notes(d: &mut D, ix: usize, ps: &[P], tuning: &[u8], linked: bool) {
         }
         last.retain(|l| l.0 != c.v);
         last.extend(now);
-        if !linked && c.ev.dur.base >= 1 {
+        if !linked && c.ev.dur.base >= 1 && !matches!(c.ev.slash, Slash::Time | Slash::Kick) {
             // Stand-alone tablature shows its rhythm below the staff.
             let (x, y) = (p.x + 0.6 * sp, d.b.height + 0.8 * sp);
             let e = Some(Elem::Note { staff: ix, bar: p.bar, voice: c.v, ev: c.ev.id, n: 0 });

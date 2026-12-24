@@ -827,7 +827,13 @@ impl App {
         if self.caret.is_some() {
             self.pen.head = if self.pen.head == Some(h) { None } else { Some(h) };
         } else {
-            self.heads("Change notehead", |n| n.head = h);
+            // Rhythm notation becomes ordinary notes again; a kick keeps its place above the staff.
+            self.each("Change notehead", |e, one| {
+                if h != Head::Slash && e.slash != Slash::Kick {
+                    e.slash = Slash::No;
+                }
+                e.notes.iter_mut().enumerate().filter(|(i, _)| one.map_or(true, |o| o == *i)).for_each(|(_, n)| n.head = h);
+            });
         }
     }
 
@@ -1355,7 +1361,7 @@ impl App {
                 self.edit("Tempo", |s| {
                     let v = &mut s.bar_mut(bar).tempos;
                     if let Some(old) = id.and_then(|id| v.iter().find(|x| x.id == id)) {
-                        (new.id, new.dx, new.dy) = (old.id, old.dx, old.dy);
+                        (new.id, new.dx, new.dy, new.capsule) = (old.id, old.dx, old.dy, old.capsule && !new.text.is_empty());
                     }
                     v.retain(|x| Some(x.id) != id && x.tick != new.tick);
                     v.push(new);
@@ -1366,10 +1372,12 @@ impl App {
                 let old = self.s().bars[t.bar].rehearsal.clone().unwrap_or_default();
                 self.edit("Rehearsal mark", |s| s.bar_mut(t.bar).rehearsal = (!text.is_empty()).then(|| Rehearsal { text, ..old }));
             }
-            Words::Dynamic | Words::Text(_) | Words::Chord | Words::Diagram => {
+            Words::Dynamic | Words::Text(_) | Words::Chord | Words::Poly | Words::Diagram => {
                 let kind = match t.what {
                     Words::Dynamic => MarkKind::Dynamic(text.clone()),
+                    Words::Text(TextStyle::Capsule) => MarkKind::Text(text.to_uppercase(), TextStyle::Capsule),
                     Words::Text(st) => MarkKind::Text(text.clone(), st),
+                    Words::Poly => MarkKind::Chord(tidy_chord(&crate::jazz::stack(&text))),
                     Words::Chord => MarkKind::Chord(tidy_chord(&text)),
                     _ => {
                         let tuning = self.tuning_for(t.staff);
@@ -1568,6 +1576,10 @@ fn delete_one(s: &mut Score, e: Elem, why: &mut Option<&'static str>, keep: &mut
 
 /// Capital roots, plain b and #, whatever was typed.
 pub fn tidy_chord(t: &str) -> String {
+    if t.contains('|') {
+        // A polychord; a side left empty is no chord at all.
+        return t.split('|').map(str::trim).filter(|x| !x.is_empty()).map(tidy_chord).collect::<Vec<_>>().join("|");
+    }
     let mut c: Vec<char> = t.replace('♭', "b").replace('♯', "#").chars().collect();
     if let Some(x) = c.first_mut() {
         *x = x.to_ascii_uppercase();
@@ -1594,7 +1606,7 @@ pub fn tempo_text(t: &Tempo) -> String {
 }
 /// "Allegro q = 132", "q. = 60", "Adagio".
 pub fn parse_tempo(t: &str, now: f32) -> Tempo {
-    let mut out = Tempo { id: new_id(), tick: 0, text: t.trim().into(), bpm: now, beat: Dur::new(2, 0), show_bpm: false, dx: 0.0, dy: 0.0 };
+    let mut out = Tempo { id: new_id(), tick: 0, text: t.trim().into(), bpm: now, beat: Dur::new(2, 0), show_bpm: false, capsule: false, dx: 0.0, dy: 0.0 };
     if let Some((a, b)) = t.rsplit_once('=') {
         if let Ok(n) = b.trim().trim_end_matches(')').parse::<f32>() {
             let a = a.trim_end();

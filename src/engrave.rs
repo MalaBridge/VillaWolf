@@ -138,6 +138,12 @@ pub struct Ch<'a> {
     /// Sideways shift, in spaces, when voices collide.
     pub nudge: f32,
 }
+impl Ch<'_> {
+    /// With several voices, whether this one keeps its marks above.
+    pub fn high(&self) -> bool {
+        self.v % 2 == 0 || self.ev.slash == Slash::Kick
+    }
+}
 pub struct StaffBar<'a> {
     pub chords: Vec<Ch<'a>>,
     pub clef: Clef,
@@ -163,7 +169,7 @@ pub fn head_char(h: Head, base: i8) -> Option<char> {
         Head::Normal => [0xE0A0, 0xE0A2, 0xE0A3, 0xE0A4],
         Head::Cross => [0xE0A6, 0xE0A7, 0xE0A8, 0xE0A9],
         Head::Diamond => [0xE0D7, 0xE0D8, 0xE0D9, 0xE0DB],
-        Head::Slash => [0xE10A, 0xE102, 0xE103, 0xE101],
+        Head::Slash => [0xE10A, 0xE104, 0xE104, 0xE101],
         Head::Triangle => [0xE0BA, 0xE0BB, 0xE0BC, 0xE0BE],
         Head::CircleX => [0xE0B0, 0xE0B1, 0xE0B2, 0xE0B3],
         Head::Headless => return None,
@@ -216,7 +222,7 @@ fn beam_groups(chords: &mut [Ch], ts: TimeSig) {
         let mut last: Option<(i64, i32)> = None;
         for &i in &ix {
             let e = chords[i].ev;
-            if e.is_rest() || e.dur.base < 3 || e.beam == BeamMode::None {
+            if e.is_rest() || e.dur.base < 3 || e.beam == BeamMode::None || e.slash == Slash::Time {
                 last = None;
                 continue;
             }
@@ -234,6 +240,8 @@ fn beam_groups(chords: &mut [Ch], ts: TimeSig) {
             let forced = r.iter().find_map(|&i| Some(chords[i].ev.stem).filter(|s| *s != 0));
             let up = match forced {
                 Some(s) => s > 0,
+                None if chords[r[0]].ev.slash == Slash::Kick => true,
+                None if chords[r[0]].ev.slash == Slash::Rhythm => chords[r[0]].up,
                 None if chords[r[0]].multi => v % 2 == 0,
                 None => {
                     let hi = r.iter().map(|&i| chords[i].heads.last().unwrap().pos).max().unwrap();
@@ -261,7 +269,7 @@ pub fn finish_chord(c: &mut Ch, st: &Style) {
         c.right = gw(rest_char(base)) + if c.ev.dur.dots > 0 { st.dot_rest_gap + 0.4 + st.dot_between * (c.ev.dur.dots - 1) as f32 } else { 0.0 };
         return;
     }
-    let w = c.ev.notes.first().and_then(|n| head_char(n.head, base)).map_or(1.18, gw) * c.k;
+    let w = event_head(c.ev).map_or(1.18, gw) * c.k;
     let mut right = w;
     let n = c.heads.len();
     // Walk away from the stem's starting end, flipping every other note of a second.
@@ -319,6 +327,18 @@ pub fn rest_char(base: i8) -> char {
     char::from_u32((0xE4E3 + base as i32) as u32).unwrap()
 }
 
+/// The notehead of a chord. Stemless slashes look the same whatever their length.
+pub fn event_head(ev: &Event) -> Option<char> {
+    match ev.slash {
+        Slash::Time => head_char(Head::Slash, 2),
+        _ => ev.notes.first().and_then(|n| head_char(n.head, ev.dur.base)),
+    }
+}
+/// Half the height of a chord's noteheads, in spaces.
+pub fn half_head(ev: &Event) -> f32 {
+    if ev.slash == Slash::Time || ev.notes.iter().any(|n| n.head == Head::Slash) { 1.0 } else { 0.5 }
+}
+
 /// Staff position of a written pitch.
 pub fn staff_pos(diat: i32, clef: Clef, lines: u8) -> i32 {
     diat - clef.middle() - if clef == Clef::Percussion && lines == 1 { 1 } else { 0 }
@@ -373,7 +393,7 @@ pub fn analyse<'a>(s: &'a Score, staff: usize) -> Vec<StaffBar<'a>> {
             let mut t = 0;
             for ev in evs {
                 if !ev.hidden {
-                    chords.push(Ch { v, t, ev, heads: vec![], up: true, multi, left: 0.0, right: 1.2, k: if ev.cue { 0.7 } else { 1.0 }, beam: None, nudge: 0.0 });
+                    chords.push(Ch { v, t, ev, heads: vec![], up: true, multi, left: 0.0, right: 1.2, k: if ev.cue || ev.slash == Slash::Kick { 0.7 } else { 1.0 }, beam: None, nudge: 0.0 });
                 }
                 t += ev.ticks();
             }
@@ -389,6 +409,19 @@ pub fn analyse<'a>(s: &'a Score, staff: usize) -> Vec<StaffBar<'a>> {
             let cl = if tab { clef } else { cell.clefs.iter().rev().find(|x| x.tick <= ch.t).map_or(start_clef, |x| x.clef) };
             let oct = octs.iter().find(|(x, _)| (x.b0, x.t0) <= (b, ch.t) && (b, ch.t) <= (x.b1, x.t1)).map_or(0, |x| x.1);
             let was = std::mem::take(&mut cur[ch.v]);
+            if ch.ev.slash != Slash::No {
+                // Rhythm notation has one height and no accidentals.
+                let kick = ch.ev.slash == Slash::Kick;
+                if let Some(note) = ch.ev.notes.first() {
+                    ch.heads.push(HeadL { pos: if kick { st.lines.max(1) as i32 + 1 } else { 0 }, n: 0, acc: None, acc_x: 0.0, x: 0.0 });
+                    if note.tie {
+                        cur[ch.v].push(note.pitch.midi());
+                    }
+                }
+                ch.multi |= kick;
+                ch.up = kick || ch.ev.stem == 1 || ch.ev.stem == 0 && multi && ch.v % 2 == 0;
+                continue;
+            }
             for (n, note) in ch.ev.notes.iter().enumerate() {
                 let w = if st.kind == StaffKind::Standard { note.pitch.transpose(d, c) } else { note.pitch };
                 let diat = w.diatonic() + oct;
@@ -442,6 +475,9 @@ pub fn analyse<'a>(s: &'a Score, staff: usize) -> Vec<StaffBar<'a>> {
         if multi && !tab {
             for i in 0..chords.len() {
                 for j in 0..chords.len() {
+                    if [i, j].iter().any(|&q| matches!(chords[q].ev.slash, Slash::Time | Slash::Kick)) {
+                        continue;
+                    }
                     if chords[i].t == chords[j].t && chords[i].up && !chords[j].up && !chords[i].heads.is_empty() && !chords[j].heads.is_empty() {
                         let gap = chords[i].heads[0].pos - chords[j].heads.last().unwrap().pos;
                         let same = chords[i].ev.dur.base.min(2) == chords[j].ev.dur.base.min(2);

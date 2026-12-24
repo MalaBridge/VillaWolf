@@ -106,7 +106,7 @@ fn keeps(id: &str, e: &Elem, f: &Facts) -> bool {
         "expression" => return text(&[TextStyle::Expression]),
         "lyrics" => return matches!(e, Elem::Lyric { .. }),
         "rehearsal" => return matches!(e, Elem::Rehearsal { .. }),
-        "staff" => return text(&[TextStyle::Plain, TextStyle::Boxed]),
+        "staff" => return text(&[TextStyle::Plain, TextStyle::Boxed, TextStyle::Capsule]),
         "system" => return matches!(e, Elem::Tempo { .. } | Elem::Jump { .. }),
         "technique" => return text(&[TextStyle::Technique]),
         "hairpins" => return hairpin,

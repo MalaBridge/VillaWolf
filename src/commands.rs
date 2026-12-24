@@ -257,6 +257,18 @@ static LIST: &[Command] = &[
     k("type.lyric.1", "Lyrics, verse 2", "Words", "Shift+L", Line("lyric"), "Verse 2", "text sing words"),
     k("type.lyric.2", "Lyrics, verse 3", "Words", "", Line("lyric"), "Verse 3", "text sing words"),
     k("type.chord", "Chord symbol", "Words", "K", Word("C7"), "Chord", "harmony"),
+    k("jazz.poly", "Polychord, one chord over another", "Jazz", "", Line("polychord"), "Polychord", "stacked upper structure harmony F C"),
+    k("jazz.slashes", "Fill selection with slashes", "Jazz", "", Line("slashes"), "Fill with slashes", "stemless slash notation comping rhythm section time"),
+    k("jazz.kicks", "Kicks over time", "Jazz", "", Line("kicks"), "Kicks over time", "drums hits small notes cues above slashes"),
+    k("jazz.stop", "Stop time", "Jazz", "", Line("stop-time"), "Stop time", "square rhythmic notation slashes with stems melody"),
+    k("feel.0", "Style: Ballad", "Jazz", "", Line("capsule"), "Ballad", "jazz"),
+    k("feel.1", "Style: Medium Swing", "Jazz", "", Line("capsule"), "Medium Swing", "jazz"),
+    k("feel.2", "Style: Up Swing", "Jazz", "", Line("capsule"), "Up Swing", "jazz fast"),
+    k("feel.3", "Style: Bossa", "Jazz", "", Line("capsule"), "Bossa", "jazz nova"),
+    k("feel.4", "Style: Latin", "Jazz", "", Line("capsule"), "Latin", "jazz"),
+    k("feel.5", "Style: Funk", "Jazz", "", Line("capsule"), "Funk", "jazz"),
+    k("feel.6", "Style: Straight", "Jazz", "", Line("capsule"), "Straight", "jazz even eighths"),
+    k("type.capsule", "Text in a rounded bracket", "Jazz", "", Line("capsule"), "Own words", "style capsule time fill solo"),
     k("type.diagram", "Chord diagram", "Guitar", "Shift+K", Music('\u{E856}'), "Diagram", "fretboard grid shape"),
     k("type.technique", "Technique text", "Words", "Ctrl+Shift+T", Line("technique"), "Technique", "pizz arco mute"),
     k("type.expression", "Expression text", "Words", "Alt+X", Icon::Word("dolce"), "", "italic"),
@@ -502,6 +514,16 @@ pub const TABS: &[(&str, &[(&str, &[&str])])] = &[
             ("Panes", &["pane.keypad", "pane.float", "pane.inspector", "pane.floatinsp", "pane.filter", "pane.floatfilter", "pane.mixer", "pane.parts"]),
             ("Look", &["app.theme", "app.paper", "app.ribbon"]),
             ("VillaWolf", &["app.help", "app.tour", "app.status", "app.prefs"]),
+        ],
+    ),
+    (
+        "JAZZ",
+        &[
+            ("Chords", &["type.chord", "jazz.poly"]),
+            ("Rhythm section", &["jazz.slashes", "jazz.kicks", "jazz.stop"]),
+            ("Style", &["feel.0", "feel.1", "feel.2", "feel.3", "feel.4", "feel.5", "feel.6", "type.capsule"]),
+            ("Slides", &["art.18", "art.19", "art.20", "art.21"]),
+            ("Noteheads", &["head.0", "head.1", "head.3", "head.paren"]),
         ],
     ),
 ];
@@ -821,6 +843,7 @@ impl App {
                     }
                 })
             }
+            ("feel", Some(n)) => self.style_mark(crate::jazz::STYLES[n as usize]),
             ("dyn", _) => self.add_mark(MarkKind::Dynamic(id[4..].into())),
             ("beam", _) => self.note_opt(id),
             _ => return self.run_named(id),
@@ -861,6 +884,7 @@ impl App {
             "type.lyric.2" => Some(Words::Lyric(2)),
             "type.chord" => Some(Words::Chord),
             "type.diagram" => Some(Words::Diagram),
+            "type.capsule" => Some(Words::Text(TextStyle::Capsule)),
             "type.technique" => Some(Words::Text(TextStyle::Technique)),
             "type.expression" => Some(Words::Text(TextStyle::Expression)),
             "type.plain" => Some(Words::Text(TextStyle::Plain)),
@@ -876,6 +900,10 @@ impl App {
             return Option::None;
         }
         match id {
+            "jazz.poly" => self.polychord(),
+            "jazz.slashes" => self.slashes(),
+            "jazz.kicks" => self.kicks(),
+            "jazz.stop" => self.stop_time(),
             "file.new" | "file.open" | "file.sample" | "file.close" | "file.quit" if self.dirty() => self.dialog = Some(Dialog::Unsaved(id)),
             "file.new" | "file.open" | "file.sample" | "file.close" | "file.quit" => self.go_on(id),
             "file.save" => {

@@ -31,7 +31,8 @@ pub fn check(s: &Score) -> Vec<(String, Elem, bool)> {
                 for e in evs {
                     let el = |n: usize| if e.is_rest() { Elem::Rest { staff, bar, voice, ev: e.id } } else { Elem::Note { staff, bar, voice, ev: e.id, n } };
                     if ins.program != 128 {
-                        for (n, x) in e.notes.iter().enumerate() {
+                        // Rhythm notation has no pitch that could be out of range.
+                        for (n, x) in e.notes.iter().enumerate().filter(|_| e.slash == Slash::No) {
                             let m = x.pitch.midi();
                             let high = m > ins.hi as i32;
                             if high || m < ins.lo as i32 {
