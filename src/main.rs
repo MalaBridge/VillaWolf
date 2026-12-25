@@ -28,6 +28,7 @@ mod icons;
 mod jazz;
 mod keypad;
 mod look;
+mod micro;
 mod midi_in;
 mod model;
 mod musicxml;

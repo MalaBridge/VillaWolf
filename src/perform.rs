@@ -1,6 +1,7 @@
 //! Reads the score the way a player would: follows repeats and jumps, shapes dynamics and
 //! tempo, realises ornaments. The result feeds the speakers, the MIDI file and the cursor.
 
+use crate::micro::{Feel, Micro};
 use crate::model::*;
 use std::collections::HashMap;
 
@@ -28,6 +29,8 @@ pub struct Pass {
     pub len: Tick,
     pub at: f64,
     pub end: f64,
+    /// Micro-rhythm: how the notes inside its beats are moved.
+    pub feel: Option<Feel>,
 }
 #[derive(Clone, Default, Debug)]
 pub struct Performance {
@@ -215,6 +218,12 @@ pub fn perform(s: &Score) -> Performance {
             }
         }
     }
+    let micros: Vec<Micro> = s.bars.iter().scan(Micro::default(), |m, b| {
+        if let Some(x) = &b.micro {
+            *m = x.clone();
+        }
+        Some(m.clone())
+    }).collect();
     let mut swing = false;
     let mut swung: Vec<bool> = vec![];
     let (mut tick, mut at) = (0i64, 0.0f64);
@@ -267,7 +276,10 @@ pub fn perform(s: &Score) -> Performance {
             p.clicks.push((look(c), c == 0 && bar.len.is_none()));
             c += ts.beat();
         }
-        p.passes.push(Pass { bar: b, tick, len, at: at0, end: at });
+        let feel = Feel::new(&micros[b], ts, len, b == 0 && bar.len.is_some());
+        p.passes.push(Pass { bar: b, tick, len, at: at0, end: at, feel });
+        // A micro-rhythm takes the place of the style's swing, also where it leaves the beats even.
+        let swing = swing && micros[b].split == 0;
         swung.push(swing);
         grids.push(grid);
         tick += len;
@@ -300,7 +312,12 @@ pub fn perform(s: &Score) -> Performance {
                 }
                 let program = s.instr_at(si, b).program;
                 let grid = &grids[k];
+                let grids = pass.feel.as_ref().map(|f| (f, f.grids(st.cells[b_src].voices[v].iter().scan(0, |t, e| {
+                    *t += e.ticks();
+                    Some(*t - e.ticks())
+                }))));
                 let sec = |t: Tick| {
+                    let t = grids.as_ref().map_or(t, |(f, g)| f.at(t, g));
                     let t = if swung[k] && t % Q == Q / 2 { t + Q / 6 } else { t };
                     if t <= pass.len { lookup(grid, t) } else { pass.end + (t - pass.len) as f64 / Q as f64 * 0.5 }
                 };
@@ -481,7 +498,10 @@ fn figure(e: &Event, n: &Note, key: i8, trill_line: bool, secs: f64) -> Vec<(i32
 impl Performance {
     /// When a written position is first played.
     pub fn time_of(&self, bar: usize, tick: Tick) -> f64 {
-        self.passes.iter().find(|p| p.bar == bar).map_or(0.0, |p| p.at + (p.end - p.at) * tick as f64 / p.len.max(1) as f64)
+        self.passes.iter().find(|p| p.bar == bar).map_or(0.0, |p| {
+            let tick = p.feel.as_ref().map_or(tick, |f| f.early(tick));
+            p.at + (p.end - p.at) * tick as f64 / p.len.max(1) as f64
+        })
     }
     /// Written position at a time.
     pub fn place(&self, at: f64) -> Option<(usize, Tick)> {

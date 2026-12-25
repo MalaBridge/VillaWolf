@@ -172,6 +172,7 @@ const LINE: &[(&str, &str)] = &[
     ("magnet", include_str!("../assets/icons/lucide/magnet.svg")),
     ("margins", include_str!("../assets/icons/lucide/file-cog.svg")),
     ("metro", include_str!("../assets/icons/lucide/metronome.svg")),
+    ("micro", include_str!("../assets/icons/villawolf/micro.svg")),
     ("mixer", include_str!("../assets/icons/lucide/sliders-vertical.svg")),
     ("new", include_str!("../assets/icons/lucide/file-plus.svg")),
     ("next-part", include_str!("../assets/icons/lucide/step-forward.svg")),

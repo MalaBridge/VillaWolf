@@ -276,6 +276,7 @@ pub enum Dialog {
     Pick(&'static str),
     /// Go to a page, or else to a bar.
     GoTo(bool),
+    MicroRhythm,
 }
 
 pub struct Toast {

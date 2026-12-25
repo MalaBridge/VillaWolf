@@ -717,6 +717,9 @@ pub struct Bar {
     pub rehearsal: Option<Rehearsal>,
     #[serde(default, skip_serializing_if = "is_def")]
     pub jumps: Vec<Jump>,
+    /// Playback timing inside the beats, from this bar on.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub micro: Option<crate::micro::Micro>,
     /// Manual width factor.
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub stretch: f32,
@@ -726,7 +729,7 @@ pub struct Bar {
 }
 impl Default for Bar {
     fn default() -> Self {
-        Bar { time: None, key: None, len: None, barline: Barline::Normal, repeat_start: false, repeat_end: 0, tempos: vec![], rehearsal: None, jumps: vec![], stretch: 1.0, moved: Moved::new() }
+        Bar { time: None, key: None, len: None, barline: Barline::Normal, repeat_start: false, repeat_end: 0, tempos: vec![], rehearsal: None, jumps: vec![], micro: None, stretch: 1.0, moved: Moved::new() }
     }
 }
 

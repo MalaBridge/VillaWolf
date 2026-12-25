@@ -62,6 +62,10 @@ pub const ARTICLES: &[(&str, &str)] = &[
         "Guitars, electric bass and ukulele open with notation and tablature. Both staves show the same music, so write in either.\nNotation + tab, Tab only and Notation only are in the Players workspace, for each instrument on its own.\nOn the tablature staff, up and down choose the string, the digits above the letters write the fret, and the number pad sets the note value.\nWith a tablature note selected, type a digit to change its fret. Ctrl with up or down moves it to another string at the same pitch.\nShift+K draws a chord diagram: type a name such as Am7, or frets such as x02210.\nBends, slides, palm mute, let ring and the rest are in the Fretted instruments panel: Review, then Panels, or Shift+F7. It works like the keypad, and its pages are Shift+F7 onwards. The number pad plays whichever of the two you turned to last; F7 gives it back to the keypad.",
     ),
     (
+        "Micro-Rhythm",
+        "Micro-Rhythm in the Sound workspace moves the notes a little inside each beat when the score plays. The page never changes.\nSelect some bars first to set only those, or nothing for the whole score. Different passages can have different settings, and they are saved with the score.\n3 (triplets) makes the first part of the beat longer than the second, from 2 : 1 to 3 : 1. Pairs of eighths and the first and last triplet notes follow it; the middle triplet note falls halfway through the long part.\n4 (sixteenths) gives each sixteenth its own length. Choose a style such as Samba and how much of it you want.\nWhile a passage has a setting, it takes the place of the swing of a jazz style. Exported sound files have it too; MIDI files stay even.",
+    ),
+    (
         "Drums",
         "On a percussion staff each line and space is a drum. Move the mouse over the staff while writing to see the names.\nHi-hat and cymbals get cross noteheads by themselves. Use voice 1 for the hands and voice 2 for the feet.",
     ),
@@ -105,7 +109,7 @@ pub const STATUS: &[(&str, &str, &str)] = &[
     ("Works", "PDF, PNG and SVG", "Exact page sizes and vector outlines."),
     ("Works", "Fonts", "Font, size, bold and italic for each kind of text or for selected words. Nine built-in families and the fonts of your computer. A missing font is named when the score opens. Fonts in MusicXML and Finale files are not read yet."),
     ("Basic", "Figured bass", "Typed under the bass and read from MusicXML and from Finale files written with the font Eisenach. It isn't played yet, and it doesn't change when you transpose."),
-    ("Basic", "Playback", "Built-in synthesized instruments with mixer, loop, metronome, speed, repeats, dynamics and gradual tempo changes. No sampled sounds or plug-ins."),
+    ("Basic", "Playback", "Built-in synthesized instruments with mixer, loop, metronome, speed, micro-rhythm, repeats, dynamics and gradual tempo changes. No sampled sounds or plug-ins."),
     ("Basic", "Finale files", "Reads .mus and .musx through the open-source converter denigma. Fretboard diagrams, guitar bends, slash notation and playback channels don't come across yet."),
     ("Works", "Guitar Pro files", "Reads versions 1 to 8 with tunings, capo, fingerings, techniques, chord diagrams, lyrics and repeats, and writes .gp for versions 7 and 8. Sounds, effects and page layout are not read. Written files were checked by reading them back here, not yet in Guitar Pro itself."),
     ("Basic", "MusicXML", "Reads and writes the common elements and lists what it skips. Page size, staff distances, line thickness, breaks, colours and moved words come along. Files in the rarer “timewise” form are refused with an explanation."),

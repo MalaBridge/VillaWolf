@@ -48,6 +48,8 @@ pub struct Form {
     changed: bool,
     /// What the last change did to other commands.
     notice: String,
+    /// Micro-Rhythm: for the whole score rather than the selection.
+    whole: bool,
 }
 impl Default for Form {
     fn default() -> Self {
@@ -81,6 +83,7 @@ impl Default for Form {
             instead: None,
             changed: false,
             notice: String::new(),
+            whole: true,
         }
     }
 }
@@ -196,6 +199,7 @@ pub fn show(ctx: &Context, app: &mut App, f: &mut Form, t: &Theme) {
         let keep = Form { dpi: f.dpi, what: f.what, article: f.article, page: f.page, ..Default::default() };
         *f = keep;
         f.open = Some(d.clone());
+        f.whole = !matches!(app.sel, Sel::Range(_)) || app.caret.is_some();
         if let (Some(b), true) = (app.score.as_ref().and_then(|_| app.bar_range()), matches!(d, Dialog::Time | Dialog::Key)) {
             let ts = app.s().time_at(b.0);
             (f.num, f.den, f.symbol, f.key) = (ts.num as f32, ts.den, ts.symbol, app.s().key_at(b.0));
@@ -226,6 +230,7 @@ pub fn show(ctx: &Context, app: &mut App, f: &mut Form, t: &Theme) {
         Dialog::Keys => ("Keyboard shortcuts", 720.0),
         Dialog::Pick(what) => (*what, 640.0),
         Dialog::GoTo(page) => (if *page { "Go to page" } else { "Go to bar" }, 320.0),
+        Dialog::MicroRhythm => ("Micro-Rhythm", 520.0),
     };
     let w = w.min(ctx.screen_rect().width() - 40.0);
     let mut close = false;
@@ -257,6 +262,10 @@ pub fn show(ctx: &Context, app: &mut App, f: &mut Form, t: &Theme) {
             }
             Dialog::Pick(what) => pick(ui, app, t, what),
             Dialog::GoTo(page) => go_to(ui, app, f, t, *page),
+            Dialog::MicroRhythm => {
+                crate::micro::window(ui, app, t, &mut f.whole);
+                false
+            }
             Dialog::Meta => meta(ui, app, t),
             Dialog::Export => export(ui, app, f, t),
             Dialog::Prefs => prefs(ui, app, f, t),

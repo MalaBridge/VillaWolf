@@ -60,6 +60,8 @@ isn't known. VillaWolf is an original design, so its look, words and layout were
 | Fermata | 1.8 × longer | estimated |
 | Rolled chord, per note | 0.035 seconds | estimated |
 | Grace note / trill note | 0.075 seconds | estimated |
+| Micro-rhythm, 3: long to short | 2 : 1 to 3 : 1 | as specified |
+| Micro-rhythm, 4, Samba: share of the beat | 29.11 / 19.18 / 23.86 / 27.85 % | measured samba, as specified |
 | Master level | 80 % | estimated |
 
 ## Files

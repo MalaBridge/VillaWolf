@@ -22,7 +22,7 @@ A reader refuses a `version` above the one it knows.
 | `meta` | `title`, `subtitle`, `composer`, `lyricist`, `copyright` |
 | `players` | who plays: `instr`, `family`, `volume`, `pan`, `mute`, `solo` |
 | `staves` | staves in score order; `cells` has one entry per bar |
-| `bars` | what all staves share: `time`, `key`, `len` (pickup), `barline`, `repeat_start`, `repeat_end` (times played), `tempos`, `rehearsal`, `jumps`, `stretch` |
+| `bars` | what all staves share: `time`, `key`, `len` (pickup), `barline`, `repeat_start`, `repeat_end` (times played), `tempos`, `rehearsal`, `jumps`, `micro`, `stretch` |
 | `spans` | slurs, hairpins, octave lines, pedal, endings and so on, from `b0`/`t0` to the start of the last note, `b1`/`t1` |
 | `setup`, `style` | page set-up and house style of the full score |
 | `parts` | linked parts: `name`, `players`, and their own `setup`. They hold no music, so they can't drift from the score |
@@ -65,6 +65,9 @@ plop, fall, doit.
 | `meta` | `0` title to `4` copyright, `name` and a staff's id |
 
 **Span** ends that were dragged: `bend` has `a` and `b`, each `[right, down]`, and `arc`, how much further a slur bulges.
+
+**Micro-rhythm** (`micro` of a bar) changes playback only, from that bar until the next one that has it. `split` is 3, 4 or 0 (off);
+`ratio` (2 to 3) is long to short for 3; `amount` (0 to 1) and `style` (`Samba`, `Straight`) are for 4.
 
 **Page set-up**, moved by hand: `gaps` maps a bar to staff ids and the room added above them in the system holding that
 bar; `gaps_strip` does the same for the continuous view; `edges` maps the first bar of a system to how far its `left`
