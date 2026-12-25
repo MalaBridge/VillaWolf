@@ -670,6 +670,41 @@ fn num<T: std::str::FromStr>(n: Node, t: &str) -> Option<T> {
     txt(n, t)?.parse().ok()
 }
 
+/// The verse is a number, or a name that ends in one.
+fn verse_no(l: Node) -> usize {
+    let no = l.attribute("number").unwrap_or("1");
+    let digits = no.chars().rev().take_while(char::is_ascii_digit).count();
+    no[no.len() - digits..].parse::<usize>().unwrap_or(1).max(1)
+}
+
+/// Some fonts draw figured bass with ordinary letters, so its text means nothing without them.
+fn figures(l: Node) -> bool {
+    l.children().filter(|c| c.has_tag_name("text")).filter_map(|t| t.attribute("font-family")).any(|f| {
+        let f = f.to_lowercase();
+        ["eisenach", "figured", "numerus"].iter().any(|x| f.contains(x))
+    })
+}
+
+/// A long work often gives each movement verse numbers of its own. A number past the fourth moves to a
+/// line whose words are all in other bars.
+fn verse_lines(part: Node) -> BTreeMap<usize, usize> {
+    let mut span: BTreeMap<usize, (usize, usize)> = BTreeMap::new();
+    for (b, m) in part.children().filter(|c| c.has_tag_name("measure")).enumerate() {
+        for l in m.descendants().filter(|n| n.has_tag_name("lyric") && !figures(*n)) {
+            span.entry(verse_no(l)).or_insert((b, b)).1 = b;
+        }
+    }
+    let mut taken: Vec<(usize, (usize, usize))> = span.iter().filter(|(n, _)| **n <= 4).map(|(n, s)| (*n, *s)).collect();
+    let mut out = BTreeMap::new();
+    for (n, s) in span.into_iter().filter(|(n, _)| *n > 4) {
+        if let Some(line) = (1..=4).find(|k| taken.iter().all(|(t, o)| t != k || o.1 < s.0 || s.1 < o.0)) {
+            taken.push((line, s));
+            out.insert(n, line);
+        }
+    }
+    out
+}
+
 /// How long the music in every bar is, in whichever part has the most of it.
 fn lengths(parts: &[Node], bars: usize) -> Vec<Tick> {
     let mut out = vec![0; bars];
@@ -724,6 +759,10 @@ fn read_score(root: Node) -> Result<(Score, Vec<String>), String> {
         s.meta.subtitle = t.unwrap_or("").into();
     }
     credits(root, &mut s);
+    let loose = typed_on_page(root, &mut s);
+    if s.meta.title.is_empty() {
+        s.meta.title = "Imported score".into();
+    }
     if !arranger.is_empty() && !s.meta.composer.contains(&arranger) {
         let own = arranger.to_lowercase().starts_with("arr");
         s.meta.composer = [s.meta.composer.clone(), if own { arranger } else { format!("arr. {arranger}") }].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ");
@@ -776,6 +815,11 @@ fn read_score(root: Node) -> Result<(Score, Vec<String>), String> {
                             s.setup.margins[i] = (v * k).clamp(3.0, 60.0);
                         }
                     }
+                    // Some programs keep a narrow margin and start the first system lower. The page number needs that room.
+                    if let Some(v) = kid(d, "system-layout").and_then(|l| num::<f32>(l, "top-system-distance")).filter(|v| *v > 0.0) {
+                        let top = s.setup.margins[0];
+                        s.setup.margins[0] = top.max((top + v * k).min(10.0));
+                    }
                 }
             }
         }
@@ -809,6 +853,10 @@ fn read_score(root: Node) -> Result<(Score, Vec<String>), String> {
         // Missing notes matter most.
         report.insert(0, l);
     }
+    if !loose.is_empty() {
+        let t = loose.iter().map(|t| format!("“{}”", t.chars().take(60).collect::<String>())).collect::<Vec<_>>().join(", ");
+        report.push(format!("Text on the first page that was left out: {t}"));
+    }
     Ok((s, report))
 }
 
@@ -829,6 +877,76 @@ fn credits(root: Node, s: &mut Score) {
             *m = of(k).unwrap_or_default();
         }
     }
+}
+
+/// Whether this is just the name of a well-known composer.
+fn is_composer(t: &str) -> bool {
+    const KNOWN: &str = " albéniz bach barber barrios bartók beethoven berlioz bizet boccherini brahms britten bruckner buxtehude byrd carulli chopin corelli couperin debussy dowland dvořák elgar ellington fauré franck gershwin giuliani granados grieg handel händel haydn holst ives janáček liszt lully mahler mendelssohn monteverdi mozart mussorgsky pachelbel paganini palestrina piazzolla poulenc prokofiev puccini purcell rachmaninoff rachmaninov rameau ravel rossini saint-saëns satie scarlatti schoenberg schubert schumann schütz shostakovich sibelius smetana sor strauss stravinsky tárrega tchaikovsky telemann verdi victoria villa-lobos vivaldi wagner weber weiss ";
+    let w: Vec<&str> = t.split_whitespace().collect();
+    (1..=5).contains(&w.len()) && w.iter().all(|x| x.chars().next().is_some_and(char::is_alphabetic)) && w.last().is_some_and(|x| KNOWN.contains(&format!(" {} ", x.to_lowercase())))
+}
+
+/// Text typed straight on the first page, which the file doesn't call a title or anything else.
+/// Its place and size say what it is; what stays unclear is returned, so it can be reported.
+fn typed_on_page(root: Node, s: &mut Score) -> Vec<String> {
+    struct T {
+        text: String,
+        x: f32,
+        y: f32,
+        size: f32,
+    }
+    let Some(page) = kid(root, "defaults").and_then(|d| kid(d, "page-layout")) else { return vec![] };
+    let (Some(w), Some(h)) = (num::<f32>(page, "page-width"), num::<f32>(page, "page-height")) else { return vec![] };
+    let mut all: Vec<T> = vec![];
+    for c in root.children().filter(|c| c.has_tag_name("credit") && c.attribute("page").unwrap_or("1") == "1" && kid(*c, "credit-type").is_none()) {
+        let words: Vec<Node> = c.children().filter(|w| w.has_tag_name("credit-words")).collect();
+        let text = words.iter().filter_map(|w| w.text()).collect::<Vec<_>>().concat().trim().to_string();
+        let at = |k: &str| words.iter().find_map(|w| w.attribute(k)).and_then(|v| v.parse::<f32>().ok());
+        // Numbers alone are page numbers.
+        if let (Some(x), Some(y), true) = (at("default-x"), at("default-y"), text.chars().any(char::is_alphabetic)) {
+            let size = words.iter().filter_map(|w| w.attribute("font-size")?.parse::<f32>().ok()).fold(0.0, f32::max);
+            all.push(T { text, x: x / w, y: y / h, size });
+        }
+    }
+    // From the top of the page down.
+    all.sort_by(|a, b| b.y.total_cmp(&a.y));
+    let middle = |t: &T| t.y > 0.7 && (t.x - 0.5).abs() < 0.12;
+    if s.meta.title.is_empty() || s.meta.title == "Imported score" {
+        let big = all.iter().filter(|t| middle(t)).map(|t| t.size).fold(0.0, f32::max);
+        if let Some(i) = all.iter().position(|t| middle(t) && t.size == big) {
+            let t = all.remove(i).text;
+            let (mut first, mut rest) = t.split_once('\n').unwrap_or((&t, ""));
+            let all_of_it = rest.split_whitespace().collect::<Vec<_>>().join(" ");
+            if is_composer(first) && !all_of_it.is_empty() {
+                // The composer above the name of the piece, as on many title pages.
+                if s.meta.composer.is_empty() {
+                    s.meta.composer = first.trim().into();
+                }
+                (first, rest) = (&all_of_it, "");
+            }
+            s.meta.title = first.trim().into();
+            if s.meta.subtitle.is_empty() {
+                s.meta.subtitle = rest.split_whitespace().collect::<Vec<_>>().join(" ");
+            }
+            if s.meta.subtitle.is_empty() {
+                if let Some(j) = (i..all.len()).find(|&j| middle(&all[j])) {
+                    s.meta.subtitle = all.remove(j).text.split_whitespace().collect::<Vec<_>>().join(" ");
+                }
+            }
+        }
+    }
+    if s.meta.composer.is_empty() {
+        if let Some(i) = all.iter().position(|t| t.y > 0.7 && t.x > 0.7) {
+            s.meta.composer = all.remove(i).text.split_whitespace().collect::<Vec<_>>().join(" ");
+        }
+    }
+    if s.meta.copyright.is_empty() {
+        let own = |t: &T| t.y < 0.3 && (t.text.contains('©') || t.text.to_lowercase().contains("copyright") || t.text.to_lowercase().contains("(c)"));
+        if let Some(i) = all.iter().position(own) {
+            s.meta.copyright = all.remove(i).text;
+        }
+    }
+    all.into_iter().map(|t| t.text.split_whitespace().collect::<Vec<_>>().join(" ")).collect()
 }
 
 /// The clef, and whether VillaWolf has exactly that one.
@@ -925,6 +1043,7 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
     let (mut div, mut ts) = (1i64, TimeSig::new(4, 4));
     let mut open: HashMap<(String, String), Span> = HashMap::new();
     let mut shift = (-(ins.trans.0 as i32), -(ins.trans.1 as i32));
+    let lines = verse_lines(part);
     for (b, meas) in part.children().filter(|c| c.has_tag_name("measure")).enumerate() {
         let mut pos: Tick = 0;
         let mut far: Tick = 0;
@@ -1212,14 +1331,18 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
                             continue;
                         }
                         // The verse is a number, or a name that ends in one.
-                        let no = l.attribute("number").unwrap_or("1");
-                        let no = no[no.rfind(|c: char| !c.is_ascii_digit()).map_or(0, |i| i + no[i..].chars().next().map_or(1, |c| c.len_utf8()))..].parse::<u8>().unwrap_or(1).max(1);
+                        let no = verse_no(l);
+                        let no = lines.get(&no).copied().unwrap_or(no);
+                        if figures(l) {
+                            *said.entry("Figured bass written with a special font was left out").or_default() += 1;
+                            continue;
+                        }
                         if no > 4 {
                             *said.entry("Verses after the fourth were left out").or_default() += 1;
                             continue;
                         }
                         let syl = l.children().filter(|c| c.has_tag_name("syllabic")).last().and_then(|c| c.text()).map(|t| t.trim());
-                        e.lyrics.push(Lyric { text: t, hyphen: matches!(syl, Some("begin" | "middle")), verse: no - 1 });
+                        e.lyrics.push(Lyric { text: t, hyphen: matches!(syl, Some("begin" | "middle")), verse: no as u8 - 1 });
                     }
                     let mut tup_end = false;
                     let v_ix = voice.parse::<usize>().map_or(0, |v| (v.max(1) - 1) % 4) as u8;

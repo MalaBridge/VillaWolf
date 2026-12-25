@@ -506,6 +506,47 @@ mod tests {
         assert!(read(" or so)").bars[0].tempos.iter().all(|t| !t.show_bpm));
     }
     #[test]
+    fn words_typed_on_the_page_become_the_title_and_names() {
+        let c = |x: i32, y: i32, size: i32, t: &str| format!("<credit page=\"1\"><credit-words default-x=\"{x}\" default-y=\"{y}\" font-size=\"{size}\">{t}</credit-words></credit>");
+        let page = "<defaults><scaling><millimeters>7</millimeters><tenths>40</tenths></scaling><page-layout><page-height>1600</page-height><page-width>1200</page-width></page-layout></defaults>";
+        let read = |typed: String| {
+            let x = wrap(&part("Flute", ""), &format!("{page}{typed}"), &format!("<part id=\"P1\"><measure number=\"1\">{HEAD}{}</measure></part>", eighth("E", 5, "").repeat(8)));
+            musicxml::import(x.as_bytes()).unwrap()
+        };
+        let all = [c(1100, 1550, 11, "1"), c(600, 1450, 14, "Aria"), c(600, 1520, 24, "Ich habe genug"), c(1100, 1400, 12, "J. S. Bach"), c(100, 1400, 12, "Oboe"), c(100, 60, 9, "© 1999 Someone")].concat();
+        let (s, notes) = read(all.clone());
+        let m = &s.meta;
+        assert_eq!((&*m.title, &*m.subtitle, &*m.composer, &*m.copyright), ("Ich habe genug", "Aria", "J. S. Bach", "© 1999 Someone"));
+        // Nothing is dropped in silence, and page numbers aren't worth a word.
+        assert!(notes.iter().any(|l| l.contains("“Oboe”") && !l.contains("“1”")), "{notes:?}");
+        // A title the file names itself wins.
+        let (s, _) = read(format!("<credit page=\"1\"><credit-type>title</credit-type><credit-words>Named</credit-words></credit>{all}"));
+        assert_eq!(s.meta.title, "Named");
+        // Both on one text block.
+        let (s, _) = read(c(600, 1520, 24, "Cantata 82\nIch habe genug"));
+        assert_eq!((&*s.meta.title, &*s.meta.subtitle), ("Cantata 82", "Ich habe genug"));
+        // The composer on the top line.
+        let (s, _) = read(c(600, 1520, 24, "Johann Sebastian Bach\n\nCantata\n\nIch habe genug"));
+        assert_eq!((&*s.meta.title, &*s.meta.composer), ("Cantata Ich habe genug", "Johann Sebastian Bach"));
+    }
+    #[test]
+    fn later_movements_keep_their_words() {
+        let bar = |n: i32, head: &str, v: &[(i32, &str)]| {
+            let l: String = v.iter().map(|(k, f)| format!("<lyric number=\"{k}\"><text font-family=\"{f}\">v{k}</text></lyric>")).collect();
+            format!("<measure number=\"{n}\">{head}{}</measure>", eighth("E", 5, &l).repeat(8))
+        };
+        let t = "Times";
+        let bars = [bar(1, HEAD, &[(1, t), (2, t)]), bar(2, "", &[(6, t), (7, t), (40, "Eisenach-l, text")]), bar(3, "", &[(1, t), (2, t), (3, t), (4, t), (9, t)])].concat();
+        let (s, notes) = musicxml::import(wrap(&part("Flute", ""), "", &format!("<part id=\"P1\">{bars}</part>")).as_bytes()).unwrap();
+        let words = |b: usize| s.cell(0, b).voices[0][0].lyrics.iter().map(|l| (l.verse, l.text.clone())).collect::<Vec<_>>();
+        // Lines 1 and 2 also have words later on, so 6 and 7 go below them.
+        assert_eq!(words(0), [(0, "v1".into()), (1, "v2".into())]);
+        assert_eq!(words(1), [(2, "v6".into()), (3, "v7".into())]);
+        // A real fifth verse still has no line, and that is said.
+        assert_eq!(words(2).len(), 4);
+        assert!(notes.iter().any(|l| l.contains("Verses after the fourth")) && notes.iter().any(|l| l.contains("Figured bass")), "{notes:?}");
+    }
+    #[test]
     fn what_cannot_be_shown_is_said() {
         let at = HEAD.replace("<sign>G</sign><line>2</line>", "<sign>G</sign><line>1</line>");
         let n = eighth("E", 5, "<notehead>square</notehead><notations><non-arpeggiate type=\"bottom\"/></notations><lyric number=\"part1verse2\"><text>a</text><elision>_</elision><text>o</text></lyric>").repeat(8);
