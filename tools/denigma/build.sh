@@ -13,6 +13,8 @@ if [ "$(git rev-parse -q --verify HEAD || true)" != "$want" ]; then
     git checkout -q --detach FETCH_HEAD
 fi
 cmake -G Ninja -S . -B "$work/build" -DCMAKE_BUILD_TYPE=Release -DDENIGMA_CXX_STANDARD=20 -Ddenigma_BUILD_TESTING=OFF
+# The libraries turn every compiler warning into an error, and each gcc version warns about different things.
+sed -i 's/ -Werror//g' "$work/build/build.ninja"
 cmake --build "$work/build" --target denigma
 cp "$work/build/build/Release/denigma" "$top/target/release/denigma"
 "$top/target/release/denigma" --about > "$top/target/release/denigma-licenses.txt"
