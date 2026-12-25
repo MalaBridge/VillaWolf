@@ -48,6 +48,8 @@ impl Practice {
     /// Another score has other bars.
     pub fn new_score(&mut self) {
         (self.ab, self.taps) = (None, None);
+        // Its recording is opened when the panel is shown.
+        (self.track, self.from, self.loading, self.problem) = (None, None, None, None);
         self.link.clear();
     }
 }
@@ -478,6 +480,30 @@ mod tests {
         assert_eq!(a.count_in(at).iter().map(|c| ((c.0 * 100.0).round() as i32, c.1)).collect::<Vec<_>>(), [(300, true), (200, false), (100, false)]);
         // From the second beat the count begins there too.
         assert_eq!(a.count_in(a.perf.time_of(1, Q)).iter().map(|c| c.1).collect::<Vec<_>>(), [false, false, true]);
+    }
+    #[test]
+    fn the_panel_fits_and_another_score_drops_the_recording() {
+        let mut a = App::new(Prefs::default(), true);
+        a.open_score(crate::staffdraw::fretdraw::tests::study("electric-guitar"), None, true);
+        a.edit("r", |s| s.recording = Recording { path: "x.wav".into(), link: "https://youtu.be/abc".into(), marks: (0..5).map(|i| (i, i as f64 * 2.0)).collect() });
+        a.practice.track = Some(Arc::new(Track { samples: vec![[0, 0]; 48000], rate: 48000.0 }));
+        a.practice.from = Some("x.wav".into());
+        (a.practice.train, a.practice.count_bars) = (true, 1);
+        for tapping in [false, true] {
+            a.practice.taps = tapping.then(|| (1, vec![2.0]));
+            let ctx = Context::default();
+            crate::look::install_fonts(&ctx);
+            let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(190.0, 1500.0))), ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    super::show(ui, &mut a, &Theme::NIGHT);
+                    assert!(ui.min_rect().width() <= 191.0, "{} wide", ui.min_rect().width());
+                });
+            });
+        }
+        assert!(a.practice.track.is_some());
+        a.open_score(crate::sample::sample(), None, true);
+        assert!(a.practice.track.is_none() && a.s().recording == Recording::default());
     }
     #[test]
     fn a_passage_is_kept_when_something_else_is_selected() {

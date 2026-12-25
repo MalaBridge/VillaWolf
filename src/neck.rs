@@ -220,7 +220,7 @@ pub fn show(ui: &mut Ui, app: &mut App, t: &Theme) {
 fn board(ui: &mut Ui, t: &Theme, open: &[u8], dots: &[Dot], now: &[(u8, i32, i32)], focus: i32) -> Option<(u8, i32)> {
     let w = ui.available_width() - 2.0;
     let n = open.len().max(2);
-    let flat = w > 420.0;
+    let flat = w > 330.0;
     let (gap, frets) = if flat { (24.0, ((w - 60.0) / 38.0).clamp(12.0, 24.0) as i32) } else { (((w - 40.0) / (n - 1) as f32).min(30.0), 12) };
     // Upright there is room for twelve frets; higher places move into view.
     let from = if focus + 3 > frets { (focus - 2).min(24 - frets).max(0) } else { 0 };

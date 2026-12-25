@@ -47,5 +47,5 @@ licence and those of the libraries inside it are in `denigma-licenses.txt`. It i
 ## Libraries
 
 eframe/egui, tiny-skia, resvg, ttf-parser, serde, serde_json, roxmltree, zip, midly, pdf-writer,
-miniz_oxide, rfd, cpal and midir. All are open source; `cargo tree --format "{p} {l}"` lists every
+miniz_oxide, rfd, cpal, midir and symphonia (MPL 2.0, unchanged). All are open source; `cargo tree --format "{p} {l}"` lists every
 version with its license.

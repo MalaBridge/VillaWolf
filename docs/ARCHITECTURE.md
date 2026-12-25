@@ -14,6 +14,9 @@ printed page use the same list, so they agree.
 | `guitar`, `check`, `sample` | chord shapes; score checks; sample score and templates |
 | `app`, `act`, `commands` | open score, undo and selection; what each command does; the command list |
 | `keypad` | the six pages, tied to the places of the number pad; `vendor/egui-winit` tells that pad from the top row |
+| `fretpad`, `fretcmd`, `fretdraw`, `handdraw` | the fretted instruments panel; its commands; techniques and tablature signs; fingerings |
+| `neck`, `scales`, `fingering` | the fretboard; scales and chord names; suggested fingers and strings |
+| `practice`, `backing`, `tuner` | the practice panel; a recording that follows the score; the tuner |
 | `jazz` | time slashes, kicks over time, stop time, polychords and styles |
 | `place`, `align` | what a passage holds; moving things, bar lines, staves and system ends by hand; resizing and lining up |
 | `filter` | narrowing a selection to one kind of thing, and copying only that |

@@ -27,6 +27,7 @@ A reader refuses a `version` above the one it knows.
 | `setup`, `style` | page set-up and house style of the full score |
 | `parts` | linked parts: `name`, `players`, and their own `setup`. They hold no music, so they can't drift from the score |
 | `concert` | show sounding pitch |
+| `recording` | sound to practise with: `path` (a name alone = beside the score), `link` (a video), `marks` (`[place of the bar in playing order, seconds]`) |
 
 **Instrument:** `key`, `name`, `abbr`, `program` (General MIDI, from 0; 128 = drum kit), `trans`, `lo`, `hi`.
 
