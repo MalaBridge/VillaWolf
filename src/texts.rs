@@ -157,6 +157,7 @@ impl Score {
             Elem::Tempo { .. } => Tempo,
             Elem::Rehearsal { .. } => Rehearsal,
             Elem::Change { .. } => Changes,
+            Elem::Tuning { .. } => Technique,
             Elem::Jump { bar, ix } => match self.bars.get(bar)?.jumps.get(ix)? {
                 Jump::Segno | Jump::Coda => return None,
                 _ => Jumps,

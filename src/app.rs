@@ -258,6 +258,7 @@ pub enum Dialog {
     Prefs,
     Help,
     Transpose,
+    Tuning,
     Tuplet,
     Time,
     Key,
@@ -725,6 +726,7 @@ impl App {
             }),
             Elem::Number { bar } => bar < nb,
             Elem::Change { staff, bar } => staff < ns && bar < nb,
+            Elem::Tuning { staff } => staff < ns,
             Elem::Meta(_) => true,
         };
         match &mut self.sel {
@@ -928,6 +930,7 @@ impl App {
                     format!("{name}, {}, {}", s.player_of(staff).instr.name, place(bar, s.find_event(staff, bar, voice, ev).map_or(0, |e| e.0)))
                 }
                 Elem::Number { bar } => format!("Bar number {}", num(bar)),
+                Elem::Tuning { staff } => format!("Tuning of {}", s.player_of(staff).instr.name),
                 Elem::Change { staff, bar } => format!("Change to {}, bar {}", s.instr_at(staff, bar).name, num(bar)),
                 Elem::Meta(i) => ["Title", "Subtitle", "Composer", "Lyricist", "Copyright"][i as usize].into(),
             },
@@ -1004,7 +1007,7 @@ impl App {
         }
         if let Sel::Items(v) = &self.sel {
             // Marks and lines move under the arrows, as they do with the mouse.
-            if !v.is_empty() && v.iter().all(|e| matches!(e, Elem::Mark { .. } | Elem::Span { .. } | Elem::Tempo { .. } | Elem::Rehearsal { .. } | Elem::Jump { .. } | Elem::Extra { .. } | Elem::Number { .. } | Elem::Change { .. } | Elem::Name { .. } | Elem::Meta(_))) {
+            if !v.is_empty() && v.iter().all(|e| matches!(e, Elem::Mark { .. } | Elem::Span { .. } | Elem::Tempo { .. } | Elem::Rehearsal { .. } | Elem::Jump { .. } | Elem::Extra { .. } | Elem::Number { .. } | Elem::Change { .. } | Elem::Tuning { .. } | Elem::Name { .. } | Elem::Meta(_))) {
                 let by = if far { 2.0 } else { 0.5 };
                 return self.shift_items(if right { by } else { -by }, 0.0);
             }

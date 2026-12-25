@@ -188,7 +188,7 @@ fn bar_out(s: &Score, staves: &[usize], b: usize, first: bool, lines: &HashMap<I
         a += &format!("<divisions>{DIV}</divisions>");
     }
     let main = staves[0];
-    let shift = |s: &Score, b: usize| if s.staves[main].kind == StaffKind::Standard { Score::written_shift(s.instr_at(main, b), s.key_at(b)) } else { (0, 0, s.key_at(b)) };
+    let shift = |s: &Score, b: usize| if s.staves[main].kind == StaffKind::Standard { Score::written_shift(&s.read_as(main, s.instr_at(main, b)), s.key_at(b)) } else { (0, 0, s.key_at(b)) };
     let changed = staves.iter().any(|&i| s.cell(i, b).instr.is_some());
     if b == 0 || bar.key.is_some() || changed {
         a += &format!("<key><fifths>{}</fifths></key>", shift(s, b).2);
@@ -215,6 +215,9 @@ fn bar_out(s: &Score, staves: &[usize], b: usize, first: bool, lines: &HashMap<I
                 for (n, t) in st.tuning.iter().rev().enumerate() {
                     let p = Pitch::from_midi(*t as i32, 0);
                     a += &format!("<staff-tuning line=\"{}\"><tuning-step>{}</tuning-step>{}<tuning-octave>{}</tuning-octave></staff-tuning>", n + 1, STEP_NAMES[p.step as usize], if p.alter != 0 { format!("<tuning-alter>{}</tuning-alter>", p.alter) } else { String::new() }, p.octave);
+                }
+                if st.capo > 0 {
+                    a += &format!("<capo>{}</capo>", st.capo);
                 }
                 a += "</staff-details>";
             } else if st.lines != 5 {
@@ -436,7 +439,7 @@ fn note_out(s: &Score, lines: &HashMap<Id, u8>, staff: usize, k: usize, bar: usi
     let st = &s.staves[staff];
     let sid = s.staves[s.source(staff)].id;
     let ins = s.instr_at(staff, bar);
-    let (d, c, _) = if st.kind == StaffKind::Percussion { (0, 0, 0) } else { Score::written_shift(ins, s.key_at(bar)) };
+    let (d, c, _) = if st.kind == StaffKind::Percussion { (0, 0, 0) } else { Score::written_shift(&s.read_as(staff, ins), s.key_at(bar)) };
     let voice = k * 4 + v + 1;
     let pitch = |n: &Note| {
         if st.kind == StaffKind::Percussion {
@@ -480,7 +483,7 @@ fn note_out(s: &Score, lines: &HashMap<Id, u8>, staff: usize, k: usize, bar: usi
         *o += &format!("<note{}><rest/><duration>{dur}</duration>{}<staff>{}</staff>{n}</note>\n", if e.hidden { " print-object=\"no\"" } else { "" }, tail.replace("@ACC@", ""), k + 1);
         return;
     }
-    let frets = if st.kind == StaffKind::Tab { tab_frets(&e.notes, &st.tuning) } else { vec![] };
+    let frets = if st.kind == StaffKind::Tab { tab_frets(&e.notes, &st.open()) } else { vec![] };
     let ink = e.color.map_or(String::new(), |c| format!(" color=\"#{:02X}{:02X}{:02X}\"", c[0], c[1], c[2]));
     for (j, n) in e.notes.iter().enumerate() {
         let from = into.contains(&n.pitch.midi());
@@ -1012,6 +1015,11 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
         ins.program = p;
     }
     ins.trans = trans;
+    // With a capo the file's transposition holds the capo too; the staff brings it back.
+    let capo = first.into_iter().flat_map(|a| a.children()).filter(|c| c.has_tag_name("staff-details")).find_map(|d| num::<i32>(d, "capo")).unwrap_or(0).min(12);
+    if capo > 0 && (trans.1 as i32 - capo) % 12 == 0 {
+        ins.trans = (trans.0 - crate::tunings::steps(capo) as i8, trans.1 - capo as i8);
+    }
     let vol = midi.and_then(|m| num::<f32>(m, "volume")).map_or(1.0, |v| (v / 78.0).clamp(0.0, 1.25));
     let pan = midi.and_then(|m| num::<f32>(m, "pan")).map_or(0.0, |v| (v / 90.0).clamp(-1.0, 1.0));
     s.players.push(Player { id: pid, instr: ins.clone(), family: def.family.into(), volume: if vol == 0.0 { 1.0 } else { vol }, pan, mute: false, solo: false });
@@ -1021,6 +1029,7 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
         let det = first.into_iter().flat_map(|a| a.children()).find(|c| c.has_tag_name("staff-details") && c.attribute("number").unwrap_or("1") == (k + 1).to_string());
         let lines = det.and_then(|d| num::<u8>(d, "staff-lines"));
         let mut tuning: Vec<u8> = vec![];
+        let capo = det.and_then(|d| num::<u8>(d, "capo")).unwrap_or(0).min(12);
         if clefs[k] == Clef::Tab {
             for t in det.into_iter().flat_map(|d| d.children().filter(|c| c.has_tag_name("staff-tuning"))) {
                 let step = txt(t, "tuning-step").and_then(|x| STEP_NAMES.iter().position(|n| *n == x)).unwrap_or(0) as i8;
@@ -1038,7 +1047,7 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
             _ => StaffKind::Standard,
         };
         let lines = if kind == StaffKind::Tab { tuning.len() as u8 } else { lines.unwrap_or(5).clamp(1, 5) };
-        s.staves.push(Staff { id: sids[k], player: pid, kind, lines, clef: clefs[k], tuning, mirror: None, size: 1.0, ossia: None, hidden: false, extra_gap: 0.0, cells: vec![Arc::new(Cell::default()); s.bars.len()] });
+        s.staves.push(Staff { id: sids[k], player: pid, kind, lines, clef: clefs[k], tuning, cents: vec![], capo, tune_text: Default::default(), mirror: None, size: 1.0, ossia: None, hidden: false, extra_gap: 0.0, cells: vec![Arc::new(Cell::default()); s.bars.len()] });
     }
     // Players who change instrument name each one in the part list.
     let doubles: HashMap<&str, &str> = sp.into_iter().flat_map(|x| x.children()).filter(|c| c.has_tag_name("score-instrument")).filter_map(|c| Some((c.attribute("id")?, txt(c, "instrument-name").unwrap_or("")))).collect();
@@ -1046,7 +1055,7 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
     let mut playing: Vec<Option<&str>> = vec![sp.and_then(|x| kid(x, "score-instrument")).and_then(|x| x.attribute("id")); nst];
     let (mut div, mut ts) = (1i64, TimeSig::new(4, 4));
     let mut open: HashMap<(String, String), Span> = HashMap::new();
-    let mut shift = (-(ins.trans.0 as i32), -(ins.trans.1 as i32));
+    let mut shift = (-(trans.0 as i32), -(trans.1 as i32));
     let lines = verse_lines(part);
     for (b, meas) in part.children().filter(|c| c.has_tag_name("measure")).enumerate() {
         let mut pos: Tick = 0;
@@ -1520,7 +1529,7 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
                     for v in 0..4 {
                         for (q, e) in tab.voices[v].iter().enumerate() {
                             for (j, n) in e.notes.iter().enumerate() {
-                                let auto = tab_frets(&e.notes.iter().map(|n| Note { string: None, ..n.clone() }).collect::<Vec<_>>(), &s.staves[base + k].tuning);
+                                let auto = tab_frets(&e.notes.iter().map(|n| Note { string: None, ..n.clone() }).collect::<Vec<_>>(), &s.staves[base + k].open());
                                 let chosen = n.string.filter(|x| !auto.iter().any(|a| a.0 == j && a.1 == *x));
                                 if chosen.is_some() || n.bend > 0 || n.slide {
                                     if let Some(t) = s.cell_mut(base + k - 1, b).voices[v].get_mut(q).and_then(|e| e.notes.get_mut(j)) {

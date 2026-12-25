@@ -6,6 +6,7 @@ use crate::draw::*;
 use crate::engrave::*;
 use crate::model::*;
 use crate::texts::*;
+use crate::tunings::Piece;
 use std::collections::BTreeMap;
 
 pub struct Buf {
@@ -539,7 +540,7 @@ pub fn staff(s: &Score, v: &View, sys: &Sys, ix: usize, an: &[StaffBar], is_top:
             ps.push(P { c, bar: b, x, w, top, bot, stem: None, grip: c.ev.id });
         }
     }
-    let tuning = &st.tuning;
+    let tuning = &st.open();
     if tab {
         tab_notes(&mut d, ix, &ps, tuning, linked);
     } else {
@@ -1421,6 +1422,35 @@ fn rows(d: &mut D, ix: usize, bars: &[&SysBar], ps: &[P], mine: &[&Span], ends: 
             let x = x + m.dx * sp;
             let y = d.above(x, x + text_width(f, t, size), 0.6, 1.0) + m.dy * sp;
             d.text(f, t, size, x, y, Some(el(*b, m)));
+        }
+    }
+    // How a fretted instrument is tuned, over its first staff.
+    let st = &s.staves[ix];
+    if let Some(first) = bars.first().filter(|b| b.bar == 0 && s.staves[..ix].iter().all(|q| q.hidden || q.player != st.player)) {
+        if let Some(line) = s.tab_of(ix).map(|t| s.tuning_line(t)).filter(|l| !l.is_empty()) {
+            let set = s.style.plain_set(Kind::Technique);
+            let (f, size, k) = (set.font, set.size * sp, 0.85);
+            let ring = |n: u8| char::from_u32(0xE833 + n.min(9) as u32).unwrap();
+            let wide = |p: &Piece| match p {
+                Piece::Word(w) => text_width(f, w, size),
+                Piece::Circle(n) => glyph(Font::Music, ring(*n)).adv * 4.0 * sp * k,
+            };
+            let e = Some(Elem::Tuning { staff: ix });
+            let by = moved(&s.meta.moved, &format!("tuning{}", st.id));
+            let x0 = first.start;
+            let y = d.above(x0, x0 + line.iter().map(wide).sum::<f32>(), 0.9, 1.6) + by[1] * sp;
+            let mut x = x0 + by[0] * sp;
+            for p in &line {
+                match p {
+                    Piece::Word(w) => d.text(f, w, size, x, y, e),
+                    Piece::Circle(n) => {
+                        let bb = glyph(Font::Music, ring(*n)).bb;
+                        // Centred on the small letters beside it.
+                        d.g(ring(*n), x, y - 0.35 * size - (bb[1] + bb[3]) * 2.0 * sp * k, k, e)
+                    }
+                };
+                x += wide(p);
+            }
         }
     }
     let gr: Vec<_> = marks.iter().filter(|m| matches!(m.2.kind, MarkKind::Frets(_))).collect();

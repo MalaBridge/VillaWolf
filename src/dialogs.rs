@@ -212,6 +212,7 @@ pub fn show(ctx: &Context, app: &mut App, f: &mut Form, t: &Theme) {
         Dialog::Prefs => ("Preferences", 640.0),
         Dialog::Help => ("Help", 760.0),
         Dialog::Transpose => ("Transpose", 420.0),
+        Dialog::Tuning => ("Tuning and capo", 430.0),
         Dialog::Tuplet => ("Other tuplet", 360.0),
         Dialog::Time => ("Time signature", 440.0),
         Dialog::Key => ("Key signature", 440.0),
@@ -261,6 +262,10 @@ pub fn show(ctx: &Context, app: &mut App, f: &mut Form, t: &Theme) {
             Dialog::Prefs => prefs(ui, app, f, t),
             Dialog::Help => help(ui, app, f, t),
             Dialog::Transpose => transpose(ui, app, f, t),
+            Dialog::Tuning => {
+                crate::tunings::window(ui, app, t);
+                false
+            }
             Dialog::Tuplet => {
                 ui.horizontal(|ui| {
                     number(ui, "Notes", &mut f.n, 2.0..=64.0, 0.08, "");

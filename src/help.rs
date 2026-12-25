@@ -98,6 +98,7 @@ pub const STATUS: &[(&str, &str, &str)] = &[
     ("Works", "Linked parts", "Parts follow the score and have their own page set-up and breaks. Extraction to a separate score."),
     ("Works", "Players", "Sixty-eight instruments with transposition and ranges, instrument changes, ossia staves, hiding empty staves."),
     ("Works", "Guitar tablature", "Linked or on its own, string choice, bends, slides, palm mute, let ring."),
+    ("Works", "Tunings and capo", "Ready-made and own tunings from three to ten strings, fine tuning in cents that is also heard, capo, and the line over the first staff. Changing them keeps the notes or keeps the frets."),
     ("Works", "Shortcuts", "The Sibelius keys for everything VillaWolf can do, and a window to change them. Not here, because the feature isn't: moving the playback line with Y and the brackets, real-time recording, colouring notes, and Space or Tab on the ends of lines."),
     ("Works", "Filters", "Select a passage and keep only one kind of thing in it, such as lyrics, dynamics or the top note of each chord, then copy, cut or delete just that. Comments, page numbers and instrument changes can't be filtered."),
     ("Works", "Project files", "Documented plain-text format, safe saving, recovery copies, fifteen backups per score."),

@@ -30,7 +30,8 @@ A reader refuses a `version` above the one it knows.
 
 **Instrument:** `key`, `name`, `abbr`, `program` (General MIDI, from 0; 128 = drum kit), `trans`, `lo`, `hi`.
 
-**Staff:** `player`, `kind` (`Standard`, `Percussion`, `Tab`), `lines`, `clef`, `tuning` (highest string first),
+**Staff:** `player`, `kind` (`Standard`, `Percussion`, `Tab`), `lines`, `clef`, `tuning` (highest string first), `cents`
+(fine tuning of each string), `capo` (its fret; not counted in `tuning`), `tune_text` (`Auto`, `Changed`, `All`, `Hidden`),
 `mirror` (id of the staff a linked tablature shows), `size`, `ossia` (first bar, end bar), `hidden`, `extra_gap`.
 
 **Cell** (one staff, one bar): `voices` (four lists of events), `marks`, `clefs`, and `instr` when the player changes

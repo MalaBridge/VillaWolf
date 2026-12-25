@@ -101,6 +101,16 @@ fn freq(key: u8) -> f32 {
     440.0 * 2f32.powf((key as f32 - 69.0) / 12.0)
 }
 
+/// Half steps at a moment, straight from point to point.
+fn bend_at(c: &[(f32, f32)], t: f32) -> f32 {
+    let i = c.partition_point(|p| p.0 <= t);
+    match (i.checked_sub(1).map(|i| c[i]), c.get(i)) {
+        (Some(a), Some(b)) => a.1 + (b.1 - a.1) * (t - a.0) / (b.0 - a.0).max(1.0),
+        (Some(a), None) => a.1,
+        (None, b) => b.map_or(0.0, |b| b.1),
+    }
+}
+
 struct Voice {
     kind: Kind,
     player: usize,
@@ -124,6 +134,13 @@ struct Voice {
     lp: f32,
     bright: f32,
     seed: u32,
+    /// (sample, half steps) it is bent by, and the speed that makes just now.
+    curve: Vec<(f32, f32)>,
+    bent: f32,
+    /// A plucked string runs a little faster or slower than one step a sample, so that it is in tune.
+    tune: f32,
+    frac: f32,
+    was: f32,
 }
 impl Voice {
     fn new(h: &Hit, tabs: &Tables, rate: f32, seed: u32) -> Voice {
@@ -152,6 +169,11 @@ impl Voice {
             // Louder notes are brighter, higher notes keep their top.
             bright: ((0.06 + h.vel * 0.5) * (0.6 + f / 900.0)).clamp(0.05, 1.0),
             seed: seed.wrapping_mul(2654435761).wrapping_add(h.key as u32) | 1,
+            curve: h.curve.iter().map(|c| (c.0 * h.dur as f32 * rate, c.1)).collect(),
+            bent: 1.0,
+            tune: 1.0,
+            frac: 0.0,
+            was: 0.0,
         };
         match p.kind {
             Kind::Hold => v.tab = Some(tabs.get(&(h.program, h.key)).cloned().unwrap_or_else(|| table(h.program, h.key, rate))),
@@ -170,6 +192,8 @@ impl Voice {
             }
             Kind::Pluck => {
                 let n = ((1.0 / v.f) as usize).max(2);
+                // Averaging a sample with the next one makes the loop half a sample shorter.
+                v.tune = (n as f32 - 0.5) * v.f;
                 let mut last = 0.0;
                 v.line = (0..n)
                     .map(|_| {
@@ -207,6 +231,9 @@ impl Voice {
         } else {
             self.env = (self.env + self.attack).min(1.0);
         }
+        if !self.curve.is_empty() && t % 32 == 0 {
+            self.bent = 2f32.powf(bend_at(&self.curve, t as f32) / 12.0);
+        }
         let x = match self.kind {
             Kind::Hold => {
                 let tab = self.tab.as_ref().unwrap().clone();
@@ -216,7 +243,7 @@ impl Voice {
                 let mut sum = 0.0;
                 for i in 0..self.crowd {
                     let det = 1.0 + (i as f32 - (self.crowd - 1) as f32 / 2.0) * 0.0035;
-                    self.phase[i] = (self.phase[i] + self.f * vib * det).fract();
+                    self.phase[i] = (self.phase[i] + self.f * vib * det * self.bent).fract();
                     let q = self.phase[i] * TABLE as f32;
                     let k = q as usize;
                     let r = q - k as f32;
@@ -229,7 +256,7 @@ impl Voice {
             Kind::Strike => {
                 let mut sum = 0.0;
                 for p in &mut self.parts {
-                    p.0 = (p.0 + p.1).fract();
+                    p.0 = (p.0 + p.1 * self.bent).fract();
                     sum += (p.0 * TAU).sin() * p.2;
                     p.2 *= p.3;
                 }
@@ -240,14 +267,19 @@ impl Voice {
             }
             _ => {
                 let n = self.line.len();
-                let a = self.line[self.pos];
-                let b = self.line[(self.pos + 1) % n];
-                self.line[self.pos] = (a + b) * 0.5 * self.damp;
-                self.pos = (self.pos + 1) % n;
+                self.frac += self.tune * self.bent;
+                while self.frac >= 1.0 {
+                    self.frac -= 1.0;
+                    let a = self.line[self.pos];
+                    let b = self.line[(self.pos + 1) % n];
+                    self.was = a;
+                    self.line[self.pos] = (a + b) * 0.5 * self.damp;
+                    self.pos = (self.pos + 1) % n;
+                }
                 if t % 4096 == 4095 && self.line.iter().all(|x| x.abs() < 0.0006) {
                     return None;
                 }
-                a * 1.6
+                (self.was + (self.line[self.pos] - self.was) * self.frac) * 1.6
             }
         };
         Some(x * self.env * self.gain)
@@ -401,7 +433,7 @@ impl Engine {
                 }
                 while let Some(c) = self.perf.clicks.get(self.next_click).filter(|c| c.0 <= self.at) {
                     if self.metro {
-                        let h = Hit { at: 0.0, dur: 0.03, tick: 0, ticks: 0, key: 37, vel: if c.1 { 1.0 } else { 0.55 }, player: usize::MAX, program: 128 };
+                        let h = Hit { at: 0.0, dur: 0.03, tick: 0, ticks: 0, key: 37, vel: if c.1 { 1.0 } else { 0.55 }, player: usize::MAX, program: 128, curve: vec![] };
                         self.voices.push(Voice::new(&h, &self.tabs, self.rate, 3));
                     }
                     self.next_click += 1;
@@ -614,4 +646,33 @@ fn runner(rate: f32, rx: Receiver<Msg>, at: Arc<AtomicU64>, on: Arc<AtomicBool>)
 #[allow(dead_code)]
 fn unused() -> (Sender<Msg>, Receiver<Msg>) {
     channel()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The pitch of a voice: how far apart its waves lie, measured over many of them.
+    fn heard(program: u8, key: u8, curve: Vec<(f32, f32)>) -> f32 {
+        let rate = 48000.0;
+        let mut tabs = Tables::new();
+        let h = Hit { at: 0.0, dur: 1.0, tick: 0, ticks: 0, key, vel: 0.8, player: 0, program, curve };
+        tables(&Performance { hits: vec![h.clone()], ..Default::default() }, rate, &mut tabs);
+        let mut v = Voice::new(&h, &tabs, rate, 7);
+        let x: Vec<f32> = (0..24000).map(|_| v.next(rate).unwrap_or(0.0)).skip(6000).collect();
+        let same = |lag: usize| x[..8000].iter().zip(&x[lag..]).map(|(a, b)| a * b).sum::<f32>();
+        let guess = rate / freq(key);
+        let n = 10.0;
+        let best = ((guess * n * 0.96) as usize..(guess * n * 1.04) as usize).max_by(|a, b| same(*a).total_cmp(&same(*b))).unwrap();
+        12.0 * (guess * n / best as f32).log2()
+    }
+    #[test]
+    fn strings_sound_in_tune_and_bend() {
+        for key in [40, 52, 64, 76] {
+            assert!(heard(25, key, vec![]).abs() < 0.08, "key {key}: {}", heard(25, key, vec![]));
+            let up = heard(25, key, vec![(0.0, 0.5)]);
+            assert!((up - 0.5).abs() < 0.08, "key {key}: a quarter tone up is {up}");
+        }
+        assert!((heard(73, 72, vec![(0.0, -0.5)]) + 0.5).abs() < 0.08);
+    }
 }

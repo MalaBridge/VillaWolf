@@ -148,6 +148,7 @@ const LINE: &[(&str, &str)] = &[
     ("font", include_str!("../assets/icons/lucide/a-large-small.svg")),
     ("gear", include_str!("../assets/icons/lucide/settings.svg")),
     ("guitar", include_str!("../assets/icons/villawolf/guitar.svg")),
+    ("tuning", include_str!("../assets/icons/villawolf/tuning.svg")),
     ("groups", include_str!("../assets/icons/villawolf/groups.svg")),
     ("hear", include_str!("../assets/icons/lucide/volume-2.svg")),
     ("help", include_str!("../assets/icons/lucide/circle-question-mark.svg")),

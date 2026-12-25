@@ -306,6 +306,7 @@ static LIST: &[Command] = &[
     k("gtr.view.both", "Show notation and tab", "Guitar", "Ctrl+Alt+Shift+G", Word("Both"), "Notation + tab", "tablature staves view switch"),
     k("gtr.view.tab", "Show tab only", "Guitar", "Ctrl+Alt+Shift+F", Word("TAB"), "Tab only", "tablature staves view switch"),
     k("gtr.view.notation", "Show notation only", "Guitar", "Ctrl+Alt+Shift+O", Music('\u{E050}'), "Notation only", "standard staves hide tablature view switch"),
+    k("gtr.tuning", "Tuning and capo", "Guitar", "Ctrl+Alt+Shift+U", Line("tuning"), "Tuning", "scordatura strings drop open capo transposition cents"),
     k("gtr.slide", "Slide to the next note", "Guitar", "", Word("sl."), "", ""),
     k("gtr.string.up", "Move to the string above", "Guitar", "Alt+Shift+Up", Line("up"), "String", "tab fret"),
     k("gtr.string.down", "Move to the string below", "Guitar", "Alt+Shift+Down", Line("down"), "String", "tab fret"),
@@ -545,7 +546,7 @@ pub const TABS: &[(&str, &[(&str, &[&str])])] = &[
         "PLAYERS",
         &[
             ("Players", &["players.open", "players.change", "players.ossia", "players.concert"]),
-            ("Guitar shows", &["gtr.view.both", "gtr.view.tab", "gtr.view.notation"]),
+            ("Guitar shows", &["gtr.view.both", "gtr.view.tab", "gtr.view.notation", "gtr.tuning"]),
             ("Linked parts", &["pane.parts", "parts.make", "parts.next", "parts.extract"]),
             ("Arrange", &["arr.explode", "arr.reduce", "arr.double", "arr.halve", "arr.retro", "arr.invert"]),
         ],
@@ -1120,6 +1121,7 @@ impl App {
             "gtr.bend.1" => self.bend(1),
             "gtr.bend.2" => self.bend(2),
             "gtr.slide" => self.note_opt("slide"),
+            "gtr.tuning" => self.dialog = Some(Dialog::Tuning),
             "gtr.view.both" | "gtr.view.tab" | "gtr.view.notation" => match self.fret_player() {
                 Some(p) => self.set_fret_view(p, fret_view_of(id)),
                 _ => self.warn("Select a guitar, bass or ukulele first."),

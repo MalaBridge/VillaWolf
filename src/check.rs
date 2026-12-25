@@ -52,7 +52,7 @@ pub fn check(s: &Score) -> Vec<(String, Elem, bool)> {
                         }
                     }
                     if st.kind == StaffKind::Tab || s.staves.iter().any(|x| x.mirror == Some(st.id) && x.kind == StaffKind::Tab) {
-                        let tuning = s.staves.iter().find(|x| x.kind == StaffKind::Tab && (x.id == st.id || x.mirror == Some(st.id))).unwrap().tuning.clone();
+                        let tuning = s.staves.iter().find(|x| x.kind == StaffKind::Tab && (x.id == st.id || x.mirror == Some(st.id))).unwrap().open();
                         let fr = tab_frets(&e.notes, &tuning);
                         let held: Vec<i32> = fr.iter().map(|f| f.2).filter(|f| *f > 0).collect();
                         let span = held.iter().max().unwrap_or(&0) - held.iter().min().unwrap_or(&0);

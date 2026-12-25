@@ -358,7 +358,7 @@ impl App {
     /// A digit typed with a number on the tablature selected: the note moves to that fret.
     pub fn refret(&mut self, digit: u8) {
         let Some((t, n)) = self.tab_note() else { return };
-        let tuning = self.s().staves[t.0].tuning.clone();
+        let tuning = self.s().staves[t.0].open();
         let Some(e) = self.s().find_event(t.0, t.1, t.2, t.3).map(|e| e.1.clone()) else { return };
         let fr = crate::staffdraw::tab_frets(&e.notes, &tuning);
         let Some(string) = fr.iter().find(|f| f.0 == n).map(|f| f.1) else {
@@ -398,7 +398,7 @@ impl App {
             }
         }
         self.fret_typed = Some((Instant::now(), f));
-        let tuning = self.s().staves[c.staff].tuning.clone();
+        let tuning = self.s().staves[c.staff].open();
         let Some(open) = tuning.get(c.string as usize) else { return };
         let p = Pitch::from_midi((*open + f) as i32, self.s().key_at(c.bar));
         let note = Note { string: Some(c.string), ..Note::new(p) };
@@ -439,7 +439,7 @@ impl App {
         let drums = s.staves[staff].kind == StaffKind::Percussion;
         for n in notes.iter().take(6) {
             let key = if drums { drum_midi(&n.pitch, n.head) } else { n.pitch.midi().clamp(0, 127) as u8 };
-            self.speaker.send(Msg::Tap(crate::perform::Hit { at: 0.0, dur: 0.35, tick: 0, ticks: Q, key, vel: 0.65, player: 0, program }));
+            self.speaker.send(Msg::Tap(crate::perform::Hit { at: 0.0, dur: 0.35, tick: 0, ticks: Q, key, vel: 0.65, player: 0, program, curve: vec![] }));
         }
     }
     fn hear_sel(&mut self) {
@@ -454,7 +454,7 @@ impl App {
             return;
         }
         let Some(c) = self.caret else {
-            self.speaker.send(Msg::Tap(crate::perform::Hit { at: 0.0, dur: 0.3, tick: 0, ticks: Q, key, vel: 0.6, player: 0, program: 0 }));
+            self.speaker.send(Msg::Tap(crate::perform::Hit { at: 0.0, dur: 0.3, tick: 0, ticks: Q, key, vel: 0.6, player: 0, program: 0, curve: vec![] }));
             return;
         };
         let p = Pitch::from_midi(key as i32, self.s().key_at(c.bar));
@@ -1473,6 +1473,7 @@ impl App {
             Elem::Key { .. } => Some(Dialog::Key),
             Elem::Time { .. } => Some(Dialog::Time),
             Elem::Name { .. } => Some(Dialog::Players),
+            Elem::Tuning { .. } => Some(Dialog::Tuning),
             _ => None,
         };
         let typing = match e {
@@ -1616,8 +1617,7 @@ impl App {
     }
     pub fn tuning_for(&self, staff: usize) -> Vec<u8> {
         let s = self.s();
-        let p = s.staves[staff].player;
-        s.staves.iter().find(|x| x.player == p && x.kind == StaffKind::Tab).map(|x| x.tuning.clone()).unwrap_or(GUITAR_TUNING.to_vec())
+        s.tab_of(staff).map_or(GUITAR_TUNING.to_vec(), |t| s.staves[t].open())
     }
 }
 
@@ -1700,6 +1700,11 @@ fn delete_one(s: &mut Score, e: Elem, why: &mut Option<&'static str>, keep: &mut
         Elem::Number { .. } => {
             *why = Some("Bar numbers are switched on and off in the House workspace.");
             return false;
+        }
+        Elem::Tuning { staff } => {
+            if let Some(t) = s.tab_of(staff) {
+                s.staves[t].tune_text = crate::tunings::TuneText::Hidden;
+            }
         }
         Elem::Change { .. } => {
             *why = Some("Use Change instrument to go back to the instrument before.");

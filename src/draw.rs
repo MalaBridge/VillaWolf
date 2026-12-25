@@ -192,6 +192,8 @@ pub enum Elem {
     Number { bar: usize },
     /// The words where a player picks up another instrument.
     Change { staff: usize, bar: usize },
+    /// The line about strings and capo over a fretted instrument.
+    Tuning { staff: usize },
     /// 0 title, 1 subtitle, 2 composer, 3 lyricist, 4 copyright
     Meta(u8),
 }

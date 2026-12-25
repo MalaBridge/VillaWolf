@@ -165,7 +165,7 @@ impl Shell {
             Sel::Items(v) => match v[0] {
                 Elem::Note { staff, .. } | Elem::Rest { staff, .. } if s.staves[staff].kind == StaffKind::Tab => Some(("GUITAR", ON_GUITAR)),
                 Elem::Note { .. } | Elem::Rest { .. } => Some(("NOTE", ON_NOTE)),
-                Elem::Mark { .. } | Elem::Span { .. } | Elem::Tempo { .. } | Elem::Rehearsal { .. } | Elem::Lyric { .. } | Elem::Extra { .. } | Elem::Jump { .. } | Elem::Number { .. } | Elem::Change { .. } | Elem::Meta(_) | Elem::Name { .. } => Some(("MARK", ON_MARK)),
+                Elem::Mark { .. } | Elem::Span { .. } | Elem::Tempo { .. } | Elem::Rehearsal { .. } | Elem::Lyric { .. } | Elem::Extra { .. } | Elem::Jump { .. } | Elem::Number { .. } | Elem::Change { .. } | Elem::Tuning { .. } | Elem::Meta(_) | Elem::Name { .. } => Some(("MARK", ON_MARK)),
                 _ => Some(("BARS", ON_BARS)),
             },
         }
@@ -505,6 +505,14 @@ impl Shell {
             let name = format!("{}{}", self.app.title(), if self.app.dirty() { " •" } else { "" });
             ui.label(RichText::new(name).font(bold(14.0)).color(t.text)).on_hover_text(if self.app.dirty() { "Has changes that aren't saved" } else { "Saved" });
             ui.add_space(8.0);
+            // How the guitar is tuned, one click away.
+            if let Some(n) = self.app.tuning_name() {
+                let tip = "Tuning and capo of the selected or first fretted instrument. Click to change it.".to_string();
+                if chip(ui, t, Chip { icon: Icon::Line("tuning"), label: &n, name: "Tuning and capo", tip, on: false, enabled: true, size: vec2(30.0, 20.0) }).clicked() {
+                    self.app.dialog = Some(Dialog::Tuning);
+                }
+                ui.add_space(8.0);
+            }
             let mut to = None;
             ScrollArea::horizontal().id_salt("parts").scroll_bar_visibility(scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
                 for (s, n) in &list {

@@ -827,6 +827,15 @@ pub struct Staff {
     /// Open strings from the highest, as MIDI numbers.
     #[serde(default, skip_serializing_if = "is_def")]
     pub tuning: Vec<u8>,
+    /// Fine tuning of each string in hundredths of a half step; empty when there is none.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub cents: Vec<i16>,
+    /// Fret the capo sits on, 0 for none. Not counted in `tuning`.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub capo: u8,
+    /// What the page says about the tuning.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub tune_text: crate::tunings::TuneText,
     /// Shows the music of another staff (linked tablature).
     #[serde(default, skip_serializing_if = "is_def")]
     pub mirror: Option<Id>,
@@ -1101,7 +1110,7 @@ impl Score {
             }
             return (0, 0, key);
         }
-        Self::written_shift(self.instr_at(staff, bar), key)
+        Self::written_shift(&self.read_as(staff, self.instr_at(staff, bar)), key)
     }
     pub fn staves_of(&self, players: &[Id]) -> Vec<usize> {
         (0..self.staves.len()).filter(|&i| players.contains(&self.staves[i].player)).collect()

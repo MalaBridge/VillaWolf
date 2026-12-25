@@ -42,6 +42,7 @@ mod staffdraw;
 #[cfg(test)]
 mod tests;
 mod texts;
+mod tunings;
 
 use eframe::egui::{ViewportBuilder, WindowLevel};
 use std::path::PathBuf;
