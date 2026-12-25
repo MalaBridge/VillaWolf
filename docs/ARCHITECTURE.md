@@ -11,6 +11,8 @@ printed page use the same list, so they agree.
 | `perform`, `sound` | repeats, tempo and dynamics turned into timed notes; the synthesizer |
 | `files`, `musicxml`, `midi_in` | projects, backups, recovery, PDF, SVG, PNG, MIDI and WAV; MusicXML; MIDI keyboards |
 | `finale`, `xmllook` | Finale files, through the program in `tools/denigma`; the look of imported MusicXML: distances, stems, beams, colours |
+| `tabread` | tablature from pages: `load` opens files, `sheet` takes signs and lines out of a PDF, `ink` finds them in a picture, `shape` names them, `read` and `words` make music of them, `fit` makes every bar full. `found` is the result, before it is a score |
+| `tabscore`, `tabreview` | turning that result into a score; the window to check it first |
 | `guitar`, `check`, `sample` | chord shapes; score checks; sample score and templates |
 | `app`, `act`, `commands` | open score, undo and selection; what each command does; the command list |
 | `keypad` | the six pages, tied to the places of the number pad; `vendor/egui-winit` tells that pad from the top row |
@@ -38,6 +40,8 @@ printed page use the same list, so they agree.
 
 - A working OpenGL driver. File windows on Linux need a desktop portal.
 - MIDI import fits rhythms to sixteenths and triplets; it can't recover the original spelling.
+- Tablature is read from printed pages: staves of four to eight even lines with numbers on them. Lengths come from stems
+  and beams at the tablature or from the notation above it. Where neither helps, they follow the spacing and are marked.
 - MusicXML is read in its common "partwise" form.
 - A long score is laid out again as a whole after an edit. With 19,200 notes on 16 staves this took 0.15 to 0.25
   seconds in the development build on the test computer.

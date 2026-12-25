@@ -44,6 +44,14 @@ Finale's `.mus` and `.musx` files are read by [denigma](https://github.com/openm
 uses, by Robert Patterson and contributors (MIT). It ships as a separate program beside VillaWolf, unchanged. Its own
 licence and those of the libraries inside it are in `denigma-licenses.txt`. It is not affiliated with Finale.
 
+## Tablature from PDFs and pictures
+
+PDF pages are read with [hayro](https://github.com/LaurenzV/hayro) by Laurenz Stampfl (MIT or Apache-2.0). It carries the
+Foxit fonts of PDFium, for PDFs that leave their fonts out, and Adobe's character tables; their licences are in
+`BSD-Foxit.txt` and `BSD-Adobe-cmap.txt`, beside the fonts' licences. PNG, JPEG and TIFF are opened by the image, tiff and
+moxcms libraries (MIT, Apache-2.0, BSD-3-Clause). VillaWolf recognises the signs itself, by comparing them with the fonts it
+ships: there is no trained model.
+
 ## Libraries
 
 eframe/egui, tiny-skia, resvg, ttf-parser, serde, serde_json, roxmltree, zip, midly, pdf-writer,

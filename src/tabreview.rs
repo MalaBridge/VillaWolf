@@ -514,3 +514,64 @@ fn side(ui: &mut Ui, r: &mut Review, t: &Theme) {
         r.next(way);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tabread::found::{Leaf, Measure};
+    use crate::tabread::sheet::Picture;
+
+    fn made() -> Found {
+        let n = |string, fret, sure, x: f32| Fret { string, fret, sure, bb: [x - 3.0, 97.0 + 10.0 * string as f32, x + 3.0, 103.0 + 10.0 * string as f32], ..Default::default() };
+        let b = |x, notes| Beat { x, len: Some(Len::new(1, 0)), notes, ..Default::default() };
+        let m = Measure { bb: [50.0, 100.0, 250.0, 150.0], lines: (0..6).map(|i| 100.0 + 10.0 * i as f32).collect(), time: Some((4, 4)), rhythm_sure: true, beats: vec![b(80.0, vec![n(0, 1, 0.5, 80.0), n(2, 2, 1.0, 80.0)]), b(160.0, vec![n(1, 3, 0.5, 160.0)])], ..Default::default() };
+        Found { tuning: vec![64, 59, 55, 50, 45, 40], instr: "guitar".into(), measures: vec![m], pages: vec![Leaf { w: 300.0, h: 400.0, picture: Picture { w: 300, h: 400, px: vec![255; 120000] } }], ..Default::default() }
+    }
+    fn frame(a: &mut App, ctx: &Context, events: Vec<Event>) -> bool {
+        let mut closed = false;
+        let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0))), events, ..Default::default() };
+        let _ = ctx.run(input, |ctx| {
+            CentralPanel::default().show(ctx, |ui| closed = window(ui, a, &Theme::DAY));
+        });
+        closed
+    }
+    fn key(key: Key) -> Event {
+        Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }
+    }
+    fn fret(a: &App, beat: usize, n: usize) -> Fret {
+        let Some(Review { stage: Stage::Ready(f), .. }) = &a.reading else { panic!() };
+        f.measures[0].beats[beat].notes[n].clone()
+    }
+    #[test]
+    fn doubtful_numbers_are_checked_with_the_keyboard() {
+        let mut a = App::new(Default::default(), true);
+        let ctx = Context::default();
+        crate::look::install_fonts(&ctx);
+        let mut r = Review::with(made());
+        r.next(1);
+        assert_eq!(r.pick, Some(Pick { bar: 0, beat: 0, note: Some(0) }));
+        a.reading = Some(r);
+        assert!(!frame(&mut a, &ctx, vec![]));
+        // Two digits make one number; Enter agrees and goes on.
+        frame(&mut a, &ctx, vec![Event::Text("1".into())]);
+        frame(&mut a, &ctx, vec![Event::Text("2".into())]);
+        assert_eq!((fret(&a, 0, 0).fret, fret(&a, 0, 0).doubtful()), (12, false));
+        frame(&mut a, &ctx, vec![key(Key::Tab)]);
+        assert_eq!(a.reading.as_ref().unwrap().pick, Some(Pick { bar: 0, beat: 1, note: Some(0) }));
+        frame(&mut a, &ctx, vec![key(Key::Enter)]);
+        assert!(!fret(&a, 1, 0).doubtful());
+        frame(&mut a, &ctx, vec![key(Key::Delete)]);
+        let Stage::Ready(f) = &a.reading.as_ref().unwrap().stage else { panic!() };
+        assert_eq!((f.count(), f.doubts()), (2, 0));
+    }
+    #[test]
+    fn a_missed_number_is_added() {
+        let mut f = made();
+        // On the beat that is there, and on one of its own.
+        assert_eq!(add(&mut f, 0, 4, 82.0), Pick { bar: 0, beat: 0, note: Some(2) });
+        assert_eq!(add(&mut f, 0, 4, 120.0), Pick { bar: 0, beat: 1, note: Some(0) });
+        assert_eq!((f.measures[0].beats.len(), f.count()), (3, 5));
+        assert_eq!(filled(&f, 0), (6.0, 4.0));
+        crate::edit::check_sums(&crate::tabscore::build(&f)).unwrap();
+    }
+}

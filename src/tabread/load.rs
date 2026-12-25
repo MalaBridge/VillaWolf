@@ -209,6 +209,75 @@ fn small(p: &Picture) -> Picture {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tabread::found::{Beat, Fret, Len, Measure};
+
+    /// Eight bars made up here, on two different rhythms.
+    fn tune() -> Found {
+        let note = |string, fret| Fret { string, fret, sure: 1.0, ..Default::default() };
+        let beat = |base, notes: &[(u8, u8)]| Beat { len: Some(Len::new(base, 0)), notes: notes.iter().map(|n| note(n.0, n.1)).collect(), ..Default::default() };
+        let bar = |i: u8| Measure {
+            time: (i == 0).then_some((4, 4)),
+            beats: if i % 2 == 0 {
+                vec![beat(2, &[(1, 3 + i), (3, 5)]), beat(3, &[(2, 0)]), beat(3, &[(2, 2)]), beat(2, &[(4, 10 + i)]), beat(2, &[(0, 9 - i)])]
+            } else {
+                vec![beat(3, &[(3, i)]), beat(3, &[(3, 4)]), beat(3, &[(2, 7)]), beat(3, &[(1, 8)]), beat(1, &[(0, 6), (2, 7)])]
+            },
+            ..Default::default()
+        };
+        Found { title: "Study in A".into(), tuning: vec![64, 59, 55, 50, 45, 40], instr: "guitar".into(), measures: (0..8).map(bar).collect(), ..Default::default() }
+    }
+    type Bars = Vec<Vec<(Option<Len>, Vec<(u8, u8)>)>>;
+    fn bars(f: &Found) -> Bars {
+        f.measures.iter().map(|m| m.beats.iter().map(|b| { let mut n: Vec<_> = b.notes.iter().map(|n| (n.string, n.fret)).collect(); n.sort_unstable(); (b.len, n) }).collect()).collect()
+    }
+    fn page() -> (crate::model::Score, std::sync::Arc<crate::engrave::Layout>) {
+        let s = crate::tabscore::build(&tune());
+        let l = crate::engrave::layout(&s, &crate::engrave::View::full(&s));
+        (s, l.into())
+    }
+    fn folder(n: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("villawolf-{n}-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+    #[test]
+    fn our_own_pdf_reads_back() {
+        let (_, l) = page();
+        let d = folder("tab-pdf");
+        std::fs::write(d.join("a.pdf"), crate::files::pdf(&l, "", "")).unwrap();
+        let f = open(vec![d.join("a.pdf")], &Progress::default()).unwrap();
+        std::fs::remove_dir_all(d).unwrap();
+        assert_eq!(bars(&f), bars(&tune()));
+    }
+    #[test]
+    fn pictures_are_joined_in_order() {
+        let (_, l) = page();
+        let d = folder("tab-pictures");
+        let png = crate::files::png(&l.pages[0], 200.0).unwrap();
+        // The same page twice, given in the wrong order, and one as a TIFF.
+        std::fs::write(d.join("page2.png"), &png).unwrap();
+        let i = image::load_from_memory(&png).unwrap();
+        let mut paper = image::RgbImage::from_pixel(i.width(), i.height(), image::Rgb([255; 3]));
+        i.to_rgba8().enumerate_pixels().for_each(|(x, y, p)| paper.put_pixel(x, y, image::Rgb([0, 1, 2].map(|c| (255 - (255 - p.0[c] as u32) * p.0[3] as u32 / 255) as u8))));
+        image::imageops::crop_imm(&paper, 0, 0, i.width(), i.height()).to_image().save(d.join("page10.tif")).unwrap();
+        let p = Progress::default();
+        let f = open(vec![d.join("page10.tif"), d.join("page2.png")], &p).unwrap();
+        std::fs::remove_dir_all(d).unwrap();
+        assert!(f.scanned && f.pages.len() == 2 && f.measures.len() == 16);
+        assert_eq!(p.done.load(Relaxed), 2);
+        let (got, want) = (bars(&f), bars(&tune()));
+        let right = (0..16).map(|i| want[i % 8].iter().flat_map(|b| &b.1).count().min(got[i].iter().flat_map(|b| &b.1).filter(|n| want[i % 8].iter().any(|b| b.1.contains(n))).count())).sum::<usize>();
+        assert!(right >= 86, "{right} of 92 numbers");
+    }
+    #[test]
+    fn a_page_without_tablature_says_so() {
+        let d = folder("tab-none");
+        image::GrayImage::from_pixel(300, 400, image::Luma([255])).save(d.join("a.png")).unwrap();
+        std::fs::write(d.join("b.jpg"), b"not a picture").unwrap();
+        assert!(open(vec![d.join("a.png")], &Progress::default()).err().unwrap().contains("No tablature"));
+        assert!(open(vec![d.join("b.jpg")], &Progress::default()).err().unwrap().contains("b.jpg"));
+        std::fs::remove_dir_all(d).unwrap();
+    }
     #[test]
     fn pages_are_counted_as_people_do() {
         let mut v = vec!["page10.png", "Page2.png", "page1.png", "page002b.png", "intro.png", "page 3.png"];

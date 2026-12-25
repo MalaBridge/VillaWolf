@@ -387,7 +387,6 @@ pub fn page(s: &Sheet, ix: usize, f: &mut Found) {
     let text = words::lines(&every, 0.9);
     let single = words::lines(&every, 0.3);
     head(s, ix, &text, used_top, tabs.first().map_or(6, |t| t.0.y.len()), f);
-    let strings = f.measures.iter().find(|m| !m.blank).map(|m| m.lines.len()).or(tabs.iter().find(|t| !t.1.is_empty()).map(|t| t.0.y.len()));
     let tops: Vec<f32> = tabs.iter().map(|t| t.0.top()).collect();
     // Systems written without tablature keep their place as empty bars.
     let mut order: Vec<(f32, usize, bool)> = tabs.iter().enumerate().map(|(i, t)| (t.0.top(), i, true)).collect();
