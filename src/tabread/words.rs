@@ -28,7 +28,8 @@ pub fn lines(signs: &[&Sign], wide: f32) -> Vec<Words> {
     v.sort_by(|a, b| a.bb[0].total_cmp(&b.bb[0]));
     let mut out: Vec<(Words, f32, f32)> = vec![]; // with foot and right edge of the last letter
     for s in v {
-        let hang = s.text.chars().any(|c| "gjpqy,;Q()[]{}|".contains(c));
+        // A note in front of "= 120" is a tall "q" in many fonts, standing on the line.
+        let hang = s.bb[3] - s.bb[1] < 0.95 * s.em && s.text.chars().any(|c| "gjpqy,;Q()[]{}|".contains(c));
         let high = s.text.chars().any(|c| "'\"-–—~=^*°′″".contains(c));
         let foot = s.bb[3];
         let hit = out.iter_mut().filter(|(w, f, r)| {
@@ -187,9 +188,13 @@ pub fn section(t: &str) -> bool {
     low.chars().count() <= 32
         && ["intro", "verse", "chorus", "refrain", "bridge", "solo", "outro", "coda", "interlude", "pre", "prechorus", "riff", "ending", "breakdown", "theme", "verso", "refrão", "refrao", "ponte", "estrofe", "introdução", "introduction", "main", "hook", "instrumental", "fill"].contains(&first)
 }
+/// Old chord fonts keep the flat and the sharp on other signs.
+pub fn tidy(t: &str) -> String {
+    t.replace("¨", "♭").replace("©", "♯")
+}
 /// Reads like a chord name: "Am7", "F#m7b5/E", "N.C.".
 pub fn chord(t: &str) -> bool {
-    let t = t.trim();
+    let t = &tidy(t.trim());
     if t == "N.C." || t == "NC" {
         return true;
     }

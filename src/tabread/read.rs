@@ -29,6 +29,8 @@ impl Staff {
 }
 
 pub fn staves(s: &Sheet) -> Vec<Staff> {
+    // In a scan the line is lost wherever something lies on it.
+    let hole = if s.scanned { 48.0 } else { 22.0 };
     let mut flat: Vec<&Seg> = s.segs.iter().filter(|l| l.flat() && l.w < 2.2 && l.b[0] - l.a[0] > 1.0).collect();
     flat.sort_by(|a, b| a.y().total_cmp(&b.y()));
     // Pieces at one height make a run, over the holes left for the numbers.
@@ -49,7 +51,7 @@ pub fn staves(s: &Sheet) -> Vec<Staff> {
             }
         };
         for (a, b) in x.into_iter().skip(1) {
-            if a - to > 22.0 {
+            if a - to > hole {
                 close(from, to, ink);
                 (from, to, ink) = (a, b, b - a);
             } else {
@@ -60,6 +62,11 @@ pub fn staves(s: &Sheet) -> Vec<Staff> {
         close(from, to, ink);
         i = j;
     }
+    combs(&runs)
+}
+
+/// Staves among long flat lines, given as height, begin and end, from the top down.
+pub fn combs(runs: &[(f32, f32, f32)]) -> Vec<Staff> {
     let mut used = vec![false; runs.len()];
     let mut out = vec![];
     for i in 0..runs.len() {
@@ -318,7 +325,7 @@ fn stem_at(s: &Sheet, x0: f32, x1: f32, from: f32, to: f32, down: bool, g: f32) 
 }
 
 /// Music fonts often hide behind letters that mean nothing. Near a staff the shape decides.
-fn named(s: &Sheet, all: &[Staff]) -> Sheet {
+pub fn named(s: &Sheet, all: &[Staff]) -> Sheet {
     let mut s = Sheet { signs: s.signs.clone(), segs: s.segs.clone(), curves: s.curves.clone(), w: s.w, h: s.h, scanned: s.scanned, picture: Default::default() };
     for q in &mut s.signs {
         let (x, y) = mid(&q.bb);
@@ -454,6 +461,18 @@ fn head(s: &Sheet, ix: usize, text: &[Words], top: f32, strings: usize, f: &mut 
             (f.tuning, f.tuning_read) = (std, true);
         }
     }
+    // What the player holds is often named next to the staff or in the heading.
+    if f.instr.is_empty() {
+        let all = text.iter().map(|w| w.text.to_lowercase()).collect::<Vec<_>>().join(" ");
+        f.instr = match strings {
+            4 if all.contains("uke") || all.contains("ukulele") => "ukulele",
+            4 => "bass-guitar",
+            5 if all.contains("bass") => "bass-guitar",
+            _ if ["classical", "nylon", "violão"].iter().any(|k| all.contains(k)) => "guitar",
+            _ if ["acoustic", "steel", "ac.guit"].iter().any(|k| all.contains(k)) => "guitar-tab",
+            _ => "electric-guitar",
+        }.into();
+    }
     if ix > 0 || !f.measures.is_empty() {
         return;
     }
@@ -507,6 +526,9 @@ impl System<'_> {
             let mut m = Measure { page: self.page, bb: [a.x1, st.top(), b.x0, st.foot()], lines: st.y.clone(), repeat_start: a.dots_right, repeat_end: if b.dots_left { 2 } else { 0 }, ..Default::default() };
             m.end = if b.thick && !b.dots_left && !b.dots_right { End::Final } else if b.double && !b.dots_left && !b.dots_right { End::Double } else { End::Single };
             m.time = self.time(a.x1, b.x0);
+            if f.key.is_none() && f.measures.len() == first {
+                f.key = self.key();
+            }
             self.columns(&mut m, inside);
             f.measures.push(m);
         }
@@ -516,6 +538,30 @@ impl System<'_> {
         }
         self.marks(new);
         self.above(new, &mut f.tempo);
+    }
+
+    /// The key signature at the start of the notation staff.
+    fn key(&self) -> Option<i8> {
+        let n = self.notes?;
+        let g = n.gap;
+        let head = self.s.signs.iter().filter(|q| matches!(shape::kind(&q.text), shape::Kind::Head(_)) && mid(&q.bb).0 > n.x0 && mid(&q.bb).1 > n.top() - 4.0 * g && mid(&q.bb).1 < n.foot() + 4.0 * g).map(|q| q.bb[0]).fold(n.x1, f32::min);
+        let mut v: Vec<(f32, i8)> = self.s.signs.iter().filter_map(|q| {
+            let (x, y) = mid(&q.bb);
+            let tall = (q.bb[3] - q.bb[1]) / g;
+            let k = match q.text.trim() { "\u{E260}" | "\u{266D}" => -1, "\u{E262}" | "\u{266F}" => 1, "b" if q.em > 3.4 * g => -1, "#" if q.em > 3.4 * g => 1, _ => return None };
+            (tall > 1.6 && x > n.x0 && x < head && y > n.top() - 1.5 * g && y < n.foot() + 0.8 * g).then_some((x, k))
+        }).collect();
+        v.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // They stand close together behind the clef; one next to a note belongs to that note.
+        let mut to = n.x0 + 6.5 * g;
+        let mut sum = 0i8;
+        for (x, k) in v {
+            if x < to && head - x > 1.6 * g && (sum == 0 || (sum > 0) == (k > 0)) {
+                sum += k;
+                to = x + 1.7 * g;
+            }
+        }
+        Some(sum.clamp(-7, 7))
     }
 
     /// Two numbers on top of each other, too large for frets, in the tablature or the notation.
@@ -938,7 +984,7 @@ impl System<'_> {
             if words::chord(t) && !inside && (t.chars().count() > 1 || level > 1) {
                 let hit = ms.iter_mut().flat_map(|m| &mut m.beats).min_by(|a, b| (a.x - w.bb[0]).abs().min((a.x - w.x()).abs()).total_cmp(&(b.x - w.bb[0]).abs().min((b.x - w.x()).abs())));
                 if let Some(b) = hit.filter(|b| (b.x - w.bb[0]).abs() < 4.0 * g) {
-                    b.chord = Some(t.into());
+                    b.chord = Some(words::tidy(t));
                 }
             } else if t.len() <= 6 && t.starts_with(|c: char| ('1'..='9').contains(&c)) && t.trim_end_matches(|c: char| c.is_ascii_digit() || ",. -–".contains(c)).is_empty() && t.contains('.') {
                 // An ending has its line above the number.

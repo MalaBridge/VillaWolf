@@ -118,6 +118,10 @@ pub struct Found {
     pub tuning: Vec<u8>,
     pub tuning_read: bool,
     pub capo: u8,
+    /// Sharps, or flats below zero, where a notation staff shows them.
+    pub key: Option<i8>,
+    /// The instrument, by its key in the catalog.
+    pub instr: String,
     pub tempo: Option<f32>,
     pub measures: Vec<Measure>,
     pub pages: Vec<Leaf>,

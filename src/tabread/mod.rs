@@ -2,10 +2,26 @@
 
 pub mod fit;
 pub mod found;
+pub mod ink;
 pub mod read;
 pub mod shape;
 pub mod sheet;
 pub mod words;
+
+/// After the last page: settle lengths, tuning and instrument.
+pub fn finish(f: &mut found::Found) {
+    fit::fit(f);
+    let strings = f.measures.iter().find(|m| !m.blank).map_or(6, |m| m.lines.len());
+    if f.instr.is_empty() {
+        f.instr = "electric-guitar".into();
+    }
+    if f.tuning.len() != strings {
+        f.tuning = match f.instr.as_str() {
+            "ukulele" if strings == 4 => vec![69, 64, 60, 67],
+            _ => words::standard(strings),
+        };
+    }
+}
 
 #[cfg(test)]
 mod tests {

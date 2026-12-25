@@ -158,7 +158,7 @@ fn instrument(t: &Track) -> &'static Def {
 }
 
 /// Lengths that fit the bar: tuplets grouped, holes filled, what sticks out cut off.
-fn fit(beats: Vec<(Event, (u16, u16))>, len: Tick, ts: TimeSig) -> (Vec<Event>, bool) {
+pub fn fit(beats: Vec<(Event, (u16, u16))>, len: Tick, ts: TimeSig) -> (Vec<Event>, bool) {
     let mut out: Vec<Event> = vec![];
     let mut it = beats.into_iter().peekable();
     while let Some((first, r)) = it.next() {
@@ -224,11 +224,11 @@ fn fit(beats: Vec<(Event, (u16, u16))>, len: Tick, ts: TimeSig) -> (Vec<Event>, 
     }
 }
 
-fn mark(tick: Tick, kind: MarkKind) -> Mark {
+pub fn mark(tick: Tick, kind: MarkKind) -> Mark {
     Mark { id: new_id(), tick, kind, dx: 0.0, dy: 0.0, look: Default::default() }
 }
 /// Join neighbours with the same sign into lines.
-fn lines<T: Copy + PartialEq>(at: &[((usize, Tick), Option<T>, bool)], mut line: impl FnMut(T, (usize, Tick), (usize, Tick))) {
+pub fn lines<T: Copy + PartialEq>(at: &[((usize, Tick), Option<T>, bool)], mut line: impl FnMut(T, (usize, Tick), (usize, Tick))) {
     let mut open: Option<(T, (usize, Tick), (usize, Tick))> = None;
     for (p, v, rest) in at {
         match (&mut open, v) {
