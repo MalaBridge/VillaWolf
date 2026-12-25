@@ -496,8 +496,20 @@ pub fn page(p: &Picture) -> Sheet {
         deep.sort_unstable();
         let th = deep.get(deep.len() / 2).map_or(2.0, |d| *d as f32);
         let most = (1.6 * th + 1.5) as u16;
+        // The bar of a "4" may lie on its string: short, by itself, with the tall stroke of the figure in it.
+        let figure = |d: usize| {
+            if s.y.len() == 5 || across[d] as f32 > 1.15 * g {
+                return false;
+            }
+            let row = d / w * w;
+            let mut a = d;
+            while a > row && m.on[a - 1] {
+                a -= 1;
+            }
+            (a..a + across[d] as usize).any(|q| down[q] as f32 > 0.8 * g)
+        };
         for l in &own {
-            l.1.iter().filter(|&&d| down[d] <= most && across[d] as f32 > 0.72 * g).for_each(|&d| on[d] = false);
+            l.1.iter().filter(|&&d| down[d] <= most && across[d] as f32 > 0.72 * g && !figure(d)).for_each(|&d| on[d] = false);
         }
         // Short pieces between numbers. The strokes of a number are shorter still.
         for y in &s.y {
@@ -506,7 +518,7 @@ pub fn page(p: &Picture) -> Sheet {
             for yy in (y - r).max(0.0) as usize..=((y + r) as usize).min(h - 1) {
                 for xx in (s.x0 / k).max(0.0) as usize..((s.x1 / k) as usize).min(w) {
                     let d = yy * w + xx;
-                    if on[d] && down[d] <= most && across[d] as f32 > 0.72 * g {
+                    if on[d] && down[d] <= most && across[d] as f32 > 0.72 * g && !figure(d) {
                         on[d] = false;
                     }
                 }
@@ -825,6 +837,36 @@ pub fn page(p: &Picture) -> Sheet {
             }
             continue;
         }
+        // Noteheads of a chord still held together by a rest of the stem.
+        if at.is_some_and(|a| a.0.y.len() == 5 && a.1 < 7.0) && (1.08..2.6).contains(&(bw / g)) && (0.8..8.5).contains(&(bh / g)) {
+            let mut row = vec![0usize; b.y1 - b.y0];
+            b.dots.iter().for_each(|d| row[*d as usize / w - b.y0] += 1);
+            let wide = |i: usize| row[i] as f32 > 0.6 * g / k;
+            let (mut i, mut heads) = (0, vec![]);
+            while i < row.len() {
+                let from = i;
+                while i < row.len() && wide(i) {
+                    i += 1;
+                }
+                if (i - from) as f32 * k > 0.62 * g {
+                    heads.push((from, i));
+                }
+                i += 1;
+            }
+            let part: usize = heads.iter().map(|h| h.1 - h.0).sum();
+            let ink: usize = heads.iter().flat_map(|h| row[h.0..h.1].iter()).sum();
+            if (heads.len() > 1 || heads.len() == 1 && bw > 1.45 * g) && ink as f32 > 0.68 * part as f32 * (bw / k).min(1.35 * g / k) && ink as f32 > 0.7 * b.dots.len() as f32 {
+                for (from, to) in heads {
+                    let (a, z) = (bb[1] + from as f32 * k, bb[1] + to as f32 * k);
+                    let n = ((z - a) / g).round().max(1.0);
+                    for i in 0..n as usize {
+                        let y = a + (z - a) / n * i as f32;
+                        out.signs.push(Sign { text: "\u{E0A4}".into(), bb: [bb[0], y, bb[2], y + (z - a) / n], em: 4.0 * g, sure: 0.85, look: None });
+                    }
+                }
+                continue;
+            }
+        }
         let look = b.look(w);
         // Flags are known by where they hang, as every font draws them its own way.
         if (0.45 * g..1.6 * g).contains(&bw) && (1.3 * g..4.2 * g).contains(&bh) && at.is_some_and(|a| a.1 < 8.0) {
@@ -854,7 +896,15 @@ pub fn page(p: &Picture) -> Sheet {
                 }
             }
             cuts.push(row.len());
-            let parts: Vec<(Blob, Look)> = cuts.windows(2).filter_map(|c| Blob::of(b.dots.iter().copied().filter(|d| (c[0]..c[1]).contains(&(*d as usize / w - b.y0))).collect(), w)).map(|b| { let l = b.look(w); (b, l) }).collect();
+            let slice = |from: usize, to: usize| Blob::of(b.dots.iter().copied().filter(|d| (from..to).contains(&(*d as usize / w - b.y0))).collect(), w).map(|b| { let l = b.look(w); (b, l) });
+            let like = |p: &(Blob, Look)| shape::digit(&p.1).map_or(0.0, |d| d.1);
+            // Large figures reach into the next one: each may be a little taller than its share.
+            let tall = (0.12 * g / k).max(1.0) as usize;
+            let parts: Vec<(Blob, Look)> = cuts.windows(2).filter_map(|c| {
+                let plain = slice(c[0], c[1])?;
+                let more = [(1, 0), (0, 1), (1, 1), (2, 0), (0, 2), (2, 2), (3, 0), (0, 3)].into_iter().filter(|_| like(&plain) < 0.9).filter_map(|(a, b)| slice(c[0].saturating_sub(a * tall), c[1] + b * tall)).max_by(|a, b| like(a).total_cmp(&like(b)));
+                Some(match more { Some(m) if like(&m) > like(&plain) + 0.03 => m, _ => plain })
+            }).collect();
             if parts.len() > 1 && parts.iter().filter(|p| shape::digit(&p.1).is_some_and(|d| d.1 > 0.6)).count() * 2 >= parts.len() {
                 parts.into_iter().for_each(|(b, l)| put(&b, l));
                 continue;

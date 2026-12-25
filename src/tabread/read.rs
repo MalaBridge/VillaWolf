@@ -380,8 +380,8 @@ pub fn page(s: &Sheet, ix: usize, f: &mut Found) {
         tabs.retain(|t| t.2 || !t.1.is_empty());
     }
     let mut tabs: Vec<(Staff, Vec<Num>)> = tabs.into_iter().map(|t| (t.0, t.1)).collect();
-    let large = tabs.iter().map(|t| t.0.gap).fold(0.0, f32::max);
-    tabs.retain(|t| t.0.gap > 0.62 * large);
+    let large = tabs.iter().filter(|t| t.0.x1 - t.0.x0 > 7.0 * t.0.gap).map(|t| t.0.gap).fold(0.0, f32::max);
+    tabs.retain(|t| t.0.gap > 0.62 * large && (large == 0.0 || t.0.x1 - t.0.x0 > 7.0 * t.0.gap));
     let used_top = tabs.iter().map(|t| t.0.top()).chain(plain.iter().map(|t| t.top())).fold(f32::MAX, f32::min);
     let every: Vec<&Sign> = s.signs.iter().collect();
     let text = words::lines(&every, 0.9);
