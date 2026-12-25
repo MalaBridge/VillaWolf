@@ -39,6 +39,7 @@ mod selftest;
 mod shell;
 mod sound;
 mod staffdraw;
+mod tabread;
 #[cfg(test)]
 mod tests;
 mod texts;
