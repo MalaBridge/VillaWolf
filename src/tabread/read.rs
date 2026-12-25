@@ -62,11 +62,12 @@ pub fn staves(s: &Sheet) -> Vec<Staff> {
         close(from, to, ink);
         i = j;
     }
-    combs(&runs)
+    combs(&runs, false)
 }
 
 /// Staves among long flat lines, given as height, begin and end, from the top down.
-pub fn combs(runs: &[(f32, f32, f32)]) -> Vec<Staff> {
+/// With `loose` one line in between may be missing.
+pub fn combs(runs: &[(f32, f32, f32)], loose: bool) -> Vec<Staff> {
     let mut used = vec![false; runs.len()];
     let mut out = vec![];
     for i in 0..runs.len() {
@@ -89,12 +90,22 @@ pub fn combs(runs: &[(f32, f32, f32)]) -> Vec<Staff> {
             continue;
         }
         let mut set = vec![i, second];
-        while let Some(n) = next(*set.last().unwrap(), Some(gap)) {
-            set.push(n);
+        let mut lost: Option<f32> = None;
+        loop {
+            let l = *set.last().unwrap();
+            if let Some(n) = next(l, Some(gap)) {
+                set.push(n);
+            } else if let Some(n) = next(l, Some(2.0 * gap)).filter(|_| loose && lost.is_none() && set.len() > 1) {
+                lost = Some((runs[l].0 + runs[n].0) / 2.0);
+                set.push(n);
+            } else {
+                break;
+            }
         }
-        if (4..=8).contains(&set.len()) {
+        if (4..=8).contains(&(set.len() + lost.is_some() as usize)) {
             set.iter().for_each(|&k| used[k] = true);
-            let y: Vec<f32> = set.iter().map(|&k| runs[k].0).collect();
+            let mut y: Vec<f32> = set.iter().map(|&k| runs[k].0).chain(lost).collect();
+            y.sort_by(f32::total_cmp);
             let gap = (y[y.len() - 1] - y[0]) / (y.len() - 1) as f32;
             let mid = |f: fn(&(f32, f32, f32)) -> f32| { let mut v: Vec<f32> = set.iter().map(|&k| f(&runs[k])).collect(); v.sort_by(f32::total_cmp); v[v.len() / 2] };
             out.push(Staff { y, x0: mid(|r| r.1), x1: mid(|r| r.2), gap });

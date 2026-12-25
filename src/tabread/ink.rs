@@ -310,7 +310,7 @@ fn find_lines(m: &Ink) -> (Vec<(Stroke, Vec<usize>)>, Vec<Staff>, f32) {
         let k = wide / m.w as f32;
         let s = Sheet { scanned: true, segs: v.iter().map(|s| seg(&s.0, k)).collect(), ..Default::default() };
         // Row by row works where beams lie on the lines, stroke by stroke where the paper is not flat.
-        let (a, b) = (combs(&rows(m, k)), staves(&s));
+        let (a, b) = (combs(&rows(m, k), true), staves(&s));
         let mut st = a;
         for s in b {
             match st.iter().position(|o| o.x0 < s.x1 && s.x0 < o.x1 && o.top() < s.foot() + 0.5 * s.gap && s.top() < o.foot() + 0.5 * s.gap) {
@@ -346,9 +346,11 @@ fn rows(m: &Ink, k: f32) -> Vec<(f32, f32, f32)> {
         };
         // Names in front of a staff are ink too, but in short pieces.
         let first = |v: &mut dyn Iterator<Item = usize>| {
-            let mut n = 0;
+            let (mut n, mut gap) = (0, 0);
             for x in v {
-                n = if on(x) { n + 1 } else { 0 };
+                // Grain makes tiny holes.
+                gap = if on(x) { 0 } else { gap + 1 };
+                n = if gap > 2 { 0 } else { n + 1 };
                 if n as f32 * k > 6.0 {
                     return Some((x, n));
                 }
@@ -480,9 +482,10 @@ pub fn page(p: &Picture) -> Sheet {
     for s in &st {
         let g = s.gap / k;
         let own: Vec<&(Stroke, Vec<usize>)> = long.iter().filter(|l| { let y = (l.0.a[1] + l.0.b[1]) / 2.0 * k; l.0.b[0] * k > s.x0 - s.gap && l.0.a[0] * k < s.x1 + s.gap && s.y.iter().any(|q| (q - y).abs() < 0.2 * s.gap) }).collect();
-        let mut ws: Vec<f32> = own.iter().map(|l| l.0.w).collect();
-        ws.sort_by(f32::total_cmp);
-        let th = ws.get(ws.len() / 2).copied().unwrap_or(2.0);
+        // Usual thickness, long pieces counting for more than specks.
+        let mut deep: Vec<u16> = own.iter().flat_map(|l| l.1.iter().map(|d| down[*d])).collect();
+        deep.sort_unstable();
+        let th = deep.get(deep.len() / 2).map_or(2.0, |d| *d as f32);
         let most = (1.6 * th + 1.5) as u16;
         for l in &own {
             l.1.iter().filter(|&&d| down[d] <= most && across[d] as f32 > 0.72 * g).for_each(|&d| on[d] = false);
@@ -565,11 +568,17 @@ pub fn page(p: &Picture) -> Sheet {
     for s in st.iter().filter(|s| s.y.len() != 5) {
         let g = s.gap / k;
         let mid = (s.top() + s.foot()) / 2.0 / k;
-        let own: Vec<(&Blob, char, f32)> = whole.iter().filter(|b| b.y0 as f32 > s.top() / k - 0.5 * g && (b.y1 as f32) < s.foot() / k + 0.5 * g && (1.2 * g..3.0 * g).contains(&((b.y1 - b.y0) as f32)) && (0.4 * g..2.6 * g).contains(&((b.x1 - b.x0) as f32))).filter_map(|b| shape::music(&b.look(w), 2.0).filter(|m| ('\u{E080}'..='\u{E089}').contains(&m.0) && m.1 > 0.6).map(|m| (b, m.0, m.1))).collect();
+        let mut own: Vec<(&Blob, char, f32)> = whole.iter().filter(|b| b.y0 as f32 > s.top() / k - 0.5 * g && (b.y1 as f32) < s.foot() / k + 0.5 * g && (0.95 * g..3.0 * g).contains(&((b.y1 - b.y0) as f32)) && (0.4 * g..2.6 * g).contains(&((b.x1 - b.x0) as f32))).filter_map(|b| shape::music(&b.look(w), 2.0).filter(|m| ('\u{E080}'..='\u{E089}').contains(&m.0) && m.1 > 0.5).map(|m| (b, m.0, m.1))).collect();
         // The letters TAB are three on top of each other.
-        let tall: Vec<&Blob> = whole.iter().filter(|b| b.y0 as f32 > s.top() / k - 0.5 * g && (b.y1 as f32) < s.foot() / k + 0.5 * g && (b.y1 - b.y0) as f32 > 1.1 * g).collect();
+        let tall: Vec<&Blob> = whole.iter().filter(|b| b.y0 as f32 > s.top() / k - 0.5 * g && (b.y1 as f32) < s.foot() / k + 0.5 * g && (b.y1 - b.y0) as f32 > 0.95 * g).collect();
+        // The upper number loses its head to the string it stands under.
+        let more: Vec<(&Blob, char, f32)> = own.iter().filter(|z| z.1 == '\u{E084}' && z.2 > 0.7).flat_map(|z| tall.iter().filter(|b| b.y0 < z.0.y0 && !own.iter().any(|o| std::ptr::eq(o.0, **b))).map(|b| (*b, '\u{E084}', 0.5)).collect::<Vec<_>>()).collect();
+        own.extend(more);
         for a in &own {
             for z in &own {
+                if a.2.max(z.2) < 0.7 || (a.0.y1 - a.0.y0).max(z.0.y1 - z.0.y0) as f32 <= 1.3 * g {
+                    continue;
+                }
                 if ((a.0.x0 + a.0.x1) as f32) < 2.0 * (s.x0 / k + 1.95 * g) || a.1 == '\u{E081}' || tall.iter().filter(|b| b.x0 < a.0.x1 && a.0.x0 < b.x1).count() != 2 || !['\u{E082}', '\u{E084}', '\u{E088}'].contains(&z.1) {
                     continue;
                 }
