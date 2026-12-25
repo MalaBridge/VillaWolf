@@ -31,6 +31,7 @@ pub fn body(ui: &mut Ui, app: &mut App, t: &Theme, p: Pane) {
         Pane::History => history(ui, app, t),
         Pane::Checks => checks(ui, app, t),
         Pane::Filter => filters(ui, app, t),
+        Pane::Fretted => crate::fretpad::show(ui, app, t),
     }
 }
 /// The left or right side with its panes. Its inner edge can be dragged; the width is kept.
@@ -40,7 +41,7 @@ pub fn side(ctx: &Context, app: &mut App, t: &Theme, left: bool) -> Option<Optio
     if list.is_empty() {
         return None;
     }
-    let least = if list.iter().all(|p| *p == Pane::Keypad) { 140.0 } else { 170.0 };
+    let least = if list.iter().all(|p| matches!(p, Pane::Keypad | Pane::Fretted)) { 140.0 } else { 170.0 };
     // The score always keeps some room.
     let other = if left && !app.prefs.right.is_empty() { app.prefs.right_w } else { 0.0 };
     let most = (ctx.available_rect().width() - other - 240.0).clamp(least, 900.0);
@@ -77,7 +78,7 @@ pub fn dock(ui: &mut Ui, app: &mut App, t: &Theme, left: bool) -> Option<egui::I
                 ui.set_width(ui.available_width());
                 r = Some(header(ui, app, t, *p, left, i, list.len()));
                 ui.push_id(p.name(), |ui| {
-                    if *p == Pane::Keypad {
+                    if matches!(p, Pane::Keypad | Pane::Fretted) {
                         ui.set_max_width(ui.available_width().min(keys));
                     }
                     body(ui, app, t, *p)
@@ -88,11 +89,15 @@ pub fn dock(ui: &mut Ui, app: &mut App, t: &Theme, left: bool) -> Option<egui::I
     });
     first
 }
+/// A panel's name over it, shorter where there is little room.
+pub fn title(p: Pane, room: f32) -> String {
+    if p == Pane::Fretted && room < 250.0 { "FRETTED".into() } else { p.name().to_uppercase() }
+}
 fn header(ui: &mut Ui, app: &mut App, t: &Theme, p: Pane, left: bool, i: usize, n: usize) -> egui::Id {
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(6.0, 16.0), Sense::hover());
         ui.painter().rect_filled(r, 0.0, t.red);
-        ui.label(RichText::new(p.name().to_uppercase()).font(look::poster(13.0)).color(t.text));
+        ui.label(RichText::new(title(p, ui.available_width())).font(look::poster(13.0)).color(t.text));
         crate::float::pull_out(ui, app, t, p);
         ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
             let m = ui.menu_button(RichText::new("···").font(bold(14.0)), |ui| {
@@ -118,7 +123,7 @@ fn header(ui: &mut Ui, app: &mut App, t: &Theme, p: Pane, left: bool, i: usize, 
                     there.push(here.remove(i));
                     done = true;
                 }
-                if ui.button("Close this pane").clicked() {
+                if ui.button("Close this panel").clicked() {
                     here.remove(i);
                     done = true;
                 }
@@ -127,7 +132,7 @@ fn header(ui: &mut Ui, app: &mut App, t: &Theme, p: Pane, left: bool, i: usize, 
                     ui.close_menu();
                 }
             });
-            let name = format!("{} pane options", p.name());
+            let name = format!("{} panel options", p.name());
             m.response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &name));
             m.response.id
         })

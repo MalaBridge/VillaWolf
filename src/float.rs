@@ -13,6 +13,7 @@ fn ids(p: Pane) -> Option<(&'static str, &'static str)> {
         Pane::Keypad => Some(("pane.float", "pane.keypad")),
         Pane::Inspector => Some(("pane.floatinsp", "pane.inspector")),
         Pane::Filter => Some(("pane.floatfilter", "pane.filter")),
+        Pane::Fretted => Some(("pane.floatfretted", "pane.fretted")),
         _ => None,
     }
 }
@@ -28,7 +29,7 @@ pub fn open(app: &App) -> Vec<Pane> {
 }
 /// The narrowest and widest a floating pane gets.
 fn widths(p: Pane) -> (f32, f32) {
-    if p == Pane::Keypad { (140.0, 520.0) } else { (170.0, 700.0) }
+    if matches!(p, Pane::Keypad | Pane::Fretted) { (140.0, 520.0) } else { (170.0, 700.0) }
 }
 pub fn id(p: Pane, part: &str) -> egui::Id {
     egui::Id::new(("float", p.name(), part))
@@ -92,7 +93,7 @@ pub fn show(ctx: &Context, app: &mut App, t: &Theme, p: Pane, over: Rect) -> Opt
             let (r, _) = ui.allocate_exact_size(vec2(w - 14.0, 22.0), Sense::hover());
             let grip = handle(ui, r.with_max_x(r.right() - 52.0), p);
             ui.painter().rect_filled(Rect::from_min_size(r.min + vec2(0.0, 3.0), vec2(6.0, 16.0)), 0.0, t.red);
-            ui.painter().text(r.left_center() + vec2(13.0, 0.0), Align2::LEFT_CENTER, p.name().to_uppercase(), look::poster(13.0), t.text);
+            ui.painter().text(r.left_center() + vec2(13.0, 0.0), Align2::LEFT_CENTER, crate::panes::title(p, r.width()), look::poster(13.0), t.text);
             let at = |i: f32| Rect::from_min_size(pos2(r.right() - 24.0 - 27.0 * i, r.top()), vec2(24.0, 22.0));
             let k = shortcut(app, float);
             let dock = key(ui, t, at(1.0), id(p, "dock"), Sense::click(), Key1 { icon: Icon::Line("dock"), name: "Dock at the side", key: &k, on: false, dim: false });
@@ -101,7 +102,7 @@ pub fn show(ctx: &Context, app: &mut App, t: &Theme, p: Pane, over: Rect) -> Opt
                 app.run(float);
             }
             let k = shortcut(app, hide);
-            if key(ui, t, at(0.0), id(p, "close"), Sense::click(), Key1 { icon: Icon::Line("close"), name: "Hide this pane", key: &k, on: false, dim: false }).clicked() {
+            if key(ui, t, at(0.0), id(p, "close"), Sense::click(), Key1 { icon: Icon::Line("close"), name: "Hide this panel", key: &k, on: false, dim: false }).clicked() {
                 app.run(hide);
             }
             // As high as what is in it, unless a height was set by hand. Scrolls when that is too low.

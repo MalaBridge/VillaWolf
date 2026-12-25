@@ -59,7 +59,7 @@ pub const ARTICLES: &[(&str, &str)] = &[
     ),
     (
         "Guitar and tablature",
-        "Guitars, electric bass and ukulele open with notation and tablature. Both staves show the same music, so write in either.\nNotation + tab, Tab only and Notation only are in the Players workspace, for each instrument on its own.\nOn the tablature staff, up and down choose the string, the digits above the letters write the fret, and the number pad sets the note value.\nWith a tablature note selected, type a digit to change its fret. Ctrl with up or down moves it to another string at the same pitch.\nShift+K draws a chord diagram: type a name such as Am7, or frets such as x02210.\nBends, slides, palm mute and let ring are in the Sound workspace and under “Guitar and extras” below the keypad.",
+        "Guitars, electric bass and ukulele open with notation and tablature. Both staves show the same music, so write in either.\nNotation + tab, Tab only and Notation only are in the Players workspace, for each instrument on its own.\nOn the tablature staff, up and down choose the string, the digits above the letters write the fret, and the number pad sets the note value.\nWith a tablature note selected, type a digit to change its fret. Ctrl with up or down moves it to another string at the same pitch.\nShift+K draws a chord diagram: type a name such as Am7, or frets such as x02210.\nBends, slides, palm mute, let ring and the rest are in the Fretted instruments panel: Review, then Panels, or Shift+F7. It works like the keypad, and its pages are Shift+F7 onwards. The number pad plays whichever of the two you turned to last; F7 gives it back to the keypad.",
     ),
     (
         "Drums",
@@ -79,11 +79,11 @@ pub const ARTICLES: &[(&str, &str)] = &[
     ),
     (
         "Working without a mouse",
-        "F6 moves between the score, the ribbon and the panes; Tab moves inside them; Space or Enter presses a button. A red outline shows where you are.\nThe comma key finds any command by name and shows its shortcut. L, Q and Z open the lines, clefs and symbols; K and T the key and time signatures.\nCtrl+Shift+1 to Ctrl+Shift+9 switch workspaces. Ctrl+Alt+G goes to a bar, Ctrl+Shift+G to a page.\nScreen readers hear the name of every control and a description of the selected note. Navigation by note is spoken; the page itself is a picture.\nThe shortcuts follow Sibelius. “Customise keyboard shortcuts” in the File menu shows them all and changes any of them.\nPreferences change the colours and the size of the interface.",
+        "F6 moves between the score, the ribbon and the panels; Tab moves inside them; Space or Enter presses a button. A red outline shows where you are.\nThe comma key finds any command by name and shows its shortcut. L, Q and Z open the lines, clefs and symbols; K and T the key and time signatures.\nCtrl+Shift+1 to Ctrl+Shift+9 switch workspaces. Ctrl+Alt+G goes to a bar, Ctrl+Shift+G to a page.\nScreen readers hear the name of every control and a description of the selected note. Navigation by note is spoken; the page itself is a picture.\nThe shortcuts follow Sibelius. “Customise keyboard shortcuts” in the File menu shows them all and changes any of them.\nPreferences change the colours and the size of the interface.",
     ),
     (
         "Checking the score",
-        "The Check score pane lists notes outside an instrument's range, repeats and jumps that lead nowhere, unplayable tablature and similar things.\nClick a line to go there. These are suggestions. VillaWolf never changes your music by itself.",
+        "The Check score panel lists notes outside an instrument's range, repeats and jumps that lead nowhere, unplayable tablature and similar things.\nClick a line to go there. These are suggestions. VillaWolf never changes your music by itself.",
     ),
 ];
 

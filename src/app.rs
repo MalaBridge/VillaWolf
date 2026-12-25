@@ -76,9 +76,10 @@ pub enum Pane {
     History,
     Checks,
     Filter,
+    Fretted,
 }
 impl Pane {
-    pub const ALL: [(Pane, &'static str); 7] = [
+    pub const ALL: [(Pane, &'static str); 8] = [
         (Pane::Keypad, "Keypad"),
         (Pane::Inspector, "Inspector"),
         (Pane::Mixer, "Mixer"),
@@ -86,6 +87,7 @@ impl Pane {
         (Pane::History, "History"),
         (Pane::Checks, "Checks"),
         (Pane::Filter, "Filter"),
+        (Pane::Fretted, "Fretted instruments"),
     ];
     pub fn name(&self) -> &'static str {
         Self::ALL.iter().find(|p| p.0 == *self).unwrap().1
@@ -125,6 +127,7 @@ pub struct Prefs {
     pub float: Float,
     pub float_inspector: Float,
     pub float_filter: Float,
+    pub float_fretted: Float,
     /// Widths of the two sides.
     pub left_w: f32,
     pub right_w: f32,
@@ -150,6 +153,7 @@ impl Default for Prefs {
             float: Float::default(),
             float_inspector: Float { x: 320.0, w: 290.0, left: false, ..Float::default() },
             float_filter: Float { x: 620.0, w: 260.0, left: false, ..Float::default() },
+            float_fretted: Float { x: 260.0, y: 200.0, ..Float::default() },
             left_w: 178.0,
             right_w: 232.0,
             recent: vec![],
@@ -170,6 +174,7 @@ impl Prefs {
             Pane::Keypad => Some(&self.float),
             Pane::Inspector => Some(&self.float_inspector),
             Pane::Filter => Some(&self.float_filter),
+            Pane::Fretted => Some(&self.float_fretted),
             _ => None,
         }
     }
@@ -178,6 +183,7 @@ impl Prefs {
             Pane::Keypad => Some(&mut self.float),
             Pane::Inspector => Some(&mut self.float_inspector),
             Pane::Filter => Some(&mut self.float_filter),
+            Pane::Fretted => Some(&mut self.float_fretted),
             _ => None,
         }
     }
@@ -313,6 +319,9 @@ pub struct App {
 
     pub tab: usize,
     pub keypad_page: usize,
+    pub fretted_page: usize,
+    /// The number pad was given to the fretted instruments panel.
+    pub fret_pad: bool,
     pub dialog: Option<Dialog>,
     pub palette: Option<String>,
     pub palette_ix: usize,
@@ -373,6 +382,8 @@ impl App {
             fret_typed: None,
             tab: 0,
             keypad_page: 0,
+            fretted_page: 0,
+            fret_pad: false,
             dialog: None,
             palette: None,
             palette_ix: 0,

@@ -18,6 +18,7 @@ mod finale;
 mod float;
 mod fonts;
 mod fontui;
+mod fretpad;
 mod guitar;
 #[cfg(test)]
 mod handtests;

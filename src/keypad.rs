@@ -139,18 +139,25 @@ pub fn pressed(key: Key, physical: Option<Key>) -> Option<Pad> {
         _ => return None,
     })
 }
-pub fn cell(page: usize, p: Pad) -> Cell {
-    PLACES.iter().position(|x| x.0 == p).map_or(Blank, |i| PAGES[page].cells[i])
+pub fn cell(page: &Page, p: Pad) -> Cell {
+    PLACES.iter().position(|x| x.0 == p).map_or(Blank, |i| page.cells[i])
 }
 
 impl App {
     /// A key on the number pad, or the button in its place.
     pub fn pad(&mut self, p: Pad) {
+        if self.fret_pad() {
+            return if p == Pad::Add { self.next_fret_page() } else { self.press(&crate::fretpad::PAGES[self.fretted_page], p) };
+        }
         if p == Pad::Add {
             self.run("pad.next");
             return;
         }
-        match cell(self.keypad_page, p) {
+        self.press(&PAGES[self.keypad_page], p);
+    }
+    /// One key of a page.
+    pub fn press(&mut self, page: &Page, p: Pad) {
+        match cell(page, p) {
             Do(id) => {
                 self.run(id);
             }
@@ -160,7 +167,7 @@ impl App {
     }
 }
 
-const GAP: f32 = 3.0;
+pub const GAP: f32 = 3.0;
 
 pub struct Key1<'a> {
     pub icon: Icon,
@@ -219,25 +226,30 @@ fn drag_tool(app: &mut App, resp: &Response) {
     }
 }
 
-pub fn show(ui: &mut Ui, app: &mut App, t: &Theme) {
-    ui.spacing_mut().item_spacing = vec2(GAP, GAP);
+/// Everything grows with the width.
+fn row_height(full: f32) -> f32 {
+    (24.0 * full / 160.0).max(20.0)
+}
+/// The pages side by side. Returns the one that was clicked.
+pub fn tabs(ui: &mut Ui, t: &Theme, pages: &[Page], now: usize, keys: &[&str]) -> Option<usize> {
     let full = ui.available_width();
-    // Everything grows with the width.
-    let row = (24.0 * full / 160.0).max(20.0);
-    // The six pages.
+    let row = row_height(full);
     let (bar, _) = ui.allocate_exact_size(vec2(full, row), Sense::hover());
-    let w = (full - 5.0 * GAP) / 6.0;
-    for (i, p) in PAGES.iter().enumerate() {
+    let w = (full - (pages.len() - 1) as f32 * GAP) / pages.len() as f32;
+    let mut hit = None;
+    for (i, p) in pages.iter().enumerate() {
         let r = Rect::from_min_size(bar.min + vec2(i as f32 * (w + GAP), 0.0), vec2(w, row));
-        let k = Key1 { icon: p.icon, name: p.name, key: ["F7", "F8", "F9", "F10", "F11", "F12"][i], on: app.keypad_page == i, dim: false };
-        if key(ui, t, r, ui.id().with(("page", i)), Sense::click(), k).clicked() {
-            app.keypad_page = i;
+        if key(ui, t, r, ui.id().with(("page", i)), Sense::click(), Key1 { icon: p.icon, name: p.name, key: keys[i], on: now == i, dim: false }).clicked() {
+            hit = Some(i);
         }
     }
-    ui.add_space(2.0);
-
-    // The keys, five rows of four, where the number pad has them.
-    let page = app.keypad_page;
+    hit
+}
+/// The keys, five rows of four, where the number pad has them. Returns the one that was clicked
+/// and the two places on the right that aren't part of a page.
+pub fn keys(ui: &mut Ui, app: &mut App, t: &Theme, page: &Page) -> (Option<Pad>, Rect, Rect) {
+    let full = ui.available_width();
+    let mut pressed = None;
     let w = (full - 3.0 * GAP) / 4.0;
     let h = w.max(26.0);
     let (area, _) = ui.allocate_exact_size(vec2(full, 5.0 * h + 4.0 * GAP), Sense::hover());
@@ -254,7 +266,7 @@ pub fn show(ui: &mut Ui, app: &mut App, t: &Theme) {
         let r = place(*c, *r, *cw, *rh);
         let hint = format!("number pad {label}");
         let id = base.with(i);
-        let hit = match PAGES[page].cells[i] {
+        let hit = match page.cells[i] {
             Do(cmd) => {
                 let c = get(cmd).expect("keypad commands exist");
                 key(ui, t, r, id, Sense::click(), Key1 { icon: c.icon, name: c.name, key: &hint, on: app.is_on(cmd), dim: !app.can(cmd) }).clicked()
@@ -266,10 +278,26 @@ pub fn show(ui: &mut Ui, app: &mut App, t: &Theme) {
             }
         };
         if hit {
-            app.pad(*pad);
+            pressed = Some(*pad);
         }
     }
-    let (top, low) = (place(3, 1, 1, 1), place(3, 2, 1, 1));
+    (pressed, place(3, 1, 1, 1), place(3, 2, 1, 1))
+}
+
+pub fn show(ui: &mut Ui, app: &mut App, t: &Theme) {
+    ui.spacing_mut().item_spacing = vec2(GAP, GAP);
+    let full = ui.available_width();
+    let row = row_height(full);
+    if let Some(i) = tabs(ui, t, &PAGES, app.keypad_page, &["F7", "F8", "F9", "F10", "F11", "F12"]) {
+        (app.keypad_page, app.fret_pad) = (i, false);
+    }
+    ui.add_space(2.0);
+    let page = app.keypad_page;
+    let (hit, top, low) = keys(ui, app, t, &PAGES[page]);
+    if let Some(p) = hit {
+        app.press(&PAGES[page], p);
+    }
+    let base = ui.id().with("tools");
     if page < 2 {
         let k = Key1 { icon: Icon::Line("pitch-tool"), name: "Correct the pitch: drag up or down, left for flat, right for sharp", key: "", on: false, dim: false };
         let r = key(ui, t, top, base.with("pitch"), Sense::click_and_drag(), k);
@@ -290,7 +318,7 @@ pub fn show(ui: &mut Ui, app: &mut App, t: &Theme) {
         }
         let k = Key1 { icon: Icon::Line("page-next"), name: "Next keypad page", key: "number pad +", on: false, dim: false };
         if key(ui, t, low, base.with("next"), Sense::click(), k).clicked() {
-            app.pad(Pad::Add);
+            app.run("pad.next");
         }
     }
     ui.add_space(2.0);
@@ -311,9 +339,7 @@ pub fn show(ui: &mut Ui, app: &mut App, t: &Theme) {
     }
 
     // What VillaWolf has beyond the six pages.
-    CollapsingHeader::new("Guitar and extras").id_salt("extras").show_unindented(ui, |ui| {
-        grid(ui, app, t, 3, 30.0, &["gtr.bend.1", "gtr.bend.2", "gtr.slide", "span.13", "span.14", "art.8"]);
-        grid(ui, app, t, 2, 30.0, &["gtr.string.up", "gtr.string.down", "type.chord", "type.diagram"]);
+    CollapsingHeader::new("Extras").id_salt("extras").show_unindented(ui, |ui| {
         grid(ui, app, t, 4, 30.0, &["tup.3", "art.10", "art.11", "art.12", "art.13", "art.14", "art.17", "span.0"]);
         grid(ui, app, t, 4, 30.0, &["dyn.pp", "dyn.p", "dyn.mp", "dyn.mf", "dyn.f", "dyn.ff", "span.1", "span.2"]);
         ui.label(RichText::new("With the caret on tablature, the digits above the letters write frets. The number pad sets the note value.").font(narrow(13.0)).color(t.dim));
@@ -337,7 +363,7 @@ mod tests {
     #[test]
     fn first_page_matches_the_number_pad() {
         let want = [(Pad::K7, "acc.0"), (Pad::K8, "acc.1"), (Pad::K9, "acc.-1"), (Pad::K4, "dur.2"), (Pad::K5, "dur.1"), (Pad::K6, "dur.0"), (Pad::K1, "dur.5"), (Pad::K2, "dur.4"), (Pad::K3, "dur.3"), (Pad::K0, "write.rest"), (Pad::Decimal, "dur.dot"), (Pad::Enter, "note.tie"), (Pad::Divide, "art.2"), (Pad::Multiply, "art.0"), (Pad::Subtract, "art.1")];
-        want.iter().for_each(|(p, id)| assert_eq!(cell(0, *p), Do(id), "{p:?}"));
+        want.iter().for_each(|(p, id)| assert_eq!(cell(&PAGES[0], *p), Do(id), "{p:?}"));
     }
     #[test]
     fn number_pad_is_told_from_the_top_row() {
@@ -512,7 +538,7 @@ mod tests {
             (0..3).for_each(|_| frame(&mut a, vec![]));
             let w = wide();
             drag(&mut a, pos2(1200.0 - w, 700.0), vec2(w - 20.0, 0.0));
-            assert!((wide() - if p.0 == Pane::Keypad { 140.0 } else { 170.0 }).abs() < 2.0, "{} narrow: {}", p.1, wide());
+            assert!((wide() - if matches!(p.0, Pane::Keypad | Pane::Fretted) { 140.0 } else { 170.0 }).abs() < 2.0, "{} narrow: {}", p.1, wide());
             assert!((a.prefs.right_w - wide()).abs() < 0.1, "the width is kept");
         }
         a.prefs.right = vec![Pane::Keypad, Pane::Inspector];

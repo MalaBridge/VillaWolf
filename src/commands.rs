@@ -379,17 +379,22 @@ static LIST: &[Command] = &[
     k("pad.3", "Keypad: articulations", "Keypad", "F10", None, "", "page"),
     k("pad.4", "Keypad: jazz articulations", "Keypad", "F11", None, "", "page"),
     k("pad.5", "Keypad: accidentals", "Keypad", "F12", None, "", "page"),
+    k("fpad.0", "Fretted instruments: techniques", "Fretted instruments", "Shift+F7", None, "", "page guitar panel"),
+    k("fpad.1", "Fretted instruments: fingering and chords", "Fretted instruments", "Shift+F8", None, "", "page guitar panel"),
+    k("fpad.2", "Fretted instruments: staves", "Fretted instruments", "Shift+F9", None, "", "page guitar panel"),
     k("pad.next", "Next keypad page", "Keypad", "", None, "", "layout"),
-    k("pane.keypad", "Show or hide the keypad", "Panes", "Ctrl+Alt+K Alt+K", Line("keypad"), "Keypad", "panel"),
-    k("pane.float", "Float the keypad over the score, or dock it", "Panes", "Alt+Shift+K", Line("float"), "Float keypad", "undock detach move window"),
-    k("pane.floatinsp", "Float the inspector over the score, or dock it", "Panes", "Alt+Shift+I", Line("float"), "Float inspector", "undock detach move window properties"),
-    k("pane.inspector", "Show or hide the inspector", "Panes", "Ctrl+Shift+I Alt+I", Line("inspector"), "Inspector", "properties panel"),
-    k("pane.mixer", "Show or hide the mixer", "Panes", "M Ctrl+Alt+M", Line("mixer"), "Mixer", "volume sounds panel"),
-    k("pane.filter", "Show or hide the filters", "Panes", "Ctrl+Alt+F", Line("filter"), "Filter", "select only copy kind panel"),
-    k("pane.floatfilter", "Float the filters over the score, or dock them", "Panes", "Alt+Shift+F", Line("float"), "Float filters", "undock detach move window select"),
-    k("pane.parts", "Show or hide the parts list", "Panes", "", Line("part"), "Parts", "panel"),
-    k("pane.history", "Show or hide the history", "Panes", "", Line("history"), "History", "undo list panel"),
-    k("pane.checks", "Show or hide the score check", "Panes", "", Line("checks"), "Check score", "proofread validate errors panel"),
+    k("pane.keypad", "Show or hide the keypad", "Panels", "Ctrl+Alt+K Alt+K", Line("keypad"), "Keypad", "panel"),
+    k("pane.float", "Float the keypad over the score, or dock it", "Panels", "Alt+Shift+K", Line("float"), "Float keypad", "undock detach move window"),
+    k("pane.floatinsp", "Float the inspector over the score, or dock it", "Panels", "Alt+Shift+I", Line("float"), "Float inspector", "undock detach move window properties"),
+    k("pane.inspector", "Show or hide the inspector", "Panels", "Ctrl+Shift+I Alt+I", Line("inspector"), "Inspector", "properties panel"),
+    k("pane.fretted", "Show or hide the fretted instruments", "Panels", "Ctrl+Alt+Shift+P", Line("guitar"), "Fretted instruments", "guitar bass ukulele tab panel"),
+    k("pane.floatfretted", "Float the fretted instruments over the score, or dock them", "Panels", "Alt+Shift+P", Line("float"), "Float fretted", "undock detach move window guitar"),
+    k("pane.mixer", "Show or hide the mixer", "Panels", "M Ctrl+Alt+M", Line("mixer"), "Mixer", "volume sounds panel"),
+    k("pane.filter", "Show or hide the filters", "Panels", "Ctrl+Alt+F", Line("filter"), "Filter", "select only copy kind panel"),
+    k("pane.floatfilter", "Float the filters over the score, or dock them", "Panels", "Alt+Shift+F", Line("float"), "Float filters", "undock detach move window select"),
+    k("pane.parts", "Show or hide the parts list", "Panels", "", Line("part"), "Parts", "panel"),
+    k("pane.history", "Show or hide the history", "Panels", "", Line("history"), "History", "undo list panel"),
+    k("pane.checks", "Show or hide the score check", "Panels", "", Line("checks"), "Check score", "proofread validate errors panel"),
     k("app.palette", "Find a command", "VillaWolf", "Comma Alt+0", Line("search"), "", "search palette"),
     k("app.help", "Help", "VillaWolf", "F1", Line("help"), "Help", "manual shortcuts keys"),
     k("app.tour", "Show the first steps again", "VillaWolf", "", Line("tour"), "First steps", "tour onboarding tutorial"),
@@ -498,7 +503,7 @@ pub const TABS: &[(&str, &[(&str, &[&str])])] = &[
         "WORDS",
         &[
             ("Lyrics", &["type.lyric.0", "type.lyric.1", "type.lyric.2"]),
-            ("Harmony", &["type.chord", "type.diagram", "type.figures"]),
+            ("Harmony", &["type.chord", "jazz.poly", "type.diagram", "type.figures"]),
             ("Text", &["type.technique", "type.expression", "type.plain", "type.boxed", "type.dynamic", "type.finger"]),
             ("For everyone", &["type.tempo", "type.rehearsal"]),
             ("Front page", &["score.meta"]),
@@ -512,7 +517,6 @@ pub const TABS: &[(&str, &[(&str, &[&str])])] = &[
             ("Speed", &["play.slower", "play.faster"]),
             ("Balance", &["pane.mixer"]),
             ("Writing", &["play.hear", "play.midi"]),
-            ("Guitar", &["gtr.bend.1", "gtr.bend.2", "gtr.slide", "span.13", "span.14", "gtr.string.up", "gtr.string.down"]),
             ("Sound files", &["file.export"]),
         ],
     ),
@@ -551,7 +555,7 @@ pub const TABS: &[(&str, &[(&str, &[&str])])] = &[
         &[
             ("Proof", &["pane.checks", "pane.history"]),
             ("Safety", &["file.backups"]),
-            ("Panes", &["pane.keypad", "pane.float", "pane.inspector", "pane.floatinsp", "pane.filter", "pane.floatfilter", "pane.mixer", "pane.parts"]),
+            ("Panels", &["pane.keypad", "pane.float", "pane.inspector", "pane.floatinsp", "pane.filter", "pane.floatfilter", "pane.fretted", "pane.floatfretted", "pane.mixer", "pane.parts"]),
             ("Look", &["app.theme", "app.paper", "app.ribbon"]),
             ("VillaWolf", &["app.help", "app.tour", "app.status", "app.keys", "app.prefs"]),
         ],
@@ -559,7 +563,6 @@ pub const TABS: &[(&str, &[(&str, &[&str])])] = &[
     (
         "JAZZ",
         &[
-            ("Chords", &["type.chord", "jazz.poly"]),
             ("Rhythm section", &["jazz.slashes", "jazz.kicks", "jazz.stop"]),
             ("Style", &["feel.0", "feel.1", "feel.2", "feel.3", "feel.4", "feel.5", "feel.6", "type.capsule"]),
             ("Slides", &["art.18", "art.19", "art.20", "art.21"]),
@@ -840,8 +843,9 @@ impl App {
             ("note", Some(n)) => self.letter(n as i8, false),
             ("add", Some(n)) => self.letter(n as i8, true),
             ("int", Some(n)) => self.interval(n as i32),
+            ("fpad", Some(n)) => self.fret_page(n as usize),
             ("pad", Some(n)) => {
-                self.keypad_page = n as usize;
+                (self.keypad_page, self.fret_pad) = (n as usize, false);
                 self.name_page();
             }
             ("tab", Some(n)) => {
@@ -910,7 +914,7 @@ impl App {
             if l.contains(&p) || r.contains(&p) {
                 l.retain(|x| *x != p);
                 r.retain(|x| *x != p);
-            } else if p == Pane::Keypad {
+            } else if matches!(p, Pane::Keypad | Pane::Fretted) {
                 l.push(p);
             } else if p == Pane::Filter {
                 // On top, where it can be seen beside the inspector.
@@ -1414,6 +1418,7 @@ fn pane_of(id: &str) -> Option<Pane> {
         "pane.inspector" => Pane::Inspector,
         "pane.mixer" => Pane::Mixer,
         "pane.filter" => Pane::Filter,
+        "pane.fretted" => Pane::Fretted,
         "pane.parts" => Pane::Parts,
         "pane.history" => Pane::History,
         "pane.checks" => Pane::Checks,

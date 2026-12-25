@@ -147,6 +147,7 @@ const LINE: &[(&str, &str)] = &[
     ("float", include_str!("../assets/icons/lucide/picture-in-picture-2.svg")),
     ("font", include_str!("../assets/icons/lucide/a-large-small.svg")),
     ("gear", include_str!("../assets/icons/lucide/settings.svg")),
+    ("guitar", include_str!("../assets/icons/villawolf/guitar.svg")),
     ("groups", include_str!("../assets/icons/villawolf/groups.svg")),
     ("hear", include_str!("../assets/icons/lucide/volume-2.svg")),
     ("help", include_str!("../assets/icons/lucide/circle-question-mark.svg")),
@@ -296,7 +297,7 @@ mod tests {
     /// Every icon a command or keypad button names exists, and draws at every screen scale.
     #[test]
     fn every_icon_draws() {
-        let pads = crate::keypad::PAGES.iter().flat_map(|p| p.cells.iter().filter_map(|c| if let crate::keypad::Cell::Soon(_, i) = c { Some(*i) } else { None }).chain([p.icon]));
+        let pads = crate::keypad::PAGES.iter().chain(crate::fretpad::PAGES.iter()).flat_map(|p| p.cells.iter().filter_map(|c| if let crate::keypad::Cell::Soon(_, i) = c { Some(*i) } else { None }).chain([p.icon]));
         let used = crate::commands::all().iter().map(|c| c.icon).chain(pads).chain(LINE.iter().map(|i| Icon::Line(i.0))).chain(MUSIC.iter().map(|i| Icon::Music(i.0)));
         for i in used.filter(|i| !matches!(i, Icon::None | Icon::Word(_))) {
             for (px, side) in [(14, 14.0), (20, 20.0), (25, 20.0), (30, 20.0), (40, 20.0), (44, 44.0)] {
