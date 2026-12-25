@@ -584,7 +584,7 @@ pub fn page(p: &Picture) -> Sheet {
     sizes.sort_by(f32::total_cmp);
     sizes.dedup_by(|a, b| (*a / *b - 1.0).abs() < 0.1);
     for size in sizes {
-        let fits = |d: usize| on[d] && (0.26 * size..0.72 * size).contains(&(down[d] as f32));
+        let fits = |d: usize| on[d] && (0.26 * size..0.84 * size).contains(&(down[d] as f32));
         let block: Vec<bool> = (0..w * h).map(fits).collect();
         for (s, dots) in strokes(&block, w, h, false, (0.85 * size) as usize, 1) {
             let (x, y) = ((s.a[0] + s.b[0]) / 2.0, (s.a[1] + s.b[1]) / 2.0);
@@ -595,7 +595,7 @@ pub fn page(p: &Picture) -> Sheet {
             if staff.y.len() == 5 && s.w < 0.36 * size && long < 1.2 * size {
                 continue;
             }
-            if !(0.24 * size..0.75 * size).contains(&s.w) || off > 0.32 * s.w || long < 1.5 * s.w || (s.b[1] - s.a[1]).abs() > 0.6 * long {
+            if !(0.24 * size..0.86 * size).contains(&s.w) || off > 0.32 * s.w || long < 1.5 * s.w || (s.b[1] - s.a[1]).abs() > 0.6 * long {
                 continue;
             }
             let g = staff.gap;
@@ -719,6 +719,20 @@ pub fn page(p: &Picture) -> Sheet {
             continue;
         }
         let look = b.look(w);
+        // Flags are known by where they hang, as every font draws them its own way.
+        if (0.45 * g..1.6 * g).contains(&bw) && (1.3 * g..4.2 * g).contains(&bh) && at.is_some_and(|a| a.1 < 8.0) {
+            let tip = out.segs.iter().filter(|l| l.upright() && l.w < 0.35 * g).find_map(|l| {
+                let (a, z) = (l.a[1].min(l.b[1]), l.a[1].max(l.b[1]));
+                let by = (l.x() - bb[0]).abs() < 0.35 * g && z - a > 1.4 * g;
+                if by && (bb[1] - a).abs() < 0.8 * g && bb[3] < z + 0.5 * g { Some(true) } else if by && (bb[3] - z).abs() < 0.8 * g && bb[1] > a - 0.5 * g { Some(false) } else { None }
+            });
+            let m = shape::music(&look, bh / g);
+            if let Some(up) = tip.filter(|_| m.is_none_or(|m| m.1 < 0.62 || ('\u{E240}'..='\u{E245}').contains(&m.0)) && fill < 0.62) {
+                let n = match m { Some((c, s)) if s > 0.5 && ('\u{E240}'..='\u{E245}').contains(&c) => (c as u32 - 0xE240) / 2, _ => 0 };
+                out.signs.push(Sign { text: char::from_u32(0xE240 + 2 * n + !up as u32).unwrap().into(), bb, em: 4.0 * g, sure: 0.8, look: None });
+                continue;
+            }
+        }
         // Numbers on neighbouring strings that touch.
         if let Some(s) = at.filter(|a| a.1 == 0.0 && a.0.y.len() != 5).map(|a| a.0).filter(|_| bh > 1.45 * g && bw < 2.4 * g) {
             let mut row = vec![0usize; b.y1 - b.y0];
