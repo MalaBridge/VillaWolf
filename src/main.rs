@@ -12,6 +12,7 @@ mod edit;
 mod engrave;
 mod files;
 mod filter;
+mod finale;
 mod float;
 mod guitar;
 mod help;
@@ -22,6 +23,7 @@ mod look;
 mod midi_in;
 mod model;
 mod musicxml;
+mod xmllook;
 mod panes;
 mod perform;
 mod sample;
@@ -37,7 +39,7 @@ use std::path::PathBuf;
 
 const HELP: &str = "VillaWolf, music notation
 
-  villawolf [file]                  open a score, MusicXML or MIDI file
+  villawolf [file]                  open a score, Finale, MusicXML or MIDI file
   villawolf --export out.ext file   convert without a window (pdf png svg musicxml mid wav vwolf)
   villawolf --screenshot out.png    draw the window, save a picture of it and leave
   villawolf --self-test out.json    drive the app with scripted input and write the results

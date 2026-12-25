@@ -772,7 +772,7 @@ const EXPORTS: [(&str, &str, &str); 6] = [
     ("PDF", "pdf", "For printing and sharing. Exact page size, sharp at any zoom. Text in the file can't be searched."),
     ("PNG pictures", "png", "One picture per page, for slides, web pages and messages."),
     ("SVG drawings", "svg", "One vector drawing per page, for design programs."),
-    ("MusicXML", "musicxml", "For other notation programs. Notes, words and most marks travel; hand-made placement, ossia staves and house style don't. A list of what was left out appears afterwards."),
+    ("MusicXML", "musicxml", "For other notation programs. Notes, words, most marks and the page layout travel; ossia staves and linked parts don't. A list of what was left out appears afterwards."),
     ("MIDI", "mid", "For sequencers. Holds the performance, not the notation."),
     ("Sound (WAV)", "wav", "The built-in instruments as a sound file, with your mixer settings."),
 ];

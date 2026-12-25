@@ -10,6 +10,7 @@ printed page use the same list, so they agree.
 | `engrave`, `staffdraw`, `draw` | spacing and breaks; each staff's symbols; outlines and pixels |
 | `perform`, `sound` | repeats, tempo and dynamics turned into timed notes; the synthesizer |
 | `files`, `musicxml`, `midi_in` | projects, backups, recovery, PDF, SVG, PNG, MIDI and WAV; MusicXML; MIDI keyboards |
+| `finale`, `xmllook` | Finale files, through the program in `tools/denigma`; the look of imported MusicXML: distances, stems, beams, colours |
 | `guitar`, `check`, `sample` | chord shapes; score checks; sample score and templates |
 | `app`, `act`, `commands` | open score, undo and selection; what each command does; the command list |
 | `keypad` | the six pages, tied to the places of the number pad; `vendor/egui-winit` tells that pad from the top row |

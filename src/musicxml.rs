@@ -3,6 +3,7 @@
 use crate::edit::*;
 use crate::model::*;
 use crate::staffdraw::tab_frets;
+use crate::xmllook;
 use roxmltree::{Document, Node};
 use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
@@ -83,7 +84,7 @@ fn harmony(t: &str) -> Option<String> {
 }
 
 pub fn export(s: &Score) -> (String, Vec<String>) {
-    let mut lost: Vec<String> = vec!["Layout settings, manual nudges and beam choices are only partly described by MusicXML; other programs lay the music out again.".into()];
+    let mut lost: Vec<String> = vec!["Other programs lay the music out again, so page layout and hand-made placement arrive only roughly, and beam choices not at all.".into()];
     if s.staves.iter().any(|x| x.ossia.is_some()) {
         lost.push("Ossia staves were left out: MusicXML has no reliable way to show them.".into());
     }
@@ -104,9 +105,12 @@ pub fn export(s: &Score) -> (String, Vec<String>) {
     o += "<encoding><software>VillaWolf</software></encoding></identification>\n";
     let su = &s.setup;
     let t = |mm: f32| (mm / su.staff_mm * 40.0 * 100.0).round() / 100.0;
+    let ten = |spaces: f32| (spaces * 1000.0).round() / 100.0;
+    let y = &s.style;
+    let widths: String = [("stem", y.stem_w), ("staff", y.staff_line_w), ("light barline", y.barline_w), ("beam", y.beam_w), ("slur middle", y.slur_w)].iter().map(|(k, w)| format!("<line-width type=\"{k}\">{}</line-width>", ten(*w))).collect();
     o += &format!(
-        "<defaults><scaling><millimeters>{}</millimeters><tenths>40</tenths></scaling><page-layout><page-height>{}</page-height><page-width>{}</page-width><page-margins type=\"both\"><left-margin>{}</left-margin><right-margin>{}</right-margin><top-margin>{}</top-margin><bottom-margin>{}</bottom-margin></page-margins></page-layout></defaults>\n",
-        su.staff_mm, t(su.h), t(su.w), t(su.margins[3]), t(su.margins[1]), t(su.margins[0]), t(su.margins[2])
+        "<defaults><scaling><millimeters>{}</millimeters><tenths>40</tenths></scaling><page-layout><page-height>{}</page-height><page-width>{}</page-width><page-margins type=\"both\"><left-margin>{}</left-margin><right-margin>{}</right-margin><top-margin>{}</top-margin><bottom-margin>{}</bottom-margin></page-margins></page-layout><system-layout><system-distance>{}</system-distance></system-layout><staff-layout><staff-distance>{}</staff-distance></staff-layout><appearance>{widths}</appearance></defaults>\n",
+        su.staff_mm, t(su.h), t(su.w), t(su.margins[3]), t(su.margins[1]), t(su.margins[0]), t(su.margins[2]), ten(su.system_gap), ten(su.staff_gap)
     );
     if !m.subtitle.is_empty() {
         o += &format!("<credit page=\"1\"><credit-type>subtitle</credit-type><credit-words>{}</credit-words></credit>\n", esc(&m.subtitle));
@@ -159,6 +163,12 @@ fn bar_out(s: &Score, staves: &[usize], b: usize, first: bool, lines: &HashMap<I
     let len = s.bar_len(b);
     let pick = b == 0 && bar.len.map_or(false, |l| l < s.time_at(0).ticks());
     *o += &format!("<measure number=\"{}\"{}>\n", crate::staffdraw::bar_number(s, b), if pick { " implicit=\"yes\"" } else { "" });
+    // Staves with room of their own say so once, at the start.
+    let ten = |spaces: f32| (spaces * 1000.0).round() / 100.0;
+    let gaps: String = staves.iter().enumerate().filter(|(_, &i)| b == 0 && s.staves[i].extra_gap != 0.0).map(|(k, &i)| format!("<staff-layout number=\"{}\"><staff-distance>{}</staff-distance></staff-layout>", k + 1, ten(s.setup.staff_gap + s.staves[i].extra_gap))).collect();
+    if !gaps.is_empty() {
+        *o += &format!("<print>{gaps}</print>");
+    }
     match b.checked_sub(1).and_then(|x| s.setup.breaks.get(&x)) {
         Some(Break::System) => *o += "<print new-system=\"yes\"/>",
         Some(Break::Page) => *o += "<print new-page=\"yes\"/>",
@@ -292,6 +302,10 @@ fn bar_out(s: &Score, staves: &[usize], b: usize, first: bool, lines: &HashMap<I
                         let notes: String = f.iter().enumerate().filter(|x| *x.1 >= 0).map(|(q, v)| format!("<frame-note><string>{}</string><fret>{v}</fret></frame-note>", f.len() - q)).collect();
                         format!("<harmony><root><root-step>C</root-step></root><kind text=\"\">none</kind><frame><frame-strings>{}</frame-strings><frame-frets>4</frame-frets><first-fret>{base}</first-fret>{notes}</frame><staff>{}</staff></harmony>", f.len(), k + 1)
                     }
+                };
+                let at = xmllook::moved_out(m.dx, m.dy);
+                let x = if at.is_empty() { x } else {
+                    ["<harmony", "<words", "<dynamics"].iter().find(|t| x.contains(**t)).map_or(x.clone(), |t| x.replacen(t, &format!("{t}{at}"), 1))
                 };
                 dirs.push((m.tick, 2, x));
             }
@@ -463,6 +477,7 @@ fn note_out(s: &Score, lines: &HashMap<Id, u8>, staff: usize, k: usize, bar: usi
         return;
     }
     let frets = if st.kind == StaffKind::Tab { tab_frets(&e.notes, &st.tuning) } else { vec![] };
+    let ink = e.color.map_or(String::new(), |c| format!(" color=\"#{:02X}{:02X}{:02X}\"", c[0], c[1], c[2]));
     for (j, n) in e.notes.iter().enumerate() {
         let from = into.contains(&n.pitch.midi());
         let ties = format!("{}{}", if from { "<tie type=\"stop\"/>" } else { "" }, if n.tie { "<tie type=\"start\"/>" } else { "" });
@@ -480,7 +495,7 @@ fn note_out(s: &Score, lines: &HashMap<Id, u8>, staff: usize, k: usize, bar: usi
             }
             _ => String::new(),
         };
-        *o += &format!("<note{}>{}{}{}<duration>{dur}</duration>{ties}{}", if e.hidden { " print-object=\"no\"" } else { "" }, if e.cue || e.slash == Slash::Kick { "<cue/>" } else { "" }, if j > 0 { "<chord/>" } else { "" }, pitch(n), if e.cue { tail.replace("@ACC@", &format!("{acc}")).replacen("</type>", "</type>", 1) } else { tail.replace("@ACC@", &acc) });
+        *o += &format!("<note{ink}{}>{}{}{}<duration>{dur}</duration>{ties}{}", if e.hidden { " print-object=\"no\"" } else { "" }, if e.cue || e.slash == Slash::Kick { "<cue/>" } else { "" }, if j > 0 { "<chord/>" } else { "" }, pitch(n), if e.cue { tail.replace("@ACC@", &format!("{acc}")).replacen("</type>", "</type>", 1) } else { tail.replace("@ACC@", &acc) });
         *o += match (e.slash, e.stem) {
             (Slash::Time, _) => "<stem>none</stem>",
             (Slash::Kick, _) | (_, 1) => "<stem>up</stem>",
@@ -655,6 +670,31 @@ fn num<T: std::str::FromStr>(n: Node, t: &str) -> Option<T> {
     txt(n, t)?.parse().ok()
 }
 
+/// How long the music in every bar is, in whichever part has the most of it.
+fn lengths(parts: &[Node], bars: usize) -> Vec<Tick> {
+    let mut out = vec![0; bars];
+    for p in parts {
+        let mut div = 1.0;
+        for (b, m) in p.children().filter(|c| c.has_tag_name("measure")).enumerate() {
+            let mut pos = 0.0f64;
+            for n in m.children().filter(|n| n.is_element()) {
+                if let Some(d) = (n.has_tag_name("attributes")).then(|| num::<f64>(n, "divisions")).flatten() {
+                    div = d.round().max(1.0);
+                }
+                let d = num::<f64>(n, "duration").unwrap_or(0.0) / div * Q as f64;
+                match n.tag_name().name() {
+                    "note" if kid(n, "chord").is_none() && kid(n, "grace").is_none() => pos += d,
+                    "forward" => pos += d,
+                    "backup" => pos = (pos - d).max(0.0),
+                    _ => {}
+                }
+                out[b] = out[b].max(pos.round() as Tick);
+            }
+        }
+    }
+    out
+}
+
 #[derive(Default)]
 struct Voice {
     evs: Vec<(Tick, Event)>,
@@ -665,19 +705,28 @@ fn read_score(root: Node) -> Result<(Score, Vec<String>), String> {
     let title = kid(root, "work").and_then(|w| txt(w, "work-title")).or_else(|| txt(root, "movement-title")).unwrap_or("Imported score").to_string();
     let mut s = blank(&title, "", &[], 1, TimeSig::new(4, 4), 0, 120.0);
     s.bar_mut(0).tempos.clear();
+    let mut arranger = String::new();
     if let Some(id) = kid(root, "identification") {
         for c in id.children().filter(|c| c.has_tag_name("creator")) {
             let t = c.text().unwrap_or("").trim().to_string();
             match c.attribute("type") {
                 Some("lyricist") | Some("poet") => s.meta.lyricist = t,
                 Some("composer") | None => s.meta.composer = t,
+                Some("arranger") if !t.is_empty() => arranger = t,
                 _ => {}
             }
         }
         s.meta.copyright = txt(id, "rights").unwrap_or("").into();
     }
     if let Some(c) = root.children().find(|c| c.has_tag_name("credit") && txt(*c, "credit-type") == Some("subtitle")) {
-        s.meta.subtitle = txt(c, "credit-words").unwrap_or("").into();
+        // One text block can hold the title and the subtitle together.
+        let t = c.children().filter(|w| w.has_tag_name("credit-words")).filter_map(|w| w.text()).map(str::trim).find(|t| !t.is_empty() && *t != s.meta.title);
+        s.meta.subtitle = t.unwrap_or("").into();
+    }
+    credits(root, &mut s);
+    if !arranger.is_empty() && !s.meta.composer.contains(&arranger) {
+        let own = arranger.to_lowercase().starts_with("arr");
+        s.meta.composer = [s.meta.composer.clone(), if own { arranger } else { format!("arr. {arranger}") }].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ");
     }
     let parts: Vec<Node> = root.children().filter(|c| c.has_tag_name("part")).collect();
     let bars = parts.iter().map(|p| p.children().filter(|c| c.has_tag_name("measure")).count()).max().unwrap_or(0);
@@ -687,6 +736,10 @@ fn read_score(root: Node) -> Result<(Score, Vec<String>), String> {
     s.insert_bars(1, bars - 1);
     let list = kid(root, "part-list");
     let mut metro = false;
+    let mut hints = xmllook::Hints::default();
+    let mut firsts: Vec<(usize, usize)> = vec![];
+    let beams = root.descendants().any(|n| n.has_tag_name("beam"));
+    let lens = lengths(&parts, bars);
     for (pi, part) in parts.iter().enumerate() {
         let id = part.attribute("id").unwrap_or("");
         let sp = list.and_then(|l| l.children().find(|c| c.has_tag_name("score-part") && c.attribute("id") == Some(id)));
@@ -694,8 +747,10 @@ fn read_score(root: Node) -> Result<(Score, Vec<String>), String> {
         let abbr = sp.and_then(|x| txt(x, "part-abbreviation")).unwrap_or("").to_string();
         let midi = sp.and_then(|x| kid(x, "midi-instrument"));
         let program: Option<u8> = midi.and_then(|m| num::<u8>(m, "midi-program")).map(|p| p.saturating_sub(1));
-        let key = sp.and_then(|x| kid(x, "score-instrument")).and_then(|x| txt(x, "instrument-sound")).and_then(|x| x.strip_prefix("villawolf.")).map(String::from);
-        read_part(&mut s, *part, pi, &name, &abbr, program, key.as_deref(), midi, &mut said, &mut metro)?;
+        let sound = sp.and_then(|x| kid(x, "score-instrument")).and_then(|x| txt(x, "instrument-sound"));
+        let base = s.staves.len();
+        read_part(&mut s, *part, pi, &name, &abbr, program, sound, midi, sp, beams, &lens, &mut hints, &mut said, &mut metro)?;
+        firsts.push((base, s.staves.len() - base));
     }
     for i in 0..s.staves.len() {
         s.fix_ties(i);
@@ -727,6 +782,7 @@ fn read_score(root: Node) -> Result<(Score, Vec<String>), String> {
     } else {
         s.setup.staff_mm = staff_size_for(s.staves.len());
     }
+    xmllook::layout(&mut s, root, &parts, &firsts, &mut said);
     if !metro {
         s.bar_mut(0).tempos.push(Tempo { id: new_id(), tick: 0, text: String::new(), bpm: 120.0, beat: Dur::new(2, 0), show_bpm: false, capsule: false, dx: 0.0, dy: 0.0 });
     }
@@ -747,11 +803,45 @@ fn read_score(root: Node) -> Result<(Score, Vec<String>), String> {
         }
     }
     check_sums(&s).map_err(|e| format!("The file could be read, but its bars don't add up ({e})."))?;
-    let report = said.into_iter().map(|(k, n)| if n > 1 { format!("{k} ({n} times)") } else { k.to_string() }).collect();
+    xmllook::apply(&mut s, &hints.looks, &mut said);
+    let mut report: Vec<String> = said.into_iter().map(|(k, n)| if n > 1 { format!("{k} ({n} times)") } else { k.to_string() }).collect();
+    if let Some(l) = hints.missing(&s) {
+        // Missing notes matter most.
+        report.insert(0, l);
+    }
     Ok((s, report))
 }
 
-fn read_clef(c: Node) -> Clef {
+/// Some programs write the title and names only as text on the first page.
+fn credits(root: Node, s: &mut Score) {
+    let of = |k: &str| {
+        let c = root.children().find(|c| c.has_tag_name("credit") && txt(*c, "credit-type") == Some(k))?;
+        let t = c.children().filter(|w| w.has_tag_name("credit-words")).filter_map(|w| w.text()).collect::<Vec<_>>().concat();
+        Some(t.trim().to_string()).filter(|t| !t.is_empty())
+    };
+    if s.meta.title == "Imported score" {
+        if let Some(t) = of("title") {
+            s.meta.title = t;
+        }
+    }
+    for (k, m) in [("composer", &mut s.meta.composer), ("lyricist", &mut s.meta.lyricist), ("rights", &mut s.meta.copyright)] {
+        if m.is_empty() {
+            *m = of(k).unwrap_or_default();
+        }
+    }
+}
+
+/// The clef, and whether VillaWolf has exactly that one.
+fn read_clef(c: Node, said: &mut BTreeMap<&'static str, usize>) -> Clef {
+    let k = clef_of(c);
+    let (sign, line, oct) = clef_xml(k);
+    let same = txt(c, "sign").unwrap_or("G") == sign && (matches!(sign, "percussion" | "TAB") || num::<i32>(c, "line").map_or(true, |l| l == line) && num::<i32>(c, "clef-octave-change").unwrap_or(0) == oct);
+    if !same {
+        *said.entry("A clef that isn't available here was replaced by the nearest one; the pitches are unchanged").or_default() += 1;
+    }
+    k
+}
+fn clef_of(c: Node) -> Clef {
     let oct = num::<i32>(c, "clef-octave-change").unwrap_or(0);
     match (txt(c, "sign").unwrap_or("G"), num::<i32>(c, "line").unwrap_or(0), oct) {
         ("G", _, -1) => Clef::Treble8vb,
@@ -769,18 +859,25 @@ fn read_clef(c: Node) -> Clef {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, program: Option<u8>, key: Option<&str>, midi: Option<Node>, said: &mut BTreeMap<&'static str, usize>, metro: &mut bool) -> Result<(), String> {
+fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, program: Option<u8>, sound: Option<&str>, midi: Option<Node>, sp: Option<Node>, beams: bool, lens: &[Tick], hints: &mut xmllook::Hints, said: &mut BTreeMap<&'static str, usize>, metro: &mut bool) -> Result<(), String> {
     let attrs: Vec<Node> = part.descendants().filter(|n| n.has_tag_name("attributes")).collect();
     let nst = attrs.iter().filter_map(|a| num::<usize>(*a, "staves")).max().unwrap_or(1).clamp(1, 8);
     let first = part.children().find(|c| c.has_tag_name("measure")).and_then(|m| kid(m, "attributes"));
-    let clef0 = |k: usize| -> Clef {
+    let mut clef0 = |k: usize| -> Clef {
         let all: Vec<Node> = first.into_iter().flat_map(|a| a.children().filter(|c| c.has_tag_name("clef"))).collect();
-        all.iter().find(|c| c.attribute("number").unwrap_or("1") == (k + 1).to_string()).map_or(if k == 1 && nst == 2 { Clef::Bass } else { Clef::Treble }, |c| read_clef(*c))
+        all.iter().find(|c| c.attribute("number").unwrap_or("1") == (k + 1).to_string()).map_or(if k == 1 && nst == 2 { Clef::Bass } else { Clef::Treble }, |c| read_clef(*c, said))
     };
-    let clefs: Vec<Clef> = (0..nst).map(clef0).collect();
+    let clefs: Vec<Clef> = (0..nst).map(&mut clef0).collect();
+    let trans = first.and_then(|a| kid(a, "transpose")).map_or((0, 0), |t| {
+        let o: i32 = num(t, "octave-change").unwrap_or(0);
+        let c = num::<f32>(t, "chromatic").unwrap_or(0.0) as i32;
+        let d = num::<i32>(t, "diatonic").unwrap_or_else(|| (c as f32 * 7.0 / 12.0).round() as i32);
+        ((d + o * 7) as i8, (c + o * 12) as i8)
+    });
+    let key = sound.and_then(|x| x.strip_prefix("villawolf."));
     let low = name.to_lowercase();
     // Our own files name the instrument exactly; otherwise match by name, then by sound.
-    let def = key.and_then(def).or_else(|| CATALOG.iter().filter(|d| !d.abbr.is_empty()).find(|d| low == d.name.to_lowercase())).or_else(|| CATALOG.iter().filter(|d| low.contains(&d.name.split(" in ").next().unwrap().to_lowercase())).max_by_key(|d| d.name.len())).or_else(|| if clefs[0] == Clef::Percussion { def("percussion") } else { program.and_then(|p| CATALOG.iter().find(|d| d.program == p)) }).unwrap_or_else(|| crate::model::def(if nst == 2 { "piano" } else { "flute" }).unwrap());
+    let def = key.and_then(def).or_else(|| CATALOG.iter().filter(|d| !d.abbr.is_empty()).find(|d| low == d.name.to_lowercase())).or_else(|| sound.and_then(|x| xmllook::by_sound(x, trans)).filter(|d| d.clefs.len() == nst || !d.clefs.contains(&Clef::Tab))).or_else(|| CATALOG.iter().filter(|d| low.contains(&d.name.split(" in ").next().unwrap().to_lowercase())).max_by_key(|d| d.name.len())).or_else(|| if clefs[0] == Clef::Percussion { def("percussion") } else { program.and_then(|p| CATALOG.iter().find(|d| d.program == p)) }).unwrap_or_else(|| crate::model::def(if nst == 2 { "piano" } else { "flute" }).unwrap());
     let pid = new_id();
     let mut ins = def.instrument();
     if !name.is_empty() {
@@ -792,12 +889,7 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
     if let (Some(p), true) = (program, key.is_none() && clefs[0] != Clef::Percussion) {
         ins.program = p;
     }
-    ins.trans = first.and_then(|a| kid(a, "transpose")).map_or((0, 0), |t| {
-        let o: i32 = num(t, "octave-change").unwrap_or(0);
-        let c = num::<f32>(t, "chromatic").unwrap_or(0.0) as i32;
-        let d = num::<i32>(t, "diatonic").unwrap_or_else(|| (c as f32 * 7.0 / 12.0).round() as i32);
-        ((d + o * 7) as i8, (c + o * 12) as i8)
-    });
+    ins.trans = trans;
     let vol = midi.and_then(|m| num::<f32>(m, "volume")).map_or(1.0, |v| (v / 78.0).clamp(0.0, 1.25));
     let pan = midi.and_then(|m| num::<f32>(m, "pan")).map_or(0.0, |v| (v / 90.0).clamp(-1.0, 1.0));
     s.players.push(Player { id: pid, instr: ins.clone(), family: def.family.into(), volume: if vol == 0.0 { 1.0 } else { vol }, pan, mute: false, solo: false });
@@ -826,6 +918,10 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
         let lines = if kind == StaffKind::Tab { tuning.len() as u8 } else { lines.unwrap_or(5).clamp(1, 5) };
         s.staves.push(Staff { id: sids[k], player: pid, kind, lines, clef: clefs[k], tuning, mirror: None, size: 1.0, ossia: None, hidden: false, extra_gap: 0.0, cells: vec![Arc::new(Cell::default()); s.bars.len()] });
     }
+    // Players who change instrument name each one in the part list.
+    let doubles: HashMap<&str, &str> = sp.into_iter().flat_map(|x| x.children()).filter(|c| c.has_tag_name("score-instrument")).filter_map(|c| Some((c.attribute("id")?, txt(c, "instrument-name").unwrap_or("")))).collect();
+    let sounds: HashMap<&str, &str> = sp.into_iter().flat_map(|x| x.children()).filter(|c| c.has_tag_name("score-instrument")).filter_map(|c| Some((c.attribute("id")?, txt(c, "instrument-sound")?))).collect();
+    let mut playing: Vec<Option<&str>> = vec![sp.and_then(|x| kid(x, "score-instrument")).and_then(|x| x.attribute("id")); nst];
     let (mut div, mut ts) = (1i64, TimeSig::new(4, 4));
     let mut open: HashMap<(String, String), Span> = HashMap::new();
     let mut shift = (-(ins.trans.0 as i32), -(ins.trans.1 as i32));
@@ -834,7 +930,12 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
         let mut far: Tick = 0;
         let mut voices: BTreeMap<(usize, String), Voice> = BTreeMap::new();
         let mut last_start = 0;
+        // Where the notes of a chord go: with its first note.
+        let mut lead: Option<(usize, String)> = None;
         let mut grace: Vec<Grace> = vec![];
+        if pi > 0 {
+            ts = s.time_at(b);
+        }
         let mut nominal = s.bars[b].len.unwrap_or(ts.ticks());
         let implicit = meas.attribute("implicit") == Some("yes");
         for n in meas.children().filter(|n| n.is_element()) {
@@ -858,11 +959,16 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
                             s.bar_mut(b).key = Some(k as i8);
                         }
                     }
-                    if let Some(t) = kid(n, "time") {
-                        let beats = txt(t, "beats").unwrap_or("4").split('+').filter_map(|x| x.trim().parse::<u8>().ok()).sum::<u8>().max(1);
-                        ts = TimeSig { num: beats, den: num(t, "beat-type").unwrap_or(4), symbol: matches!(t.attribute("symbol"), Some("common" | "cut")) };
-                        if ![1, 2, 4, 8, 16, 32].contains(&ts.den) {
-                            ts.den = 4;
+                    if let Some(t) = kid(n, "time").filter(|_| pi > 0) {
+                        if xmllook::metre(t, &mut BTreeMap::new()).map_or(false, |m| m.0 as i64 * ts.den as i64 != ts.num as i64 * m.1 as i64) {
+                            *said.entry("Parts with a time signature of their own were given the main one").or_default() += 1;
+                        }
+                    }
+                    if let Some(t) = kid(n, "time").filter(|_| pi == 0) {
+                        if let Some((n, d)) = xmllook::metre(t, said) {
+                            ts = TimeSig { num: n, den: d, symbol: matches!(t.attribute("symbol"), Some("common" | "cut")) };
+                        } else {
+                            *said.entry("A time signature that can't be shown here was left as it was before").or_default() += 1;
                         }
                         s.bar_mut(b).time = Some(ts);
                         nominal = s.bars[b].len.unwrap_or(ts.ticks());
@@ -881,7 +987,7 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
                     for c in n.children().filter(|c| c.has_tag_name("clef")) {
                         let k = c.attribute("number").and_then(|x| x.parse::<usize>().ok()).unwrap_or(1) - 1;
                         if (b > 0 || pos > 0) && k < nst && clefs[k] != Clef::Tab {
-                            let cl = read_clef(c);
+                            let cl = read_clef(c, said);
                             s.cell_mut(base + k, b).clefs.push(ClefChange { tick: pos, clef: cl });
                         }
                     }
@@ -933,6 +1039,7 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
                     }
                 }
                 "harmony" => {
+                    let (dx, dy) = xmllook::moved(n);
                     let k = num::<usize>(n, "staff").unwrap_or(1).clamp(1, nst) - 1;
                     let at = (pos + num::<f64>(n, "offset").map_or(0, |o| tk(o, div))).max(0);
                     let kind = kid(n, "kind");
@@ -968,12 +1075,25 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
                             }
                             .to_string(),
                         };
+                        // Added and altered notes follow the name, as in 7(b9,#11).
+                        let more: Vec<String> = r.next_siblings().skip(1).take_while(|c| !c.has_tag_name("root")).filter(|c| c.has_tag_name("degree") && c.attribute("print-object") != Some("no")).filter_map(|c| {
+                            let v = txt(c, "degree-value")?;
+                            let a = acc(num(c, "degree-alter").unwrap_or(0.0));
+                            Some(match txt(c, "degree-type") {
+                                Some("subtract") => format!("no{v}"),
+                                Some("add") if a.is_empty() => format!("add{v}"),
+                                _ => format!("{a}{v}"),
+                            })
+                        }).filter(|x| !t.contains(x.as_str())).collect();
+                        if !more.is_empty() {
+                            t += &format!("({})", more.join(","));
+                        }
                         if let Some(x) = after("bass") {
                             t += &format!("/{}{}", txt(x, "bass-step").unwrap_or("C"), acc(num(x, "bass-alter").unwrap_or(0.0)));
                         }
                         names.push(t);
                         }
-                        s.cell_mut(base + k, b).marks.push(Mark { id: new_id(), tick: at, kind: MarkKind::Chord(names.join("|")), dx: 0.0, dy: 0.0 });
+                        s.cell_mut(base + k, b).marks.push(Mark { id: new_id(), tick: at, kind: MarkKind::Chord(names.join("|")), dx, dy });
                     }
                     if let Some(f) = kid(n, "frame") {
                         let c = num::<usize>(f, "frame-strings").unwrap_or(6).clamp(3, 10);
@@ -985,7 +1105,7 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
                                 }
                             }
                         }
-                        s.cell_mut(base + k, b).marks.push(Mark { id: new_id(), tick: at, kind: MarkKind::Frets(v), dx: 0.0, dy: 0.0 });
+                        s.cell_mut(base + k, b).marks.push(Mark { id: new_id(), tick: at, kind: MarkKind::Frets(v), dx, dy });
                     }
                 }
                 "direction" => direction(s, n, b, (pos + num::<f64>(n, "offset").map_or(0, |o| tk(o, div))).max(0), base, nst, &sids, pi, &mut open, metro, said),
@@ -1011,7 +1131,11 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
                         continue;
                     }
                     if chord {
-                        if let (Some(x), Some(v)) = (note, voices.get_mut(&(k, voice))) {
+                        let main = lead.clone().unwrap_or((k, voice));
+                        if main.0 != k {
+                            *said.entry("Chords spread over two staves were written on the staff of their first note").or_default() += 1;
+                        }
+                        if let (Some(x), Some(v)) = (note, voices.get_mut(&main)) {
                             if let Some(e) = v.evs.last_mut() {
                                 e.1.notes.push(x);
                                 e.1.notes.sort_by_key(|n| (n.pitch.midi(), n.pitch.diatonic()));
@@ -1019,6 +1143,23 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
                         }
                         continue;
                     }
+                    if let Some(id) = kid(n, "instrument").and_then(|x| x.attribute("id")).filter(|_| !perc && clefs[k] != Clef::Tab) {
+                        if playing[k].map_or(false, |p| p != id) {
+                            let label = doubles.get(id).copied().unwrap_or("");
+                            let now = (-shift.0 as i8, -shift.1 as i8);
+                            let to = CATALOG.iter().find(|d| d.name.eq_ignore_ascii_case(label)).or_else(|| sounds.get(id).and_then(|x| x.strip_prefix("villawolf.").map_or_else(|| xmllook::by_sound(x, now), crate::model::def)));
+                            if let Some(d) = to {
+                                if pos > 0 {
+                                    *said.entry("A change of instrument inside a bar was moved to the start of that bar").or_default() += 1;
+                                }
+                                s.cell_mut(base + k, b).instr = Some(Instrument { trans: now, ..d.instrument() });
+                            } else {
+                                *said.entry("A change to an instrument that isn't in the list here was skipped").or_default() += 1;
+                            }
+                        }
+                        playing[k] = Some(id);
+                    }
+                    lead = Some((k, voice.clone()));
                     last_start = pos;
                     let start = pos;
                     pos += dur;
@@ -1031,7 +1172,12 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
                     if base_t.is_none() {
                         match (-1..=7).flat_map(|b| [1u8, 0].map(|d| Dur::new(b, d))).find(|d| d.ticks() == dur) {
                             Some(d) => e.dur = d,
-                            None => continue,
+                            None => {
+                                if !e.is_rest() {
+                                    hints.lost.push((name.to_string(), b + 1));
+                                }
+                                continue;
+                            }
                         }
                     }
                     if let Some(t) = kid(n, "time-modification") {
@@ -1041,22 +1187,39 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
                             e.tup = Some(Tup { id: 0, n: a, m, base: nb });
                         }
                     }
-                    e.cue = kid(n, "cue").is_some();
+                    // Two notes trembling into each other are written with double their length.
+                    let pair = n.descendants().find(|c| c.has_tag_name("tremolo") && matches!(c.attribute("type"), Some("start" | "stop")));
+                    if let (Some(p), Some(2)) = (pair, e.tup.filter(|u| u.m == 1).map(|u| u.n)) {
+                        e.tup = None;
+                        e.dur.base += 1;
+                        e.trem = p.text().and_then(|t| t.trim().parse().ok()).unwrap_or(3);
+                        *said.entry("Tremolos between two notes became a tremolo on each note").or_default() += 1;
+                    }
+                    e.cue = kid(n, "cue").is_some() || kid(n, "type").and_then(|t| t.attribute("size")) == Some("cue");
+                    e.color = xmllook::color(n).or_else(|| kid(n, "notehead").and_then(xmllook::color));
                     if txt(n, "stem") == Some("none") && matches!(&e.notes[..], [n] if n.head == Head::Slash) {
                         e.slash = Slash::Time;
                     }
                     e.hidden = n.attribute("print-object") == Some("no");
                     e.grace = std::mem::take(&mut grace);
-                    e.stem = match txt(n, "stem") {
-                        // Only voices that share a staff keep imported stems; others look better automatic.
-                        _ if !e.notes.is_empty() => 0,
-                        _ => 0,
-                    };
+                    if !e.notes.is_empty() {
+                        hints.looks.insert(e.id, xmllook::hint(n, beams));
+                    }
                     for l in n.children().filter(|c| c.has_tag_name("lyric")) {
-                        if let Some(t) = txt(l, "text") {
-                            let verse = l.attribute("number").and_then(|x| x.parse::<u8>().ok()).unwrap_or(1).clamp(1, 4) - 1;
-                            e.lyrics.push(Lyric { text: t.into(), hyphen: matches!(txt(l, "syllabic"), Some("begin" | "middle")), verse });
+                        // Two syllables sung on one note come as several texts with a sign between.
+                        let t = l.children().filter(|c| c.has_tag_name("text") || c.has_tag_name("elision")).map(|c| if c.has_tag_name("elision") { c.text().unwrap_or("‿") } else { c.text().unwrap_or("").trim() }).collect::<String>();
+                        if t.is_empty() {
+                            continue;
                         }
+                        // The verse is a number, or a name that ends in one.
+                        let no = l.attribute("number").unwrap_or("1");
+                        let no = no[no.rfind(|c: char| !c.is_ascii_digit()).map_or(0, |i| i + no[i..].chars().next().map_or(1, |c| c.len_utf8()))..].parse::<u8>().unwrap_or(1).max(1);
+                        if no > 4 {
+                            *said.entry("Verses after the fourth were left out").or_default() += 1;
+                            continue;
+                        }
+                        let syl = l.children().filter(|c| c.has_tag_name("syllabic")).last().and_then(|c| c.text()).map(|t| t.trim());
+                        e.lyrics.push(Lyric { text: t, hyphen: matches!(syl, Some("begin" | "middle")), verse: no - 1 });
                     }
                     let mut tup_end = false;
                     let v_ix = voice.parse::<usize>().map_or(0, |v| (v.max(1) - 1) % 4) as u8;
@@ -1091,6 +1254,7 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
                             }
                             match x.tag_name().name() {
                                 "tuplet" if x.attribute("type") == Some("stop") => tup_end = true,
+                                "tuplet" if x.attribute("show-number") == Some("none") => *said.entry("Tuplet numbers that were hidden are shown").or_default() += 1,
                                 "fermata" => e.art |= art::FERMATA,
                                 "arpeggiate" => {
                                     e.arpeggio = true;
@@ -1136,7 +1300,8 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
                                         }
                                     }
                                 }
-                                _ => {}
+                                "tuplet" | "tied" | "slide" => {}
+                                _ => *said.entry("Some rarely used playing marks have no equivalent here yet and were skipped").or_default() += 1,
                             }
                         }
                     }
@@ -1159,26 +1324,34 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
             let _ = last_start;
         }
         // Irregular bars take the length of what is in them.
-        let len = if pi == 0 && far > 0 && (far != ts.ticks()) && (implicit || far > ts.ticks() || b == 0) {
-            s.bar_mut(b).len = Some(far);
-            far
+        let real = {
+            // The file's own time units may not divide evenly.
+            let (l, grid) = (lens[b], Q / 32);
+            if (l - ts.ticks()).abs() < Q / 64 { ts.ticks() } else { (l + grid / 2) / grid * grid }
+        };
+        let len = if pi == 0 && real > 0 && real != ts.ticks() && (implicit || real > ts.ticks() || b == 0) {
+            s.bar_mut(b).len = Some(real);
+            real
         } else {
             s.bars[b].len.unwrap_or(ts.ticks())
         };
         // Number the voices of each staff in the order they came.
         let mut slot: HashMap<usize, usize> = HashMap::new();
+        let crowd: Vec<usize> = (0..nst).map(|k| voices.keys().filter(|x| x.0 == k).count()).collect();
         for ((k, _), v) in voices {
             let i = slot.entry(k).or_insert(0);
             if *i > 3 {
                 *said.entry("Bars with more than four voices on one staff kept the first four").or_default() += 1;
                 continue;
             }
-            if let Some(evs) = settle(v.evs, len, ts) {
+            let (evs, whole) = settle(v.evs, len, ts, crowd[k] > 1);
+            if let Some(evs) = evs {
                 if evs.iter().any(|e| !e.is_rest() || e.art != 0 || e.hidden) {
                     s.cell_mut(base + k, b).voices[*i] = evs;
                 }
-            } else {
-                *said.entry("A voice with an impossible rhythm was left out").or_default() += 1;
+            }
+            if !whole {
+                hints.lost.push((name.to_string(), b + 1));
             }
             *i += 1;
         }
@@ -1220,63 +1393,119 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
 }
 
 /// Turn loose events into a voice that fills its bar: group tuplets, fill holes with rests.
-fn settle(evs: Vec<(Tick, Event)>, len: Tick, ts: TimeSig) -> Option<Vec<Event>> {
+/// Holes stay unprinted when another voice shares the staff, as they were in the file.
+/// Also says whether every note found its place.
+fn settle(evs: Vec<(Tick, Event)>, len: Tick, ts: TimeSig, hide: bool) -> (Option<Vec<Event>>, bool) {
+    // Rounding in the file's own time units can leave tiny differences.
+    let slack = Q / 64;
+    let near = |a: Tick, b: Tick| (a - b).abs() <= slack;
+    let quiet = |v: Vec<Event>| v.into_iter().map(move |e| Event { hidden: hide, ..e });
+    let sum = |v: &[Event]| v.iter().map(|e| e.ticks()).sum::<Tick>();
     let mut out: Vec<Event> = vec![];
-    let mut pos = 0;
+    let mut whole = true;
     let mut i = 0;
     while i < evs.len() {
         let (at, e) = &evs[i];
-        // Rounding in the file's own time units can leave tiny differences.
-        let slack = Q / 64;
-        if *at > pos + slack {
-            let to = (at / (Q / 32)) * (Q / 32);
-            let r = fill_rests(pos, to, ts);
-            pos += r.iter().map(|e| e.ticks()).sum::<Tick>();
-            out.extend(r);
-        } else if *at + slack < pos {
+        let pos = sum(&out);
+        if *at + slack < pos {
+            whole &= e.is_rest();
             i += 1;
             continue;
         }
-        if let Some(t) = e.tup {
-            let mut j = i;
-            let mut sum = 0;
-            let mut shut = false;
-            while j < evs.len() && !shut {
-                let Some(u) = evs[j].1.tup.filter(|u| (u.n, u.m) == (t.n, t.m)) else { break };
-                sum += evs[j].1.ticks();
-                shut = u.id == 1 || sum == t.total();
-                j += 1;
-            }
-            // Find the unit that makes the written notes a complete group.
-            let base = (0..=7).find(|b| Dur::new(*b, 0).ticks() * t.m as i64 == sum)?;
+        let gap = |to: Tick| -> Vec<Event> { if to > pos + slack { quiet(fill_rests(pos, (to + Q / 64) / (Q / 32) * (Q / 32), ts)).collect() } else { vec![] } };
+        let Some(t) = e.tup else {
+            out.extend(gap(*at));
+            out.push(e.clone());
+            i += 1;
+            continue;
+        };
+        // The usual case: the group is complete, one note after another.
+        let mut j = i;
+        let mut run = 0;
+        let mut shut = false;
+        while j < evs.len() && !shut && near(evs[j].0, at + run) {
+            let Some(u) = evs[j].1.tup.filter(|u| (u.n, u.m) == (t.n, t.m)) else { break };
+            run += evs[j].1.ticks();
+            shut = u.id == 1 || run == t.total();
+            j += 1;
+        }
+        // Find the unit that makes the written notes a complete group.
+        let full = (0..=7).find(|b| Dur::new(*b, 0).ticks() * t.m as i64 == run);
+        // Long enough, but the file does not end a group there and it starts off the beat:
+        // the voice came in halfway through one group and ran on into the next.
+        let astray = run == t.total() && evs[j - 1].1.tup.map_or(false, |u| u.id != 1) && !near(at % run, 0) && !near(at % run, run);
+        let group = |out: &mut Vec<Event>, base: i8| {
             let id = new_id();
-            for x in &evs[i..j] {
-                out.push(Event { tup: Some(Tup { id, base, ..t }), ..x.1.clone() });
+            out.extend(gap(*at));
+            out.extend(evs[i..j].iter().map(|x| Event { tup: Some(Tup { id, base, ..t }), ..x.1.clone() }));
+        };
+        if let Some(base) = full.filter(|_| !astray) {
+            group(&mut out, base);
+            i = j;
+            continue;
+        }
+        // A voice that enters or stops inside a group: rebuild the group around it.
+        let mut found = None;
+        for base in [t.base, t.base - 1, t.base + 1, t.base - 2, t.base + 2].into_iter().filter(|b| (0..=7).contains(b)) {
+            let g = Tup { id: new_id(), base, ..t };
+            let from = (at + slack) / g.total() * g.total();
+            let to = from + g.total();
+            if from < pos || to > len {
+                continue;
             }
-            pos += sum;
+            let end = i + evs[i..].iter().take_while(|x| x.0 + slack < to).count();
+            if evs[i..end].iter().any(|x| x.1.tup.map(|u| (u.n, u.m)) != Some((t.n, t.m)) || x.0 + x.1.ticks() > to + slack) {
+                continue;
+            }
+            let mut v: Vec<Event> = vec![];
+            for (a, x) in &evs[i..end] {
+                let grid = Q / 32;
+                let written = ((a - from) * t.n as i64 / t.m as i64 + grid / 2) / grid * grid;
+                let now = from + sum(&v);
+                v.extend(quiet(fill_tup(now, from + written * t.m as i64 / t.n as i64, from, g)));
+                v.push(Event { tup: Some(g), ..x.clone() });
+            }
+            let now = from + sum(&v);
+            v.extend(quiet(fill_tup(now, to, from, g)));
+            if sum(&v) == g.total() {
+                found = Some((from, end, v));
+                break;
+            }
+        }
+        if let Some((from, end, v)) = found {
+            out.extend(gap(from));
+            out.extend(v);
+            i = end;
+        } else if let Some(base) = full {
+            group(&mut out, base);
             i = j;
         } else {
-            pos += e.ticks();
-            out.push(e.clone());
+            whole &= e.is_rest();
             i += 1;
         }
     }
+    let pos = sum(&out);
     if pos < len {
-        out.extend(fill_rests(pos, len, ts));
+        out.extend(quiet(fill_rests(pos, len, ts)));
     }
-    (out.iter().map(|e| e.ticks()).sum::<Tick>() == len).then_some(out)
+    let fits = sum(&out) == len;
+    (fits.then_some(out), whole && fits)
 }
 
 fn read_note(n: Node, shift: (i32, i32), perc: bool, tab: bool, said: &mut BTreeMap<&'static str, usize>) -> Option<Note> {
     let step = |t: &str| STEP_NAMES.iter().position(|x| *x == t).map(|x| x as i8);
     let head = match txt(n, "notehead") {
-        Some("x") => Head::Cross,
+        Some("x" | "cross") => Head::Cross,
         Some("diamond") => Head::Diamond,
         Some("slash") => Head::Slash,
         Some("triangle") => Head::Triangle,
         Some("circle-x") => Head::CircleX,
         Some("none") => Head::Headless,
-        _ => Head::Normal,
+        None | Some("normal") => Head::Normal,
+        Some(_) => {
+            *said.entry("Unusual notehead shapes were changed to round ones").or_default() += 1;
+            Head::Normal
+        }
     };
     let mut note = if let Some(p) = kid(n, "pitch") {
         let a = num::<f32>(p, "alter").unwrap_or(0.0);
@@ -1310,6 +1539,22 @@ fn read_note(n: Node, shift: (i32, i32), perc: bool, tab: bool, said: &mut BTree
     Some(note)
 }
 
+/// A tempo written as text with a note symbol in it, like "Lively (♩ = 120)": the words, the note and the number.
+fn drawn_tempo(types: &[Node]) -> Option<(String, Dur, f32)> {
+    let at = types.iter().position(|t| t.has_tag_name("symbol"))?;
+    let name = types[at].text()?.trim().strip_prefix("metNote")?;
+    let base = ["Whole", "Half", "Quarter", "8th", "16th"].iter().position(|x| name.trim_end_matches("Up").trim_end_matches("Down") == *x)? as i8;
+    let mut rest = &types[at + 1..];
+    let dot = rest.first().map_or(false, |t| t.has_tag_name("symbol") && t.text().map(str::trim) == Some("metAugmentationDot"));
+    if dot {
+        rest = &rest[1..];
+    }
+    let words = |v: &[Node]| -> Option<String> { v.iter().map(|t| t.text().filter(|_| t.has_tag_name("words"))).collect() };
+    let n = words(rest)?.trim().strip_prefix('=')?.trim_matches(|c: char| c == ')' || c.is_whitespace()).parse::<f32>().ok()?;
+    let before = words(&types[..at])?.trim().trim_end_matches('(').trim().to_string();
+    Some((before, Dur::new(base, dot as u8), n))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn direction(s: &mut Score, n: Node, b: usize, at: Tick, base: usize, nst: usize, sids: &[Id], pi: usize, open: &mut HashMap<(String, String), Span>, metro: &mut bool, said: &mut BTreeMap<&'static str, usize>) {
     let k = num::<usize>(n, "staff").unwrap_or(1).clamp(1, nst) - 1;
@@ -1319,7 +1564,10 @@ fn direction(s: &mut Score, n: Node, b: usize, at: Tick, base: usize, nst: usize
     let met = types.iter().find(|t| t.has_tag_name("metronome"));
     let words: Vec<&Node> = types.iter().filter(|t| t.has_tag_name("words")).collect();
     let text = words.iter().filter_map(|w| w.text()).collect::<Vec<_>>().join(" ").trim().to_string();
-    let mark = |s: &mut Score, kind: MarkKind| s.cell_mut(base + k, b).marks.push(Mark { id: new_id(), tick: at, kind, dx: 0.0, dy: 0.0 });
+    let mark = |s: &mut Score, kind: MarkKind, from: Node| {
+        let (dx, dy) = xmllook::moved(from);
+        s.cell_mut(base + k, b).marks.push(Mark { id: new_id(), tick: at, kind, dx, dy });
+    };
     let mut span = |s: &mut Score, kind: Option<SpanKind>, tag: &str, no: &str, ty: Option<&str>, extra: &str| {
         let key = (tag.to_string(), format!("{k}/{no}"));
         match (ty, kind) {
@@ -1391,7 +1639,8 @@ fn direction(s: &mut Score, n: Node, b: usize, at: Tick, base: usize, nst: usize
         }
         return;
     }
-    if bpm.is_some() || met.is_some() {
+    let drawn = if met.is_none() { drawn_tempo(&types) } else { None };
+    if bpm.is_some() || met.is_some() || drawn.is_some() {
         if pi == 0 || !*metro {
             *metro = true;
             let mut beat = Dur::new(2, 0);
@@ -1402,7 +1651,13 @@ fn direction(s: &mut Score, n: Node, b: usize, at: Tick, base: usize, nst: usize
                 let per = txt(*m, "per-minute").and_then(|t| t.trim_matches(|c: char| !c.is_ascii_digit()).parse::<f32>().ok());
                 n = per.unwrap_or_else(|| bpm.map_or(120.0, |q| q * Q as f32 / beat.ticks() as f32));
             }
-            s.bar_mut(b).tempos.push(Tempo { id: new_id(), tick: at, text: text.clone(), bpm: n.clamp(5.0, 999.0), beat, show_bpm: met.is_some(), capsule: words.iter().any(|w| w.attribute("enclosure") == Some("bracket")), dx: 0.0, dy: 0.0 });
+            let shown = met.is_some() || drawn.is_some();
+            let mut text = text.clone();
+            if let Some((t, d, x)) = drawn {
+                (text, beat, n) = (t, d, x);
+            }
+            let place = words.first().copied().or(met).map_or((0.0, 0.0), |w| xmllook::moved(*w));
+            s.bar_mut(b).tempos.push(Tempo { id: new_id(), tick: at, text, bpm: n.clamp(5.0, 999.0), beat, show_bpm: shown, capsule: words.iter().any(|w| w.attribute("enclosure") == Some("bracket")), dx: place.0, dy: place.1 });
         }
         return;
     }
@@ -1417,7 +1672,7 @@ fn direction(s: &mut Score, n: Node, b: usize, at: Tick, base: usize, nst: usize
         } else {
             TextStyle::Technique
         };
-        mark(s, MarkKind::Text(text, style));
+        mark(s, MarkKind::Text(text, style), *w);
     }
     for t in types {
         let ty = t.attribute("type");
@@ -1427,7 +1682,7 @@ fn direction(s: &mut Score, n: Node, b: usize, at: Tick, base: usize, nst: usize
                 for d in t.children().filter(|c| c.is_element()) {
                     let v = if d.has_tag_name("other-dynamics") { d.text().unwrap_or("").to_string() } else { d.tag_name().name().to_string() };
                     if !v.is_empty() {
-                        mark(s, MarkKind::Dynamic(v));
+                        mark(s, MarkKind::Dynamic(v), t);
                     }
                 }
             }
@@ -1446,7 +1701,7 @@ fn direction(s: &mut Score, n: Node, b: usize, at: Tick, base: usize, nst: usize
             "pedal" => span(s, Some(SpanKind::Pedal), "pedal", "1", ty, if t.attribute("line") == Some("yes") { "" } else { "star" }),
             "rehearsal" => {
                 if pi == 0 || s.bars[b].rehearsal.is_none() {
-                    s.bar_mut(b).rehearsal = Some(Rehearsal { text: t.text().unwrap_or("").trim().into(), dx: 0.0, dy: 0.0 });
+                    s.bar_mut(b).rehearsal = Some(Rehearsal { text: t.text().unwrap_or("").trim().into(), dx: xmllook::moved(t).0, dy: xmllook::moved(t).1 });
                 }
             }
             "segno" | "coda" => {

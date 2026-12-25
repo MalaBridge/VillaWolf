@@ -448,6 +448,7 @@ impl App {
         let read = |p: &PathBuf| std::fs::read(p).map_err(|e| format!("Couldn't open {}: {e}.", p.display()));
         let r = match ext.as_str() {
             "musicxml" | "xml" | "mxl" => read(&p).and_then(|d| crate::musicxml::import(&d)).map(|r| (r, None)),
+            "mus" | "musx" => read(&p).and_then(|d| crate::finale::import(&d, &ext)).map(|r| (r, None)),
             "mid" | "midi" => read(&p).and_then(|d| files::midi_import(&d, &name)).map(|r| (r, None)),
             _ => files::load(&p).map(|s| ((s, vec![]), Some(p.clone()))),
         };
@@ -521,6 +522,8 @@ impl App {
 
     fn changed(&mut self) {
         self.rev += 1;
+        // A new score can land at the address of one just let go, so the address alone does not tell.
+        (self.layout_for, self.perf_for) = (None, 0);
         self.sel_rev += 1;
         self.prune();
         if self.speaker.playing() {
