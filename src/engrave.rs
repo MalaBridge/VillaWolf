@@ -61,11 +61,18 @@ pub struct SysStaff {
     pub y: f32,
     pub sp: f32,
     pub lines: u8,
+    /// From line to line, in staff spaces.
+    pub gap: f32,
 }
 impl SysStaff {
     pub fn height(&self) -> f32 {
-        (self.lines.max(1) - 1) as f32 * self.sp
+        (self.lines.max(1) - 1) as f32 * self.sp * self.gap
     }
+}
+/// The strings of tablature lie further apart than the lines of a staff, so that the numbers of a
+/// chord don't touch.
+pub fn line_gap(k: StaffKind) -> f32 {
+    if k == StaffKind::Tab { 1.4 } else { 1.0 }
 }
 #[derive(Clone)]
 pub struct SysBar {
@@ -128,7 +135,13 @@ pub struct HeadL {
     pub acc: Option<(i8, bool)>,
     pub acc_x: f32,
     pub x: f32,
+    /// Another head than the note's own.
+    pub head: Option<Head>,
+    /// Where an artificial harmonic sounds: place and accidental, in brackets.
+    pub sounds: Option<(i32, Option<i8>)>,
 }
+/// The open diamond where a stopped string is touched. Stands for a second head of the same note.
+pub const TOUCH: Head = Head::Headless;
 /// A chord or rest ready to be placed.
 pub struct Ch<'a> {
     pub v: usize,
@@ -336,6 +349,23 @@ pub fn rest_char(base: i8) -> char {
     char::from_u32((0xE4E3 + base as i32) as u32).unwrap()
 }
 
+/// Where a harmonic is written. Without a second value it is an ordinary note; `None` in it asks
+/// for a diamond alone, otherwise it holds the touched and the sounding pitch.
+fn harmonic(n: &Note, touch: bool) -> (Pitch, Option<Option<(Pitch, Pitch)>>) {
+    let up = |p: Pitch, h: i32| {
+        let steps = h.div_euclid(12) * 7 + [0, 1, 1, 2, 2, 3, 3, 4, 5, 5, 6, 6][h.rem_euclid(12) as usize];
+        p.transpose(steps, h)
+    };
+    let node = n.harm.node.round() as i32;
+    match n.harm.kind {
+        HarmKind::Natural => (if touch { n.pitch } else { up(n.pitch, n.harm.lift()) }, Some(None)),
+        // An octave above: the player knows where, so the stopped pitch is enough.
+        HarmKind::Artificial if node == 12 => (n.pitch, Some(None)),
+        HarmKind::Artificial | HarmKind::Tapped => (n.pitch, Some(Some((up(n.pitch, node), up(n.pitch, n.harm.lift()))))),
+        _ => (n.pitch, None),
+    }
+}
+
 /// The notehead of a chord. Stemless slashes look the same whatever their length.
 pub fn event_head(ev: &Event) -> Option<char> {
     match ev.slash {
@@ -422,7 +452,7 @@ pub fn analyse<'a>(s: &'a Score, staff: usize) -> Vec<StaffBar<'a>> {
                 // Rhythm notation has one height and no accidentals.
                 let kick = ch.ev.slash == Slash::Kick;
                 if let Some(note) = ch.ev.notes.first() {
-                    ch.heads.push(HeadL { pos: if kick { st.lines.max(1) as i32 + 1 } else { 0 }, n: 0, acc: None, acc_x: 0.0, x: 0.0 });
+                    ch.heads.push(HeadL { pos: if kick { st.lines.max(1) as i32 + 1 } else { 0 }, n: 0, acc: None, acc_x: 0.0, x: 0.0, head: None, sounds: None });
                     if note.tie {
                         cur[ch.v].push(note.pitch.midi());
                     }
@@ -432,7 +462,8 @@ pub fn analyse<'a>(s: &'a Score, staff: usize) -> Vec<StaffBar<'a>> {
                 continue;
             }
             for (n, note) in ch.ev.notes.iter().enumerate() {
-                let w = if st.kind == StaffKind::Standard { note.pitch.transpose(d, c) } else { note.pitch };
+                let (shown, harm) = if st.kind == StaffKind::Standard { harmonic(note, s.style.harm_touch) } else { (note.pitch, None) };
+                let w = if st.kind == StaffKind::Standard { shown.transpose(d, c) } else { note.pitch };
                 let diat = w.diatonic() + oct;
                 let mut acc = None;
                 if st.kind == StaffKind::Standard {
@@ -451,7 +482,15 @@ pub fn analyse<'a>(s: &'a Score, staff: usize) -> Vec<StaffBar<'a>> {
                         alt.insert(diat, w.alter);
                     }
                 }
-                ch.heads.push(HeadL { pos: staff_pos(diat, cl, st.lines), n, acc, acc_x: 0.0, x: 0.0 });
+                let at = |p: Pitch| {
+                    let w = p.transpose(d, c);
+                    (staff_pos(w.diatonic() + oct, cl, st.lines), (w.alter != key_alter(wkey, w.step)).then_some(w.alter))
+                };
+                ch.heads.push(HeadL { pos: staff_pos(diat, cl, st.lines), n, acc, acc_x: 0.0, x: 0.0, head: harm.map(|_| Head::Diamond).filter(|_| !matches!(harm, Some(Some(_)))), sounds: None });
+                if let Some(Some((touch, sound))) = harm {
+                    let (pos, a) = at(touch);
+                    ch.heads.push(HeadL { pos, n, acc: a.map(|a| (a, false)), acc_x: 0.0, x: 0.0, head: Some(TOUCH), sounds: Some(at(sound)) });
+                }
                 if note.tie {
                     cur[ch.v].push(note.pitch.midi());
                 }
@@ -916,7 +955,7 @@ pub fn layout(s: &Score, v: &View) -> Layout {
         let above = bufs.iter().zip(&offs).map(|(b, o)| b.top_extent() - o).fold(0.0, f32::max);
         let lasth = offs.last().unwrap() + bufs.last().unwrap().height;
         let below = bufs.iter().zip(&offs).map(|(b, o)| b.bottom_extent() + o - lasth).fold(0.0, f32::max);
-        let staves = bufs.iter().zip(&offs).map(|(b, o)| SysStaff { ix: b.ix, y: *o, sp: b.sp, lines: s.staves[b.ix].lines }).collect();
+        let staves = bufs.iter().zip(&offs).map(|(b, o)| SysStaff { ix: b.ix, y: *o, sp: b.sp, lines: s.staves[b.ix].lines, gap: line_gap(s.staves[b.ix].kind) }).collect();
         for b in &mut bufs {
             b.drop_sky();
         }

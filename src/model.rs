@@ -311,10 +311,16 @@ pub mod art {
     pub const PLOP: u32 = 1 << 19;
     pub const FALL: u32 = 1 << 20;
     pub const DOIT: u32 = 1 << 21;
+    /// A knock on the body of a guitar.
+    pub const GOLPE: u32 = 1 << 22;
+    /// All strings are stopped with the hand.
+    pub const DAMP: u32 = 1 << 23;
+    /// Left to ring: open ties.
+    pub const LV: u32 = 1 << 24;
     /// Marks that belong to the end of a note: the last one, when it is split over a barline.
     pub const AT_END: u32 = FERMATA | FALL | DOIT;
     /// (bit, name, MusicXML element)
-    pub const ALL: [(u32, &str, &str); 22] = [
+    pub const ALL: [(u32, &str, &str); 25] = [
         (STACCATO, "Staccato", "staccato"),
         (TENUTO, "Tenuto", "tenuto"),
         (ACCENT, "Accent", "accent"),
@@ -337,6 +343,9 @@ pub mod art {
         (PLOP, "Plop", "plop"),
         (FALL, "Fall", "falloff"),
         (DOIT, "Doit", "doit"),
+        (GOLPE, "Golpe", "golpe"),
+        (DAMP, "Damp all strings", "damp-all"),
+        (LV, "Let vibrate", "laissez-vibrer"),
     ];
 }
 
@@ -751,9 +760,11 @@ pub enum SpanKind {
     PalmMute,
     LetRing,
     Volta,
+    /// Any words that hold for a while: sul pont., pizz., rasg. …
+    Words,
 }
 impl SpanKind {
-    pub const ALL: [(SpanKind, &'static str); 16] = [
+    pub const ALL: [(SpanKind, &'static str); 17] = [
         (SpanKind::Slur, "Slur"),
         (SpanKind::Cresc, "Crescendo"),
         (SpanKind::Dim, "Diminuendo"),
@@ -770,6 +781,7 @@ impl SpanKind {
         (SpanKind::PalmMute, "Palm mute"),
         (SpanKind::LetRing, "Let ring"),
         (SpanKind::Volta, "Ending"),
+        (SpanKind::Words, "Words with a line"),
     ];
     pub fn name(&self) -> &'static str {
         Self::ALL.iter().find(|x| x.0 == *self).unwrap().1
@@ -864,6 +876,9 @@ pub struct Staff {
     /// Fret the capo sits on, 0 for none. Not counted in `tuning`.
     #[serde(default, skip_serializing_if = "is_def")]
     pub capo: u8,
+    /// Every string sounds until it is played again.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub ring: bool,
     /// What the page says about the tuning.
     #[serde(default, skip_serializing_if = "is_def")]
     pub tune_text: crate::tunings::TuneText,
@@ -993,6 +1008,10 @@ pub struct Style {
     pub avoid_collisions: bool,
     pub bar_numbers: bool,
     pub cautionary: bool,
+    /// H and P over hammer-ons and pull-offs on tablature.
+    pub hp_letters: bool,
+    /// Natural harmonics are written where the string is touched, not where they sound.
+    pub harm_touch: bool,
 }
 impl Default for Style {
     fn default() -> Self {
@@ -1016,6 +1035,8 @@ impl Default for Style {
             avoid_collisions: true,
             bar_numbers: true,
             cautionary: true,
+            hp_letters: true,
+            harm_touch: false,
         }
     }
 }

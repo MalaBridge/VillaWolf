@@ -16,6 +16,7 @@ use eframe::egui::{self, *};
 /// What has been filled in so far.
 pub struct Form {
     open: Option<Dialog>,
+    whammy: bool,
     title: String,
     composer: String,
     template: usize,
@@ -84,6 +85,7 @@ impl Default for Form {
             changed: false,
             notice: String::new(),
             whole: true,
+            whammy: false,
         }
     }
 }
@@ -217,6 +219,7 @@ pub fn show(ctx: &Context, app: &mut App, f: &mut Form, t: &Theme) {
         Dialog::Help => ("Help", 760.0),
         Dialog::Transpose => ("Transpose", 420.0),
         Dialog::Tuning => ("Tuning and capo", 430.0),
+        Dialog::Curve => ("Bend and whammy bar", 520.0),
         Dialog::Tuplet => ("Other tuplet", 360.0),
         Dialog::Time => ("Time signature", 440.0),
         Dialog::Key => ("Key signature", 440.0),
@@ -273,6 +276,10 @@ pub fn show(ctx: &Context, app: &mut App, f: &mut Form, t: &Theme) {
             Dialog::Transpose => transpose(ui, app, f, t),
             Dialog::Tuning => {
                 crate::tunings::window(ui, app, t);
+                false
+            }
+            Dialog::Curve => {
+                crate::fretcmd::window(ui, app, t, &mut f.whammy);
                 false
             }
             Dialog::Tuplet => {
@@ -781,6 +788,8 @@ fn style(ui: &mut Ui, app: &mut App, t: &Theme) -> bool {
         ui.checkbox(&mut s.avoid_collisions, "Move marks apart when they would collide");
         ui.checkbox(&mut s.bar_numbers, "Number the first bar of each line");
         ui.checkbox(&mut s.cautionary, "Remind of accidentals from the bar before");
+        ui.checkbox(&mut s.hp_letters, "H and P over hammer-ons and pull-offs on tablature");
+        ui.checkbox(&mut s.harm_touch, "Write natural harmonics where the string is touched, not where they sound");
     });
     if ui.button("Back to the VillaWolf style").clicked() {
         s = Style::default();

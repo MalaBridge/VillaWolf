@@ -345,11 +345,12 @@ fn bar_out(s: &Score, staves: &[usize], b: usize, first: bool, lines: &HashMap<I
                         (format!("<octave-shift type=\"up\" size=\"{z}\" number=\"{n}\"/>"), format!("<octave-shift type=\"stop\" size=\"{z}\" number=\"{n}\"/>"), false)
                     }
                     SpanKind::Pedal => (format!("<pedal type=\"start\" line=\"{0}\" sign=\"yes\"/>", if x.text == "star" { "no" } else { "yes" }), "<pedal type=\"stop\"/>".into(), false),
-                    SpanKind::Rit | SpanKind::Accel | SpanKind::PalmMute | SpanKind::LetRing => {
+                    SpanKind::Rit | SpanKind::Accel | SpanKind::PalmMute | SpanKind::LetRing | SpanKind::Words => {
                         let w = match x.kind {
                             SpanKind::Rit => "rit.",
                             SpanKind::Accel => "accel.",
                             SpanKind::PalmMute => "P.M.",
+                            SpanKind::Words => &esc(&x.text),
                             _ => "let ring",
                         };
                         (format!("<words>{w}</words></direction-type><direction-type><dashes type=\"start\" number=\"{n}\"/>"), format!("<dashes type=\"stop\" number=\"{n}\"/>"), true)
@@ -528,10 +529,35 @@ fn note_out(s: &Score, lines: &HashMap<Id, u8>, staff: usize, k: usize, bar: usi
             tech += &format!("<string>{}</string>", x + 1);
         }
         if !n.bend.is_empty() {
-            tech += &format!("<bend><bend-alter>{}</bend-alter></bend>", n.bend.peak());
+            tech += &bend_xml(&n.bend, "");
+        }
+        if j == 0 && !e.play.whammy.is_empty() {
+            tech += &bend_xml(&e.play.whammy, "<with-bar/>");
+        }
+        let before = event_before(s, staff, bar, v, t);
+        if before.is_some_and(|b| b.notes.iter().any(|x| x.hopo && x.string == n.string)) {
+            tech += "<hammer-on type=\"stop\" number=\"1\"/>";
+        }
+        if n.hopo {
+            tech += "<hammer-on type=\"start\" number=\"1\">H</hammer-on>";
+        }
+        match n.harm.kind {
+            HarmKind::Natural => tech += &format!("<harmonic><natural/><touching-pitch/></harmonic><other-technical>touched at fret {}</other-technical>", n.harm.node),
+            HarmKind::Artificial => tech += "<harmonic><artificial/><base-pitch/></harmonic>",
+            _ => {}
+        }
+        let play = if j == 0 { e.play.clone() } else { Play::default() };
+        for x in crate::fretcmd::SAID.iter().filter(|x| (x.1)(n, &play)) {
+            tech += &format!("<other-technical>{}</other-technical>", x.0);
+        }
+        if before.is_some_and(|b| b.notes.iter().any(|x| x.slide != Slide::No && x.string == n.string)) {
+            nt += "<slide type=\"stop\" number=\"6\"/>";
         }
         if n.slide != Slide::No {
             nt += "<slide type=\"start\" number=\"6\"/>";
+        }
+        if e.art & art::LV != 0 {
+            nt += "<tied type=\"let-ring\"/>";
         }
         let mut waves: Vec<(bool, String)> = vec![];
         if j == 0 {
@@ -567,7 +593,9 @@ fn note_out(s: &Score, lines: &HashMap<Id, u8>, staff: usize, k: usize, bar: usi
                 match bit {
                     art::FERMATA => nt += "<fermata/>",
                     art::TRILL | art::MORDENT | art::PRALL | art::TURN | art::TURN_INV => orns += &format!("<{x}/>"),
-                    art::UPBOW | art::DOWNBOW | art::HARMONIC | art::PIZZ_LH | art::SNAP => tech = format!("<{x}/>{tech}"),
+                    art::LV => {}
+                    art::DAMP => arts += "<other-articulation>damp all strings</other-articulation>",
+                    art::UPBOW | art::DOWNBOW | art::HARMONIC | art::PIZZ_LH | art::SNAP | art::GOLPE => tech = format!("<{x}/>{tech}"),
                     art::MARCATO => arts += "<strong-accent type=\"up\"/>",
                     _ => arts += &format!("<{x}/>"),
                 }
@@ -611,6 +639,29 @@ fn note_out(s: &Score, lines: &HashMap<Id, u8>, staff: usize, k: usize, bar: usi
         }
         *o += "</note>\n";
     }
+}
+fn bend_xml(c: &Curve, more: &str) -> String {
+    let v = c.peak();
+    let pre = c.0[0].1.abs() > 0.05;
+    let back = c.0.last().unwrap().1.abs() < v.abs() - 0.05;
+    let mut o = format!("<bend><bend-alter>{v}</bend-alter>{}{more}</bend>", if pre { "<pre-bend/>" } else { "" });
+    if back {
+        o += &format!("<bend><bend-alter>{}</bend-alter><release/>{more}</bend>", -v);
+    }
+    o
+}
+/// The notes just before, also across a barline.
+fn event_before(s: &Score, staff: usize, bar: usize, v: usize, t: Tick) -> Option<&Event> {
+    let mut p = 0;
+    let mut last = None;
+    for e in &s.cell(staff, bar).voices[v] {
+        if p >= t {
+            break;
+        }
+        p += e.ticks();
+        last = Some(e);
+    }
+    last.or_else(|| if bar > 0 { s.cell(staff, bar - 1).voices[v].last() } else { None })
 }
 fn prev_syllable(s: &Score, staff: usize, bar: usize, v: usize, t: Tick, verse: u8) -> bool {
     for b in (bar.saturating_sub(4)..=bar).rev() {
@@ -1047,7 +1098,7 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
             _ => StaffKind::Standard,
         };
         let lines = if kind == StaffKind::Tab { tuning.len() as u8 } else { lines.unwrap_or(5).clamp(1, 5) };
-        s.staves.push(Staff { id: sids[k], player: pid, kind, lines, clef: clefs[k], tuning, cents: vec![], capo, tune_text: Default::default(), mirror: None, size: 1.0, ossia: None, hidden: false, extra_gap: 0.0, cells: vec![Arc::new(Cell::default()); s.bars.len()] });
+        s.staves.push(Staff { id: sids[k], player: pid, kind, lines, clef: clefs[k], tuning, cents: vec![], capo, ring: false, tune_text: Default::default(), mirror: None, size: 1.0, ossia: None, hidden: false, extra_gap: 0.0, cells: vec![Arc::new(Cell::default()); s.bars.len()] });
     }
     // Players who change instrument name each one in the part list.
     let doubles: HashMap<&str, &str> = sp.into_iter().flat_map(|x| x.children()).filter(|c| c.has_tag_name("score-instrument")).filter_map(|c| Some((c.attribute("id")?, txt(c, "instrument-name").unwrap_or("")))).collect();
@@ -1448,6 +1499,36 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
                                             }
                                             continue;
                                         }
+                                        if t == "harmonic" && a.children().any(|c| c.has_tag_name("natural") || c.has_tag_name("artificial")) {
+                                            continue; // read with the note
+                                        }
+                                        if t == "other-articulation" && a.text() == Some("damp all strings") {
+                                            e.art |= art::DAMP;
+                                            continue;
+                                        }
+                                        if t == "bend" && kid(a, "with-bar").is_some() {
+                                            let v = num::<f32>(a, "bend-alter").unwrap_or(0.0);
+                                            if kid(a, "release").is_some() {
+                                                e.play.whammy.0.push((1.0, 0.0));
+                                            } else if kid(a, "pre-bend").is_some() {
+                                                e.play.whammy = Curve(vec![(0.0, v)]);
+                                            } else {
+                                                e.play.whammy = Curve(vec![(0.0, 0.0), (0.5, v)]);
+                                            }
+                                            continue;
+                                        }
+                                        if a.text().is_some_and(|t| t.starts_with("touched at fret ")) {
+                                            continue;
+                                        }
+                                        if t == "tap" {
+                                            e.play.strike = Strike::Tap;
+                                            continue;
+                                        }
+                                        if let Some(x) = (t == "other-technical").then(|| crate::fretcmd::SAID.iter().find(|x| Some(x.0) == a.text())).flatten() {
+                                            // The note has it already; here is what belongs to the chord.
+                                            (x.2)(&mut Note::new(Pitch::new(0, 0, 4)), &mut e.play);
+                                            continue;
+                                        }
                                         if let Some(f) = art::ALL.iter().find(|f| f.2 == t) {
                                             e.art |= f.0;
                                         } else {
@@ -1455,12 +1536,13 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
                                                 "tremolo" if a.attribute("type") == Some("unmeasured") => e.trem = 6,
                                                 "tremolo" => e.trem = a.text().and_then(|t| t.trim().parse().ok()).unwrap_or(3),
                                                 "fingering" => e.finger = a.text().unwrap_or("").trim().into(),
-                                                "string" | "fret" | "bend" => {}
+                                                "string" | "fret" | "bend" | "hammer-on" | "pull-off" => {}
                                                 _ => *said.entry("Some rarely used playing marks have no equivalent here yet and were skipped").or_default() += 1,
                                             }
                                         }
                                     }
                                 }
+                                "tied" if x.attribute("type") == Some("let-ring") => e.art |= art::LV,
                                 "tuplet" | "tied" | "slide" => {}
                                 _ => *said.entry("Some rarely used playing marks have no equivalent here yet and were skipped").or_default() += 1,
                             }
@@ -1697,9 +1779,27 @@ fn read_note(n: Node, shift: (i32, i32), perc: bool, tab: bool, said: &mut BTree
     for nt in n.children().filter(|c| c.has_tag_name("notations")) {
         if let Some(t) = kid(nt, "technical") {
             note.string = num::<u8>(t, "string").map(|s| s.saturating_sub(1)).filter(|_| tab || kid(t, "fret").is_none());
-            note.bend = Curve::up(kid(t, "bend").and_then(|b| num::<f32>(b, "bend-alter")).unwrap_or(0.0).abs());
+            let bends: Vec<Node> = t.children().filter(|c| c.has_tag_name("bend") && kid(*c, "with-bar").is_none()).collect();
+            if let Some(b) = bends.first() {
+                let is = |name: &str| bends.iter().any(|b| kid(*b, name).is_some());
+                note.bend = crate::fretcmd::bend_like(is("pre-bend"), is("release"), num::<f32>(*b, "bend-alter").unwrap_or(0.0).abs());
+            }
+            note.hopo = t.children().any(|c| matches!(c.tag_name().name(), "hammer-on" | "pull-off") && c.attribute("type") == Some("start"));
+            let said = |w: &str| t.children().filter(|c| c.has_tag_name("other-technical")).find_map(|c| c.text()?.strip_prefix(w)?.parse::<f32>().ok());
+            if let Some(h) = kid(t, "harmonic") {
+                if kid(h, "natural").is_some() {
+                    note.harm = Harm { kind: HarmKind::Natural, node: said("touched at fret ").or(num::<f32>(t, "fret").filter(|f| *f > 0.0)).unwrap_or(12.0) };
+                } else if kid(h, "artificial").is_some() {
+                    note.harm = Harm { kind: HarmKind::Artificial, node: 12.0 };
+                }
+            }
+            for x in t.children().filter(|c| c.has_tag_name("other-technical")) {
+                if let Some(x) = crate::fretcmd::SAID.iter().find(|q| Some(q.0) == x.text()) {
+                    (x.2)(&mut note, &mut Play::default());
+                }
+            }
         }
-        if nt.children().any(|c| c.has_tag_name("slide") && c.attribute("type") == Some("start") && c.attribute("number") == Some("6")) {
+        if note.slide == Slide::No && nt.children().any(|c| c.has_tag_name("slide") && c.attribute("type") == Some("start") && c.attribute("number") == Some("6")) {
             note.slide = Slide::Shift;
         }
     }
@@ -1778,10 +1878,11 @@ fn direction(s: &mut Score, n: Node, b: usize, at: Tick, base: usize, nst: usize
             "accel" | "accelerando" => Some(SpanKind::Accel),
             "p.m" => Some(SpanKind::PalmMute),
             "let ring" => Some(SpanKind::LetRing),
-            _ => None,
+            t if t.is_empty() || ["cresc", "decresc", "dim"].iter().any(|w| t.starts_with(w)) => None,
+            _ => Some(SpanKind::Words),
         };
         if kind.is_some() || d.attribute("type") == Some("stop") {
-            span(s, kind, "dashes", d.attribute("number").unwrap_or("1"), d.attribute("type"), "");
+            span(s, kind, "dashes", d.attribute("number").unwrap_or("1"), d.attribute("type"), if kind == Some(SpanKind::Words) { text.trim() } else { "" });
             return;
         }
     }

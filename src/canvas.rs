@@ -621,7 +621,7 @@ impl Canvas {
         if kind == StaffKind::Tab {
             // On tablature a click only picks the string; frets are typed.
             let lines = app.s().staves[s.staff].lines as i32;
-            let line = ((lines - 1) as f32 / 2.0 - (s.diat - Clef::Tab.middle()) as f32 / 2.0).round() as i32;
+            let line = ((lines - 1) as f32 / 2.0 - (s.diat - Clef::Tab.middle()) as f32 / 2.0 / crate::engrave::line_gap(kind)).round() as i32;
             app.caret = Some(Caret { string: line.clamp(0, lines - 1) as u8, ..app.caret.unwrap() });
             return;
         }
@@ -808,7 +808,7 @@ impl Canvas {
                     p.add(egui::Shape::convex_polygon(vec![a + vec2(-6.0, -7.0), a + vec2(6.0, -7.0), a], red, Stroke::NONE));
                     p.text(a + vec2(9.0, -10.0), Align2::LEFT_CENTER, format!("{}{}", app.pen.voice + 1, if app.pen.grace > 0 { " grace" } else { "" }), look::bold(12.0), red);
                     if app.s().staves[c.staff].kind == StaffKind::Tab {
-                        let y = q.y + c.string as f32 * q.sp;
+                        let y = q.y + c.string as f32 * q.sp * q.gap;
                         p.rect_stroke(Rect::from_center_size(self.to_screen(at[i], x + 0.7 * q.sp, y), Vec2::splat(1.5 * q.sp * self.k())), 0.0, Stroke::new(2.0_f32, red), StrokeKind::Outside);
                     }
                 }

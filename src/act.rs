@@ -439,7 +439,7 @@ impl App {
         let drums = s.staves[staff].kind == StaffKind::Percussion;
         for n in notes.iter().take(6) {
             let key = if drums { drum_midi(&n.pitch, n.head) } else { n.pitch.midi().clamp(0, 127) as u8 };
-            self.speaker.send(Msg::Tap(crate::perform::Hit { at: 0.0, dur: 0.35, tick: 0, ticks: Q, key, vel: 0.65, player: 0, program, curve: vec![] }));
+            self.speaker.send(Msg::Tap(crate::perform::Hit { at: 0.0, dur: 0.35, tick: 0, ticks: Q, key, vel: 0.65, player: 0, program, ..Default::default() }));
         }
     }
     fn hear_sel(&mut self) {
@@ -454,7 +454,7 @@ impl App {
             return;
         }
         let Some(c) = self.caret else {
-            self.speaker.send(Msg::Tap(crate::perform::Hit { at: 0.0, dur: 0.3, tick: 0, ticks: Q, key, vel: 0.6, player: 0, program: 0, curve: vec![] }));
+            self.speaker.send(Msg::Tap(crate::perform::Hit { at: 0.0, dur: 0.3, tick: 0, ticks: Q, key, vel: 0.6, player: 0, program: 0, ..Default::default() }));
             return;
         };
         let p = Pitch::from_midi(key as i32, self.s().key_at(c.bar));
@@ -671,7 +671,7 @@ impl App {
         let s = self.s();
         let all = !t.is_empty() && t.iter().filter_map(|x| s.find_event(x.0, x.1, x.2, x.3)).filter(|e| !e.1.is_rest()).all(|e| e.1.art & bit != 0);
         self.each("Change articulation", |e, _| {
-            if !e.is_rest() || bit == art::FERMATA {
+            if !e.is_rest() || bit & (art::FERMATA | art::DAMP) != 0 {
                 if all {
                     e.art &= !bit
                 } else {
@@ -846,7 +846,6 @@ impl App {
             "hide" => self.each("Hide or show", |e, _| e.hidden = !e.hidden),
             "acc.paren" => self.heads("Bracketed accidental", |n| n.acc = if n.acc == AccMode::Paren { AccMode::Auto } else { AccMode::Paren }),
             "acc.hide" => self.heads("Hide accidental", |n| n.acc = if n.acc == AccMode::Hide { AccMode::Auto } else { AccMode::Hide }),
-            "slide" => self.heads("Slide", |n| n.slide = if n.slide == Slide::No { Slide::Shift } else { Slide::No }),
             "respell" => self.heads("Respell", |n| {
                 let (m, d) = (n.pitch.midi(), n.pitch.diatonic());
                 // Prefer the direction the accidental already leans.
@@ -911,9 +910,6 @@ impl App {
             return;
         }
         self.each("Tremolo", |e, _| e.trem = if e.trem == n || e.is_rest() { 0 } else { n });
-    }
-    pub fn bend(&mut self, n: u8) {
-        self.heads("Bend", |x| x.bend = if x.bend.peak() == n as f32 { Curve::default() } else { Curve::up(n as f32) });
     }
     pub fn head(&mut self, h: Head) {
         if self.caret.is_some() {

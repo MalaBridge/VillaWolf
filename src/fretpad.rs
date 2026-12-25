@@ -7,13 +7,34 @@ use crate::look::{narrow, Icon, Theme};
 use eframe::egui::*;
 
 #[rustfmt::skip]
-pub const PAGES: [Page; 3] = [
-    Page { name: "Techniques", icon: Icon::Word("H P"), cells: [
-        Do("gtr.bend.1"), Do("gtr.bend.2"), Do("gtr.slide"),
-        Do("span.13"), Do("span.14"), Do("art.8"),
-        Do("head.1"), Do("head.paren"), Do("art.17"),
+pub const PAGES: [Page; 6] = [
+    Page { name: "Left hand: bends, slides, slurs", icon: Icon::Line("bend-rel"), cells: [
+        Do("gtr.hopo"), Do("gtr.slide"), Do("gtr.slide.legato"),
+        Do("gtr.bend.release"), Do("gtr.bend.pre"), Do("gtr.bend.prerel"),
+        Do("gtr.bend.1"), Do("gtr.bend.2"), Do("gtr.bend.3"),
+        Do("gtr.slide.finger"), Do("gtr.slide.in"), Do("gtr.slide.out"),
+        Do("gtr.vib.1"), Do("gtr.vib.2"), Do("gtr.curve"),
+    ] },
+    Page { name: "Right hand: striking and damping", icon: Icon::Word("P.M."), cells: [
+        Do("span.13"), Do("span.14"), Do("gtr.ring"),
+        Do("gtr.tap"), Do("gtr.slap"), Do("gtr.pop"),
+        Do("gtr.brush.up"), Do("gtr.brush.down"), Do("gtr.rasg"),
+        Do("head.1"), Do("head.paren"), Do("art.8"),
+        Do("art.24"), Do("art.17"), Do("art.23"),
+    ] },
+    Page { name: "Harmonics, whammy bar, effects", icon: Icon::Word("N.H."), cells: [
+        Do("gtr.harm.nat"), Do("gtr.harm.pinch"), Do("gtr.harm.tap"),
+        Do("gtr.harm.12"), Do("gtr.harm.7"), Do("gtr.harm.5"),
+        Do("gtr.bar.dip"), Do("gtr.bar.dive"), Do("gtr.bar.up"),
+        Do("gtr.fade.in"), Do("gtr.fade.out"), Do("gtr.fade.swell"),
+        Do("gtr.wah.open"), Do("gtr.wah.closed"), Do("gtr.scrape"),
+    ] },
+    Page { name: "Sound and words", icon: Icon::Word("ord."), cells: [
         Do("mark.arpeggio"), Do("mark.arpup"), Do("mark.arpdown"),
-        Blank, Blank, Do("note.tie"),
+        Do("gtr.say.pont"), Do("gtr.say.tasto"), Do("gtr.say.flaut"),
+        Do("gtr.say.pizz"), Do("gtr.say.tambora"), Do("gtr.say.tamburo"),
+        Do("art.22"), Do("gtr.say.secco"), Do("gtr.say.gliss"),
+        Do("gtr.say.ord"), Blank, Do("note.tie"),
     ] },
     Page { name: "Fingering and chords", icon: Icon::Music('\u{E856}'), cells: [
         Do("type.diagram"), Do("type.finger"), Blank,

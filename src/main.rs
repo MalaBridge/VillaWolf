@@ -18,6 +18,7 @@ mod finale;
 mod float;
 mod fonts;
 mod fontui;
+mod fretcmd;
 mod fretpad;
 mod guitar;
 #[cfg(test)]
@@ -41,6 +42,7 @@ mod selftest;
 mod shell;
 mod sound;
 mod staffdraw;
+mod strings;
 #[cfg(test)]
 mod tests;
 mod technique;

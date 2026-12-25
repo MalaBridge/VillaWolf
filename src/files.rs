@@ -405,7 +405,7 @@ pub fn midi(s: &Score) -> Vec<u8> {
         v.push((0, cc(7, pl.volume * 0.8)));
         v.push((0, cc(10, (pl.pan + 1.0) / 2.0)));
         let mut prog = None;
-        for h in p.hits.iter().filter(|h| h.player == i) {
+        for h in p.hits.iter().filter(|h| h.player == i && h.tone != crate::strings::Tone::Knock) {
             if prog != Some(h.program) && h.program < 128 {
                 prog = Some(h.program);
                 v.push((f(h.tick), TrackEventKind::Midi { channel: ch, message: MidiMessage::ProgramChange { program: u7::new(h.program) } }));
@@ -618,5 +618,5 @@ pub fn midi_import(data: &[u8], name: &str) -> Result<(Score, Vec<String>), Stri
 
 /// What can be lost on the way out, for the export report.
 pub fn midi_limits() -> Vec<String> {
-    vec!["MIDI keeps the performance: notes, tempo, loudness and instruments. Page layout, slurs, text and lyrics stay behind, so keep the VillaWolf project too.".into(), "Repeats are written out in full.".into()]
+    vec!["MIDI keeps the performance: notes, tempo, loudness and instruments. Page layout, slurs, text and lyrics stay behind, so keep the VillaWolf project too.".into(), "Repeats are written out in full.".into(), "Bends, slides, vibrato and the whammy bar are left out; the notes they start from are kept.".into()]
 }

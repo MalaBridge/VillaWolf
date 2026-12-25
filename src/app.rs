@@ -259,6 +259,8 @@ pub enum Dialog {
     Help,
     Transpose,
     Tuning,
+    /// Bends and the whammy bar, drawn as curves.
+    Curve,
     Tuplet,
     Time,
     Key,

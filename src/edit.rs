@@ -735,7 +735,7 @@ impl Score {
                 _ => 5,
             };
             let mirror = if kind == StaffKind::Tab { first } else { None };
-            let st = Staff { id: sid, player: id, kind, lines, clef: *c, tuning, cents: vec![], capo: 0, tune_text: Default::default(), mirror, size: 1.0, ossia: None, hidden: false, extra_gap: 0.0, cells: vec![blank.clone(); self.bars.len()] };
+            let st = Staff { id: sid, player: id, kind, lines, clef: *c, tuning, cents: vec![], capo: 0, ring: false, tune_text: Default::default(), mirror, size: 1.0, ossia: None, hidden: false, extra_gap: 0.0, cells: vec![blank.clone(); self.bars.len()] };
             first = first.or(Some(sid));
             self.staves.insert(staff_at + i, st);
         }

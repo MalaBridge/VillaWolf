@@ -9,6 +9,10 @@ use crate::texts::*;
 use crate::tunings::Piece;
 use std::collections::BTreeMap;
 
+#[path = "fretdraw.rs"]
+pub mod fretdraw;
+use fretdraw::fret_text;
+
 pub struct Buf {
     pub ix: usize,
     pub items: Vec<Item>,
@@ -94,7 +98,9 @@ struct D<'s> {
     st: &'s Staff,
     b: Buf,
     sp: f32,
+    /// The middle of the staff, in spaces from the top line.
     mid: f32,
+    gap: f32,
     ink: Ink,
     font: &'s str,
 }
@@ -196,7 +202,7 @@ impl<'s> D<'s> {
             Clef::Tab if self.st.lines == 4 => ('\u{E06E}', self.mid),
             Clef::Tab => ('\u{E06D}', self.mid),
         };
-        self.g(ch, x, y * sp, k, Some(e));
+        self.g(ch, x, y * sp, k * if c == Clef::Tab { self.gap * 0.95 } else { 1.0 }, Some(e));
     }
     /// Key signature; `old` adds naturals when everything is cancelled.
     fn key(&mut self, clef: Clef, old: i8, new: i8, mut x: f32, e: Elem) {
@@ -418,14 +424,16 @@ pub fn tab_frets(notes: &[Note], tuning: &[u8]) -> Vec<(usize, u8, i32)> {
 pub fn staff(s: &Score, v: &View, sys: &Sys, ix: usize, an: &[StaffBar], is_top: bool, gsp: f32) -> Buf {
     let st = &s.staves[ix];
     let sp = gsp * st.size;
-    let height = (st.lines.max(1) - 1) as f32 * sp;
+    let gap = line_gap(st.kind);
+    let height = (st.lines.max(1) - 1) as f32 * sp * gap;
     let bin = gsp * 0.5;
     let n = ((sys.x1 + 10.0 * gsp) / bin) as usize + 2;
     let mut d = D {
         s,
         st,
         sp,
-        mid: (st.lines.max(1) - 1) as f32 / 2.0,
+        mid: (st.lines.max(1) - 1) as f32 / 2.0 * gap,
+        gap,
         ink: Ink::Ink,
         font: &s.style.text_font,
         b: Buf { ix, items: vec![], sp, height, bin, top: vec![f32::MAX; n], bot: vec![f32::MIN; n], ext: (0.0, height) },
@@ -441,7 +449,7 @@ pub fn staff(s: &Score, v: &View, sys: &Sys, ix: usize, an: &[StaffBar], is_top:
     let lx0 = if first.bar == sys.b0 { sys.x0 } else { first.x0 };
     let lx1 = if last.bar + last.n >= sys.b1 { sys.x1 } else { last.x1 };
     for i in 0..st.lines {
-        let y = i as f32 * sp;
+        let y = i as f32 * sp * gap;
         d.push(Shape::Line { a: [lx0, y], b: [lx1, y], w: s.style.staff_line_w * sp }, None, false);
     }
 
@@ -568,7 +576,7 @@ pub fn staff(s: &Score, v: &View, sys: &Sys, ix: usize, an: &[StaffBar], is_top:
                 }
             }
             for (i, p) in line.iter().enumerate() {
-                for h in &p.c.heads {
+                for h in p.c.heads.iter().filter(|h| h.head != Some(TOUCH)) {
                     if !p.c.ev.notes[h.n].tie {
                         continue;
                     }
@@ -594,8 +602,14 @@ pub fn staff(s: &Score, v: &View, sys: &Sys, ix: usize, an: &[StaffBar], is_top:
         }
     }
 
-    // Lines that follow notes: slurs and glissandos.
+    // What the hands do to the strings.
     let sid = s.staves[s.source(ix)].id;
+    let alone = !linked && !v.staves.iter().any(|&i| s.staves[i].mirror == Some(sid));
+    if st.kind != StaffKind::Percussion {
+        fretdraw::notes(&mut d, ix, &ps, linked, alone, &bars);
+    }
+
+    // Lines that follow notes: slurs and glissandos.
     let mine: Vec<&Span> = s.spans.iter().filter(|x| x.staff == sid && !x.kind.system() && x.b0 < r1 && x.b1 >= r0).collect();
     let bar_of = |b: usize| bars.iter().find(|x| x.bar <= b && b < x.bar + x.n);
     let near = |b: usize, t: Tick, v: u8| -> Option<&P> {
@@ -644,13 +658,21 @@ pub fn staff(s: &Score, v: &View, sys: &Sys, ix: usize, an: &[StaffBar], is_top:
             p += glyph(Font::Music, '\u{EAA4}').adv.max(0.05) * 4.0 * sp;
         }
     }
-    for x in mine.iter().filter(|x| matches!(x.kind, SpanKind::PalmMute | SpanKind::LetRing) && (tab || !v.staves.iter().any(|&i| s.staves[i].mirror == Some(sid)))) {
-        let (a, b, _, _) = ends(x);
+    for x in mine.iter().filter(|x| matches!(x.kind, SpanKind::PalmMute | SpanKind::LetRing) && (tab || alone) || x.kind == SpanKind::Words && !linked) {
+        let (a, b, starts, stops) = ends(x);
         let e = Elem::Span { id: x.id };
         let y = d.above(a, b, 0.7, 1.0) + x.dy * sp;
         let set = s.style.plain_set(Kind::Guitar);
-        let r = d.text(set.font, if x.kind == SpanKind::PalmMute { "P.M." } else { "let ring" }, set.size * sp, a, y, Some(e));
-        d.dashes(r[2] + 0.4 * sp, b, y - 0.5 * sp, 1.0, e);
+        let word = match x.kind {
+            SpanKind::PalmMute => "P.M.",
+            SpanKind::LetRing => "let ring",
+            _ if x.text.is_empty() => "…",
+            _ => &x.text,
+        };
+        // A new line of music repeats the words in brackets.
+        let word = if starts { word.to_string() } else { format!("({word})") };
+        let r = d.text(set.font, &word, set.size * sp, a, y, Some(e));
+        d.dashes(r[2] + 0.4 * sp, b, y - 0.5 * sp, if stops { 1.0 } else { 0.0 }, e);
     }
     if !linked {
         for x in &mine {
@@ -714,10 +736,13 @@ fn rest(d: &mut D, ix: usize, b: usize, c: &Ch, x: f32) {
         let dx = d.s.style.dot_rest_gap + d.s.style.dot_between * k as f32;
         d.g('\u{E1E7}', bb[2] + dx * d.sp, y - 0.5 * d.sp, c.k, e);
     }
-    if c.ev.art & art::FERMATA != 0 {
-        let (fy, by) = (d.above(x, bb[2], 0.5, 0.8), d.by(&c.ev.moved, "art5"));
-        let e = Some(Elem::Extra { staff: ix, bar: b, voice: c.v, ev: c.ev.id, what: What::Art(5) });
-        d.g('\u{E4C0}', (x + bb[2]) / 2.0 - gw('\u{E4C0}') / 2.0 * d.sp + by[0], fy + by[1], 1.0, e);
+    for (bit, g) in [(art::DAMP, '\u{E638}'), (art::FERMATA, '\u{E4C0}')] {
+        if c.ev.art & bit != 0 {
+            let what = What::Art(bit.trailing_zeros() as u8);
+            let (fy, by) = (d.above(x, bb[2], 0.5, 0.8), d.by(&c.ev.moved, &what.key()));
+            let e = Some(Elem::Extra { staff: ix, bar: b, voice: c.v, ev: c.ev.id, what });
+            d.g(g, (x + bb[2]) / 2.0 - gw(g) / 2.0 * d.sp + by[0], fy - glyph(Font::Music, g).bb[3].min(0.0) * d.sp + by[1], 1.0, e);
+        }
     }
     d.ink = Ink::Ink;
 }
@@ -858,7 +883,29 @@ fn chord(d: &mut D, ix: usize, p: &P) {
     for h in &c.heads {
         let y = d.y(h.pos);
         let note = &c.ev.notes[h.n];
-        if let Some(g) = if c.ev.slash == Slash::Time { event_head(c.ev) } else { head_char(note.head, c.ev.dur.base) } {
+        let own = match h.head {
+            Some(TOUCH) => Some('\u{E0D9}'),
+            Some(x) => head_char(x, c.ev.dur.base),
+            None if c.ev.slash == Slash::Time => event_head(c.ev),
+            None => head_char(note.head, c.ev.dur.base),
+        };
+        if let Some((pos, alter)) = h.sounds {
+            // Small and in brackets above.
+            let (z, y) = (0.62, d.y(pos));
+            let x = p.x + 0.2 * sp;
+            d.g('\u{E0A4}', x, y, z, el(h.n));
+            let mut left = x - 0.1 * sp;
+            if let Some(a) = alter {
+                left -= (gw(acc_char(a)) * z + 0.1) * sp;
+                d.g(acc_char(a), left, y, z, el(h.n));
+            }
+            d.g('\u{E0F5}', left - (gw('\u{E0F5}') * z + 0.05) * sp, y, z, el(h.n));
+            d.g('\u{E0F6}', x + (gw('\u{E0A4}') * z + 0.1) * sp, y, z, el(h.n));
+            for q in (1..20).map(|i| edge + 2 * i).filter(|q| *q <= pos) {
+                d.line([x - 0.2 * sp, d.y(q)], [x + 0.95 * sp, d.y(q)], 0.12, None);
+            }
+        }
+        if let Some(g) = own {
             let r = d.g(g, p.x + h.x * sp, y, k, el(h.n));
             if note.paren {
                 d.g('\u{E0F5}', p.x + h.x * sp - (gw('\u{E0F5}') + 0.12) * k * sp, y, k, el(h.n));
@@ -1034,7 +1081,7 @@ fn note_marks(d: &mut D, ix: usize, p: &P) {
         near = ((d.mid - y / sp) * 2.0).round() as i32;
     }
     let dir = if up { 1 } else { -1 };
-    let mut q = if tab { 6 } else { near };
+    let mut q = if tab { (d.mid * 2.0).ceil() as i32 + 1 } else { near };
     let edge = d.st.lines as i32 - 1;
     for (bit, a, b, outside) in [
         (art::STACCATO, 0xE4A2u32, 0xE4A3u32, false),
@@ -1070,6 +1117,7 @@ fn note_marks(d: &mut D, ix: usize, p: &P) {
         (art::HARMONIC, 0xE614u32),
         (art::PIZZ_LH, 0xE633),
         (art::SNAP, 0xE631),
+        (art::DAMP, 0xE638),
         (art::UPBOW, 0xE612),
         (art::DOWNBOW, 0xE610),
         (art::TRILL, 0xE566),
@@ -1774,7 +1822,7 @@ fn tab_notes(d: &mut D, ix: usize, ps: &[P], tuning: &[u8], linked: bool) {
         let mut now = vec![];
         for &(n, string, fret) in &frets {
             let note = &c.ev.notes[n];
-            let y = string as f32 * sp;
+            let y = string as f32 * sp * d.gap;
             let e = Some(Elem::Note { staff: ix, bar: p.bar, voice: c.v, ev: c.ev.id, n });
             let slid = last.iter().find(|l| l.0 == c.v && l.1 == string).copied();
             // A held note is only shown again where the bar starts.
@@ -1796,12 +1844,7 @@ fn tab_notes(d: &mut D, ix: usize, ps: &[P], tuning: &[u8], linked: bool) {
                 }
                 continue;
             }
-            let t = match note.head {
-                Head::Cross => "x".to_string(),
-                Head::Diamond => format!("<{fret}>"),
-                _ if tied => format!("({fret})"),
-                _ => fret.to_string(),
-            };
+            let t = fret_text(note, fret, tied);
             let size = 1.75 * sp;
             let w = text_width(f, &t, size);
             let x = p.x + 0.6 * sp - w / 2.0;
@@ -1817,19 +1860,6 @@ fn tab_notes(d: &mut D, ix: usize, ps: &[P], tuning: &[u8], linked: bool) {
                 let next = ps.iter().find(|q| q.c.v == c.v && (q.bar, q.c.t) > (p.bar, c.t) && !q.c.ev.is_rest());
                 let rises = next.map_or(true, |q| q.c.ev.notes.iter().map(|n| n.pitch.midi()).max() > Some(note.pitch.midi()));
                 now.push((c.v, string, [x + w + 0.25 * sp, if rises { 1.0 } else { -1.0 }]));
-            }
-            if !note.bend.is_empty() {
-                let (bx, top) = (x + w + 1.2 * sp, -1.3 * sp);
-                d.push(Shape::Curve([[x + w + 0.1 * sp, y], [bx, y], [bx, y - 0.3 * sp], [bx, top]], 0.13 * sp), e, true);
-                d.push(Shape::Poly(vec![[bx, top - 0.5 * sp], [bx + 0.35 * sp, top + 0.3 * sp], [bx - 0.35 * sp, top + 0.3 * sp]]), e, true);
-                let t = match note.bend.peak().round() as i32 {
-                    1 => "½".into(),
-                    2 => "full".into(),
-                    n if n % 2 == 0 => format!("{}", n / 2),
-                    n => format!("{}½", n / 2),
-                };
-                let tw = text_width(text_font("PT Sans", false, false), &t, 1.6 * sp);
-                d.text(text_font("PT Sans", false, false), &t, 1.6 * sp, bx - tw / 2.0, top - 0.8 * sp, e);
             }
         }
         last.retain(|l| l.0 != c.v);

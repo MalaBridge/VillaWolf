@@ -166,7 +166,7 @@ impl Score {
                 SpanKind::Volta => Endings,
                 SpanKind::Rit | SpanKind::Accel => Gradual,
                 SpanKind::Oct8va | SpanKind::Oct8vb | SpanKind::Oct15ma | SpanKind::Oct15mb => Octaves,
-                SpanKind::PalmMute | SpanKind::LetRing => Guitar,
+                SpanKind::PalmMute | SpanKind::LetRing | SpanKind::Words => Guitar,
                 _ => return None,
             },
             Elem::Mark { staff, bar, id } => match &self.cell(staff, bar).marks.iter().find(|m| m.id == id)?.kind {
@@ -283,7 +283,9 @@ mod tests {
             let now = of(&a, true);
             assert!(!now.is_empty() && now.iter().any(|x| x.0 == face("Domitian", true, true)), "{k:?}");
             assert!((now[0].1 / before[0].1 - 1.25).abs() < 0.01, "{k:?}");
-            assert_eq!(others.iter().map(|x| x.0).collect::<Vec<_>>(), of(&a, false).iter().map(|x| x.0).collect::<Vec<_>>(), "{k:?}");
+            // Larger names can move bars to the next line, which repeats bar numbers; the faces stay.
+            let which = |v: &[(Font, f32)]| v.iter().map(|x| format!("{:?}", x.0)).collect::<std::collections::BTreeSet<_>>();
+            assert_eq!(which(&others), which(&of(&a, false)), "{k:?}");
             a.run("edit.undo");
             a.ensure_layout();
         }

@@ -163,7 +163,7 @@ fn note(o: &mut Out, k: &Desk, e: &Event, n: &Note, at: usize, frets: &[(usize, 
     let slide = match n.slide {
         Slide::No => 0,
         Slide::Shift => 1,
-        Slide::Legato => 2,
+        Slide::Legato | Slide::Finger => 2,
     } + match n.slide_out {
         0 => 0,
         x if x < 0 => 4,

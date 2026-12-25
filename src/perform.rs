@@ -3,9 +3,10 @@
 
 use crate::micro::{Feel, Micro};
 use crate::model::*;
+use crate::strings::{tone_of, Join, Tone, Touch};
 use std::collections::HashMap;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Hit {
     /// Seconds from the start at 100 % tempo.
     pub at: f64,
@@ -20,6 +21,12 @@ pub struct Hit {
     pub program: u8,
     /// Pitch over time: (part of the length, half steps away from `key`). Empty stays on the key.
     pub curve: Vec<(f32, f32)>,
+    pub tone: Tone,
+    /// The string it is played on, counted from 1; 0 where that doesn't matter.
+    pub lane: u8,
+    pub join: Join,
+    /// Volume swell: 1 in, -1 out, 2 in and out.
+    pub fade: i8,
 }
 /// One bar as it is played; a repeated bar appears several times.
 #[derive(Clone, Debug)]
@@ -293,13 +300,20 @@ pub fn perform(s: &Score) -> Performance {
         }
         let pi = s.players.iter().position(|x| x.id == st.player).unwrap();
         let shape = Shape::new(s, si);
-        let pedals: Vec<(Tick, Tick)> = s.spans.iter().filter(|x| matches!(x.kind, SpanKind::Pedal | SpanKind::LetRing) && s.staff_ix(x.staff).map_or(false, |i| s.staves[i].player == st.player)).map(|x| (starts[x.b0] + x.t0, starts[x.b1] + x.t1 + Q / 2)).collect();
+        let pedals: Vec<(Tick, Tick)> = s.spans.iter().filter(|x| (x.kind == SpanKind::Pedal || x.kind == SpanKind::LetRing && s.tab_of(si).is_none()) && s.staff_ix(x.staff).map_or(false, |i| s.staves[i].player == st.player)).map(|x| (starts[x.b0] + x.t0, starts[x.b1] + x.t1 + Q / 2)).collect();
         let slurs: Vec<(Tick, Tick)> = s.spans.iter().filter(|x| x.kind == SpanKind::Slur && x.staff == st.id).map(|x| (starts[x.b0] + x.t0, starts[x.b1] + x.t1)).collect();
         let glisses: Vec<&Span> = s.spans.iter().filter(|x| matches!(x.kind, SpanKind::GlissLine | SpanKind::GlissWavy) && x.staff == st.id).collect();
         let trills: Vec<(Tick, Tick)> = s.spans.iter().filter(|x| x.kind == SpanKind::Trill && x.staff == st.id).map(|x| (starts[x.b0] + x.t0, starts[x.b1] + x.t1)).collect();
         let mutes: Vec<(Tick, Tick)> = s.spans.iter().filter(|x| x.kind == SpanKind::PalmMute && x.staff == st.id).map(|x| (starts[x.b0] + x.t0, starts[x.b1] + x.t1)).collect();
-        // Strings tuned between the keys of a piano.
-        let fine = s.tab_of(si).map(|t| &s.staves[t]).filter(|t| t.cents.len() == t.tuning.len() && !t.cents.is_empty()).map(|t| (t.open(), t.cents.clone()));
+        // Fretted instruments: what is done to each string is worked out once all notes are known.
+        let tab = s.tab_of(si).map(|t| (s.staves[t].open(), s.staves[t].cents.clone(), s.staves[t].ring));
+        let rings: Vec<(Tick, Tick)> = s.spans.iter().filter(|x| x.kind == SpanKind::LetRing && x.staff == st.id).map(|x| (starts[x.b0] + x.t0, starts[x.b1] + x.t1)).collect();
+        // Words with a line hold as long as the line, others until the next ones.
+        let lined: Vec<(Tick, Tick, Tone)> = s.spans.iter().filter(|x| x.kind == SpanKind::Words && x.staff == st.id).filter_map(|x| Some((starts[x.b0] + x.t0, starts[x.b1] + x.t1, tone_of(&x.text)?))).collect();
+        let mut words: Vec<(Tick, Tone)> = st.cells.iter().enumerate().flat_map(|(b, c)| c.marks.iter().map(move |m| (b, m))).filter_map(|(b, m)| if let MarkKind::Text(t, _) = &m.kind { Some((starts[b] + m.tick, tone_of(t)?)) } else { None }).collect();
+        words.sort_by_key(|w| w.0);
+        let mut touches: Vec<Touch> = vec![];
+        let mut stops: Vec<f64> = vec![];
         for v in 0..4 {
             // Notes still ringing because of a tie: key → index of the hit.
             let mut open: HashMap<u8, usize> = HashMap::new();
@@ -334,6 +348,9 @@ pub fn perform(s: &Score) -> Performance {
                     // Stemless slashes leave the rhythm to the player, so there is nothing definite to play.
                     let free = e.slash == Slash::Time || e.slash == Slash::Kick && st.kind != StaffKind::Percussion;
                     if e.is_rest() || e.cue || free {
+                        if e.is_rest() && e.art & art::DAMP != 0 {
+                            stops.push(sec(t));
+                        }
                         open.clear();
                         t = end;
                         continue;
@@ -361,12 +378,36 @@ pub fn perform(s: &Score) -> Performance {
                     if e.art & art::STACCATISSIMO != 0 { gate = 0.28 }
                     if e.art & art::MARCATO != 0 { gate = 0.75 }
                     if e.art & art::TENUTO != 0 { gate = 1.0 }
-                    if within(&mutes).is_some() { gate = 0.35 }
+                    if within(&mutes).is_some() { gate = if tab.is_some() { 0.8 } else { 0.35 } }
                     let (a, z) = (sec(t), sec(end));
                     let ring = within(&pedals).map(|x| (x.1 - starts[b]).max(end)).map(|t| sec(t.min(pass.len)));
                     let keys: Vec<(u8, bool, &Note)> = e.notes.iter().map(|n| (if e.slash != Slash::No && st.kind == StaffKind::Percussion { 38 } else if st.kind == StaffKind::Percussion { drum_midi(&n.pitch, n.head) } else { n.pitch.midi().clamp(0, 127) as u8 }, n.tie, n)).collect();
+                    let around = if tab.is_none() {
+                        Tone::Plain
+                    } else if within(&mutes).is_some() {
+                        Tone::Mute
+                    } else {
+                        match e.play.strike {
+                            Strike::Tap => Tone::Tap,
+                            Strike::Slap => Tone::Slap,
+                            Strike::Pop => Tone::Pop,
+                            Strike::No if e.art & art::SNAP != 0 => Tone::Pop,
+                            Strike::No if e.art & art::PIZZ_LH != 0 => Tone::Tap,
+                            Strike::No if e.play.wah != 0 => if e.play.wah > 0 { Tone::Bright } else { Tone::Dark },
+                            Strike::No if e.play.scrape != 0 => Tone::Dead,
+                            Strike::No => lined.iter().find(|x| x.0 <= abs && abs <= x.1).map(|x| x.2).or_else(|| words.iter().rev().find(|w| w.0 <= abs).map(|w| w.1)).unwrap_or_default(),
+                        }
+                    };
+                    let tone = |n: &Note| match n.head {
+                        _ if tab.is_none() => Tone::Plain,
+                        Head::Cross => Tone::Dead,
+                        Head::Diamond => Tone::Harmonic,
+                        _ if n.harm.kind != HarmKind::No => Tone::Harmonic,
+                        _ => around,
+                    };
+                    let frets = tab.as_ref().map(|(open, ..)| crate::staffdraw::tab_frets(&e.notes, open)).unwrap_or_default();
                     let push = |p: &mut Performance, at: f64, dur: f64, key: u8, vel: f32, tk: Tick, tks: Tick| {
-                        p.hits.push(Hit { at: at.max(0.0), dur: dur.max(0.02), tick: pass.tick + tk, ticks: tks.max(Q / 64), key, vel, player: pi, program, curve: vec![] });
+                        p.hits.push(Hit { at: at.max(0.0), dur: dur.max(0.02), tick: pass.tick + tk, ticks: tks.max(Q / 64), key, vel, player: pi, program, ..Default::default() });
                         p.hits.len() - 1
                     };
                     // Grace notes steal a little time before the beat.
@@ -380,9 +421,30 @@ pub fn perform(s: &Score) -> Performance {
                         }
                     }
                     let was = std::mem::take(&mut open);
-                    let roll = if e.arpeggio { 0.035 } else { 0.0 };
+                    let roll = if e.arpeggio { 0.035 } else if e.play.rasg { 0.022 } else if e.play.brush != 0 { 0.012 } else { 0.0 };
                     let mut order: Vec<usize> = (0..keys.len()).collect();
                     order.sort_by_key(|i| keys[*i].0);
+                    if e.arpeggio && e.arp_dir < 0 || !e.arpeggio && e.play.brush < 0 {
+                        order.reverse();
+                    }
+                    if e.art & art::GOLPE != 0 {
+                        let h = push(&mut p, a, 0.1, 41, vel * 0.7, t, Q / 8);
+                        (p.hits[h].program, p.hits[h].tone) = (128, Tone::Knock);
+                    }
+                    let touch = |hit: usize, i: usize, a: f64| {
+                        let &(_, string, _) = frets.iter().find(|f| f.0 == i)?;
+                        let (_, cents, auto) = tab.as_ref()?;
+                        let ring = if let Some(r) = within(&rings) {
+                            Some(sec((r.1 - starts[b]).max(end).min(pass.len)))
+                        } else if *auto || e.art & art::LV != 0 {
+                            Some(z + 6.0)
+                        } else {
+                            None
+                        };
+                        // A line of several bars goes on in the bars after this one.
+                        let ring = ring.map(|x| within(&rings).filter(|r| r.1 > starts[b] + pass.len).map_or(x, |r| pass.end + (r.1 - starts[b] - pass.len) as f64 * (pass.end - pass.at) / pass.len.max(1) as f64));
+                        Some(Touch { hit, string, a, z, note: e.notes[i].clone(), whammy: e.play.whammy.clone(), damp: e.art & art::DAMP != 0, ring, cents: cents.get(string as usize).copied().unwrap_or(0) })
+                    };
                     for (ord, &i) in order.iter().enumerate() {
                         let (key, tied, note) = keys[i];
                         let stop = if tied { z } else { (a + (z - a) * gate).max(ring.unwrap_or(0.0)) };
@@ -392,6 +454,7 @@ pub fn perform(s: &Score) -> Performance {
                             let hit = &mut p.hits[h];
                             hit.dur = stop - hit.at;
                             hit.ticks = pass.tick + t + tks - hit.tick;
+                            touches.extend(touch(h, i, a));
                             if tied {
                                 open.insert(key, h);
                             }
@@ -407,17 +470,14 @@ pub fn perform(s: &Score) -> Performance {
                                 q += w;
                                 let y = a + (z - a) * q / total;
                                 let ka = (key as i32 + off).clamp(0, 127) as u8;
-                                push(&mut p, x, (y - x) * 0.96, ka, vel * if j == 0 { 1.0 } else { 0.9 }, t + len * j as i64 / n, len / n);
+                                let h = push(&mut p, x, (y - x) * 0.96, ka, vel * if j == 0 { 1.0 } else { 0.9 }, t + len * j as i64 / n, len / n);
+                                p.hits[h].tone = tone(note);
                             }
                             continue;
                         }
                         let h = push(&mut p, a + roll * ord as f64, stop - a, key, vel, t, tks);
-                        if let Some((open, cents)) = &fine {
-                            let off = crate::staffdraw::tab_frets(&e.notes, open).iter().find(|f| f.0 == i).map_or(0, |f| cents[f.1 as usize]);
-                            if off != 0 {
-                                p.hits[h].curve = vec![(0.0, off as f32 / 100.0)];
-                            }
-                        }
+                        (p.hits[h].tone, p.hits[h].fade) = (tone(note), e.play.fade);
+                        touches.extend(touch(h, i, a + roll * ord as f64));
                         if tied {
                             open.insert(key, h);
                         }
@@ -440,6 +500,7 @@ pub fn perform(s: &Score) -> Performance {
                 }
             }
         }
+        crate::strings::play(&mut p.hits, &mut touches, &stops);
     }
     p.hits.sort_by(|a, b| a.at.total_cmp(&b.at));
     p

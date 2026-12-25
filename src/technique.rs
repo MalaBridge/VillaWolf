@@ -71,6 +71,8 @@ pub enum Slide {
     Legato,
     /// It is.
     Shift,
+    /// Like `Legato`, but the finger moves without being heard.
+    Finger,
 }
 #[derive(Deserialize)]
 #[serde(untagged)]
@@ -85,6 +87,7 @@ impl From<SlideFile> for Slide {
             SlideFile::Old(true) => Slide::Shift,
             SlideFile::Name(n) if n == "Legato" => Slide::Legato,
             SlideFile::Name(n) if n == "Shift" => Slide::Shift,
+            SlideFile::Name(n) if n == "Finger" => Slide::Finger,
             SlideFile::Name(_) => Slide::No,
         }
     }
@@ -115,6 +118,9 @@ pub const NODES: [(f32, i32); 13] = [(12.0, 12), (7.0, 19), (19.0, 19), (5.0, 24
 impl Harm {
     /// Half steps from the note as written to the sound.
     pub fn lift(&self) -> i32 {
+        if self.node == 0.0 {
+            return if self.kind == HarmKind::No || self.kind == HarmKind::Semi { 0 } else { 12 };
+        }
         let over = NODES.iter().min_by(|a, b| (a.0 - self.node).abs().total_cmp(&(b.0 - self.node).abs())).unwrap().1;
         match self.kind {
             HarmKind::No | HarmKind::Semi => 0,

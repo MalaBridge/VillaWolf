@@ -2,6 +2,7 @@
 //! The same engine drives the speakers and writes WAV files.
 
 use crate::perform::{Hit, Performance};
+use crate::strings::{Join, Tone};
 use std::collections::HashMap;
 use std::f32::consts::TAU;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -141,6 +142,8 @@ struct Voice {
     tune: f32,
     frac: f32,
     was: f32,
+    lane: u8,
+    fade: i8,
 }
 impl Voice {
     fn new(h: &Hit, tabs: &Tables, rate: f32, seed: u32) -> Voice {
@@ -174,6 +177,8 @@ impl Voice {
             tune: 1.0,
             frac: 0.0,
             was: 0.0,
+            lane: h.lane,
+            fade: h.fade,
         };
         match p.kind {
             Kind::Hold => v.tab = Some(tabs.get(&(h.program, h.key)).cloned().unwrap_or_else(|| table(h.program, h.key, rate))),
@@ -195,20 +200,56 @@ impl Voice {
                 // Averaging a sample with the next one makes the loop half a sample shorter.
                 v.tune = (n as f32 - 0.5) * v.f;
                 let mut last = 0.0;
+                // How bright the touch is, how long the string sounds, and where along it it is played.
+                let hard = 0.25 + 0.6 * h.vel;
+                let (hard, long, place) = match h.tone {
+                    Tone::Plain | Tone::Knock => (hard, 1.0, 0.0),
+                    Tone::Mute => (hard * 0.4, 0.13, 0.0),
+                    Tone::Dead => (0.9, 0.02, 0.0),
+                    Tone::Harmonic => (hard * 0.3, 1.2, 0.0),
+                    Tone::Slap => (0.95, 0.7, 0.06),
+                    Tone::Pop => (1.0, 0.5, 0.1),
+                    Tone::Tap => (hard * 0.6, 0.8, 0.0),
+                    Tone::Bright => (0.95, 0.9, 0.07),
+                    Tone::Dark => (hard * 0.35, 1.0, 0.45),
+                };
                 v.line = (0..n)
                     .map(|_| {
                         let x = v.noise();
-                        last += (x - last) * (0.25 + 0.6 * h.vel);
+                        last += (x - last) * hard;
                         last
                     })
                     .collect();
+                // Partials with a node where the string is struck stay silent.
+                let gap = (n as f32 * place) as usize;
+                if gap > 0 {
+                    let from = v.line.clone();
+                    v.line.iter_mut().enumerate().for_each(|(i, x)| *x = (*x - from[(i + gap) % n]) * 0.8);
+                }
                 let mean = v.line.iter().sum::<f32>() / n as f32;
                 v.line.iter_mut().for_each(|x| *x -= mean);
-                v.damp = (-6.9 / (p.decay * f.max(60.0) * (220.0 / f.max(110.0)).sqrt())).exp();
+                v.damp = (-6.9 / (p.decay * long * f.max(60.0) * (220.0 / f.max(110.0)).sqrt())).exp();
             }
             Kind::Drum => v.end = u32::MAX,
         }
         v
+    }
+    /// The left hand goes on with a string that sounds already.
+    fn carry(&mut self, h: &Hit, rate: f32) {
+        let up = h.key as f32 - self.key as f32;
+        self.curve = h.curve.iter().map(|c| (c.0 * h.dur as f32 * rate, c.1 + up)).collect();
+        if self.curve.is_empty() {
+            self.curve.push((0.0, up));
+        }
+        (self.t, self.end, self.fade) = (0, (h.dur as f32 * rate) as u32, h.fade);
+        if h.join == Join::Hammer {
+            // The finger falling on the fret gives it a little new life.
+            let mut last = 0.0;
+            for i in 0..self.line.len() {
+                last += (self.noise() - last) * 0.3;
+                self.line[i] = self.line[i] * 0.9 + last * 0.3;
+            }
+        }
     }
     fn noise(&mut self) -> f32 {
         self.seed ^= self.seed << 13;
@@ -282,7 +323,14 @@ impl Voice {
                 (self.was + (self.line[self.pos] - self.was) * self.frac) * 1.6
             }
         };
-        Some(x * self.env * self.gain)
+        let along = t as f32 / self.end.max(1) as f32;
+        let swell = match self.fade {
+            0 => 1.0,
+            1 => along.min(1.0),
+            -1 => (1.0 - along).max(0.0),
+            _ => (1.0 - (along * 2.0 - 1.0).abs()).max(0.0),
+        };
+        Some(x * self.env * self.gain * swell)
     }
     fn drum(&mut self, t: f32) -> Option<f32> {
         let n = self.noise();
@@ -425,6 +473,13 @@ impl Engine {
                 while let Some(h) = self.perf.hits.get(self.next).filter(|h| h.at <= self.at) {
                     self.count = self.count.wrapping_add(1);
                     let h = Hit { dur: h.dur / self.speed, ..h.clone() };
+                    if h.join != Join::No {
+                        if let Some(v) = self.voices.iter_mut().rev().find(|v| v.player == h.player && v.lane == h.lane) {
+                            v.carry(&h, self.rate);
+                            self.next += 1;
+                            continue;
+                        }
+                    }
                     if self.voices.len() > 160 {
                         self.voices.remove(0);
                     }
@@ -433,7 +488,7 @@ impl Engine {
                 }
                 while let Some(c) = self.perf.clicks.get(self.next_click).filter(|c| c.0 <= self.at) {
                     if self.metro {
-                        let h = Hit { at: 0.0, dur: 0.03, tick: 0, ticks: 0, key: 37, vel: if c.1 { 1.0 } else { 0.55 }, player: usize::MAX, program: 128, curve: vec![] };
+                        let h = Hit { at: 0.0, dur: 0.03, tick: 0, ticks: 0, key: 37, vel: if c.1 { 1.0 } else { 0.55 }, player: usize::MAX, program: 128, ..Default::default() };
                         self.voices.push(Voice::new(&h, &self.tabs, self.rate, 3));
                     }
                     self.next_click += 1;
@@ -656,7 +711,7 @@ mod tests {
     fn heard(program: u8, key: u8, curve: Vec<(f32, f32)>) -> f32 {
         let rate = 48000.0;
         let mut tabs = Tables::new();
-        let h = Hit { at: 0.0, dur: 1.0, tick: 0, ticks: 0, key, vel: 0.8, player: 0, program, curve };
+        let h = Hit { at: 0.0, dur: 1.0, tick: 0, ticks: 0, key, vel: 0.8, player: 0, program, curve, ..Default::default() };
         tables(&Performance { hits: vec![h.clone()], ..Default::default() }, rate, &mut tabs);
         let mut v = Voice::new(&h, &tabs, rate, 7);
         let x: Vec<f32> = (0..24000).map(|_| v.next(rate).unwrap_or(0.0)).skip(6000).collect();

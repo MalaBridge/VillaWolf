@@ -30,7 +30,7 @@ pub const NOTE_CHARS: [char; 9] = ['\u{E1D0}', '\u{E1D2}', '\u{E1D3}', '\u{E1D5}
 const fn k(id: &'static str, name: &'static str, group: &'static str, key: &'static str, icon: Icon, label: &'static str, words: &'static str) -> Command {
     Command { id, name, group, key, icon, label, words }
 }
-static LIST: &[Command] = &[
+pub static LIST: &[Command] = &[
     // file
     k("file.new", "New score", "File", "Ctrl+N", Line("new"), "New", "create start blank template"),
     k("file.open", "Open or import a file", "File", "Ctrl+O", Line("open"), "Open", "load musicxml midi mxl import"),
@@ -185,6 +185,9 @@ static LIST: &[Command] = &[
     k("art.18", "Scoop", "Jazz", "", Line("scoop"), "", "slide into"),
     k("art.19", "Plop", "Jazz", "", Line("plop"), "", "slide into"),
     k("art.20", "Fall", "Jazz", "", Line("fall"), "", "drop falloff"),
+    k("art.22", "Golpe, a knock on the body", "Articulation", "", Word("golpe"), "", "guitar percussion"),
+    k("art.23", "Damp all strings", "Articulation", "", Line("damp-all"), "", "guitar harp stop"),
+    k("art.24", "Let vibrate (open ties)", "Articulation", "", Word("l.v."), "", "laissez vibrer guitar harp ring"),
     k("art.21", "Doit", "Jazz", "", Line("doit"), "", "lift rise"),
     k("mark.arpup", "Arpeggio upwards", "Ornaments", "", Music('\u{E634}'), "", "roll spread arrow"),
     k("mark.arpdown", "Arpeggio downwards", "Ornaments", "", Music('\u{E635}'), "", "roll spread arrow"),
@@ -218,7 +221,7 @@ static LIST: &[Command] = &[
     k("span.10", "Glissando, straight", "Lines", "", Line("line"), "", "portamento slide"),
     k("span.11", "Ritardando", "Lines", "", Word("rit."), "", "slow down"),
     k("span.12", "Accelerando", "Lines", "", Word("accel."), "", "speed up"),
-    k("span.13", "Palm mute", "Guitar", "", Word("P.M."), "", ""),
+    k("span.13", "Palm mute", "Guitar", "Alt+Shift+U", Word("P.M."), "", ""),
     k("span.14", "Let ring", "Guitar", "", Word("ring"), "", ""),
     k("volta.1", "First ending", "Repeats", "", Word("1."), "", "volta"),
     k("volta.2", "Second ending", "Repeats", "", Word("2."), "", "volta"),
@@ -302,13 +305,57 @@ static LIST: &[Command] = &[
     k("play.hear", "Hear notes while writing", "Sound", "", Line("hear"), "Hear notes", ""),
     k("play.midi", "MIDI keyboard", "Sound", "", Line("keys"), "MIDI input", "controller device"),
     // guitar
-    k("gtr.bend.1", "Bend, half step", "Guitar", "", Word("½"), "", ""),
+    k("gtr.bend.1", "Bend, half step", "Guitar", "", Word("½"), "", "string pull"),
+    k("gtr.bend.3", "Bend, one and a half steps", "Guitar", "", Word("1½"), "", "string pull"),
+    k("gtr.bend.release", "Bend and release", "Guitar", "Alt+Shift+R", Line("bend-rel"), "", "string pull back"),
+    k("gtr.bend.pre", "Pre-bend", "Guitar", "", Line("bend-pre"), "", "string prebend"),
+    k("gtr.bend.prerel", "Pre-bend and release", "Guitar", "", Line("bend-prerel"), "", "string prebend"),
+    k("gtr.curve", "Draw a bend or the whammy bar", "Guitar", "Alt+Shift+B", Line("curve"), "Draw", "curve points tremolo bar editor"),
+    k("gtr.hopo", "Hammer-on or pull-off to the next note", "Guitar", "Alt+Shift+H", Word("H/P"), "", "ligado legato left hand"),
+    k("gtr.slide.legato", "Slide, next note not struck", "Guitar", "Alt+Shift+L", Line("slide-leg"), "", "legato gliss portamento"),
+    k("gtr.slide.finger", "Shift of the hand, next note not struck", "Guitar", "", Line("slide-finger"), "", "silent slur shift"),
+    k("gtr.slide.in", "Slide in from below, then from above", "Guitar", "", Line("slide-in"), "", "scoop"),
+    k("gtr.slide.out", "Slide out downwards, then upwards", "Guitar", "", Line("slide-out"), "", "fall"),
+    k("gtr.vib.1", "Vibrato", "Guitar", "Alt+Shift+V", Line("vib"), "", "narrow shake"),
+    k("gtr.vib.2", "Wide vibrato", "Guitar", "Alt+Shift+W", Line("vib-wide"), "", "shake strong"),
+    k("gtr.tap", "Tapping", "Guitar", "Alt+Shift+T", Word("T"), "", "right hand"),
+    k("gtr.slap", "Slap", "Guitar", "", Word("S"), "", "bass thumb"),
+    k("gtr.pop", "Pop", "Guitar", "", Word("P"), "", "bass pull"),
+    k("gtr.brush.up", "Strum from the lowest string", "Guitar", "", Line("brush-up"), "", "brush stroke"),
+    k("gtr.brush.down", "Strum from the highest string", "Guitar", "", Line("brush-down"), "", "brush stroke"),
+    k("gtr.rasg", "Rasgueado", "Guitar", "", Word("rasg."), "", "flamenco strum"),
+    k("gtr.harm.nat", "Natural harmonic", "Guitar", "Alt+Shift+N", Word("N.H."), "", "flageolet"),
+    k("gtr.harm.12", "Artificial harmonic, octave", "Guitar", "Alt+Shift+O", Word("A.H."), "", "flageolet 12"),
+    k("gtr.harm.7", "Artificial harmonic, touched a fifth above", "Guitar", "", Word("+7"), "", "flageolet 7"),
+    k("gtr.harm.5", "Artificial harmonic, touched a fourth above", "Guitar", "", Word("+5"), "", "flageolet 5"),
+    k("gtr.harm.4", "Artificial harmonic, touched a third above", "Guitar", "", Word("+4"), "", "flageolet 4"),
+    k("gtr.harm.pinch", "Pinch harmonic", "Guitar", "", Word("P.H."), "", "squeal"),
+    k("gtr.harm.tap", "Tapped harmonic", "Guitar", "", Word("T.H."), "", ""),
+    k("gtr.bar.dip", "Whammy bar, dip", "Guitar", "Alt+Shift+Z", Line("bar-dip"), "", "tremolo bar"),
+    k("gtr.bar.dive", "Whammy bar, dive bomb", "Guitar", "", Line("bar-dive"), "", "tremolo bar"),
+    k("gtr.bar.up", "Whammy bar, up from below", "Guitar", "", Line("bar-up"), "", "tremolo bar scoop"),
+    k("gtr.fade.in", "Fade in", "Guitar", "", Line("fade-in"), "", "volume swell"),
+    k("gtr.fade.out", "Fade out", "Guitar", "", Line("fade-out"), "", "volume"),
+    k("gtr.fade.swell", "Volume swell", "Guitar", "", Line("swell"), "", "fade in and out"),
+    k("gtr.wah.open", "Wah pedal open", "Guitar", "", Word("wah o"), "", "effect"),
+    k("gtr.wah.closed", "Wah pedal closed", "Guitar", "", Word("wah +"), "", "effect"),
+    k("gtr.scrape", "Pick scrape down, then up", "Guitar", "", Word("P.S."), "", "plectrum noise"),
+    k("gtr.ring", "Let every string ring", "Guitar", "Alt+Shift+G", Line("ring"), "Ring on", "automatic let ring track"),
+    k("gtr.say.pont", "Sul ponticello", "Guitar", "", Word("pont."), "", "bridge metallico"),
+    k("gtr.say.tasto", "Sul tasto", "Guitar", "", Word("tasto"), "", "fingerboard"),
+    k("gtr.say.flaut", "Flautando", "Guitar", "", Word("flaut."), "", ""),
+    k("gtr.say.pizz", "Pizzicato (muted with the hand)", "Guitar", "", Word("pizz."), "", ""),
+    k("gtr.say.tambora", "Tambora", "Guitar", "", Word("tamb."), "", "thumb bridge"),
+    k("gtr.say.tamburo", "Tamburo", "Guitar", "", Word("tbro"), "", "snare crossed strings"),
+    k("gtr.say.secco", "Secco", "Guitar", "", Word("sec."), "", "dry short"),
+    k("gtr.say.gliss", "Gliss.", "Guitar", "", Word("gliss."), "", "word"),
+    k("gtr.say.ord", "Ordinary playing again", "Guitar", "", Word("ord."), "", "nat. norm. reset"),
     k("gtr.bend.2", "Bend, whole step", "Guitar", "J", Word("full"), "", ""),
     k("gtr.view.both", "Show notation and tab", "Guitar", "Ctrl+Alt+Shift+G", Word("Both"), "Notation + tab", "tablature staves view switch"),
     k("gtr.view.tab", "Show tab only", "Guitar", "Ctrl+Alt+Shift+F", Word("TAB"), "Tab only", "tablature staves view switch"),
     k("gtr.view.notation", "Show notation only", "Guitar", "Ctrl+Alt+Shift+O", Music('\u{E050}'), "Notation only", "standard staves hide tablature view switch"),
     k("gtr.tuning", "Tuning and capo", "Guitar", "Ctrl+Alt+Shift+U", Line("tuning"), "Tuning", "scordatura strings drop open capo transposition cents"),
-    k("gtr.slide", "Slide to the next note", "Guitar", "", Word("sl."), "", ""),
+    k("gtr.slide", "Slide to the next note", "Guitar", "Alt+Shift+S", Word("sl."), "", ""),
     k("gtr.string.up", "Move to the string above", "Guitar", "Alt+Shift+Up", Line("up"), "String", "tab fret"),
     k("gtr.string.down", "Move to the string below", "Guitar", "Alt+Shift+Down", Line("down"), "String", "tab fret"),
     // bars
@@ -723,6 +770,9 @@ impl App {
             return self.prefs.left.contains(&p) || self.prefs.right.contains(&p);
         }
         let Some(s) = &self.score else { return false };
+        if id == "gtr.ring" {
+            return self.fret_player().is_some_and(|p| s.staves.iter().any(|x| x.player == p && x.ring));
+        }
         if id.starts_with("gtr.view.") {
             return self.fret_player().and_then(|p| s.fret_view(p)) == Some(fret_view_of(id));
         }
@@ -799,8 +849,7 @@ impl App {
             "mark.arpdown" => e.arpeggio && e.arp_dir < 0,
             "beam.sub" => e.sub,
             _ if id.starts_with("beam.") => beam_mode(id) == Some(e.beam),
-            "gtr.slide" => n.map_or(false, |n| n.slide != Slide::No),
-            _ if id.starts_with("gtr.bend.") => n.map_or(false, |n| tail::<u8>(id).is_some_and(|t| n.bend.peak() == t as f32)),
+            _ if id.starts_with("gtr.") => crate::fretcmd::has(id, e, n).unwrap_or(false),
             _ if id.starts_with("dur.") => tail(id) == Some(e.dur.base),
             _ if id.starts_with("voice.") => tail(id) == Some(t.2),
             _ if id.starts_with("trem.") => tail(id) == Some(e.trem),
@@ -1121,9 +1170,8 @@ impl App {
                 self.prefs.save();
             }
             "play.midi" | "app.prefs" => self.dialog = Some(Dialog::Prefs),
-            "gtr.bend.1" => self.bend(1),
-            "gtr.bend.2" => self.bend(2),
-            "gtr.slide" => self.note_opt("slide"),
+            "gtr.curve" => self.dialog = Some(Dialog::Curve),
+            "gtr.ring" => self.auto_ring(),
             "gtr.tuning" => self.dialog = Some(Dialog::Tuning),
             "gtr.view.both" | "gtr.view.tab" | "gtr.view.notation" => match self.fret_player() {
                 Some(p) => self.set_fret_view(p, fret_view_of(id)),
@@ -1311,6 +1359,7 @@ impl App {
             "zoom.out" => return Some(Ask::ZoomOut),
             "zoom.fit" => return Some(Ask::Fit),
             "zoom.width" => return Some(Ask::Width),
+            _ if self.technique(id, get(id).map_or("", |c| c.name)) => {}
             _ => debug_assert!(false, "no action for {id}"),
         }
         Option::None

@@ -31,7 +31,7 @@ A reader refuses a `version` above the one it knows.
 **Instrument:** `key`, `name`, `abbr`, `program` (General MIDI, from 0; 128 = drum kit), `trans`, `lo`, `hi`.
 
 **Staff:** `player`, `kind` (`Standard`, `Percussion`, `Tab`), `lines`, `clef`, `tuning` (highest string first), `cents`
-(fine tuning of each string), `capo` (its fret; not counted in `tuning`), `tune_text` (`Auto`, `Changed`, `All`, `Hidden`),
+(fine tuning of each string), `capo` (its fret; not counted in `tuning`), `ring` (every string sounds until it is played again), `tune_text` (`Auto`, `Changed`, `All`, `Hidden`),
 `mirror` (id of the staff a linked tablature shows), `size`, `ossia` (first bar, end bar), `hidden`, `extra_gap`.
 
 **Cell** (one staff, one bar): `voices` (four lists of events), `marks`, `clefs`, and `instr` when the player changes
@@ -46,14 +46,14 @@ An event's `play` says how the hands sound it: `strike` (`Tap`, `Slap`, `Pop`), 
 `rasg` (strums), `fade`, `wah`, `scrape`.
 
 **Note**, what a player of a fretted instrument does to it: `string` (0 = highest), `bend` (a curve: a list of
-`[part of the length, half steps]`), `slide` (`Legato`: the next note isn't struck again, `Shift`: it is), `slide_in` and
+`[part of the length, half steps]`), `slide` (`Legato`: the next note isn't struck again, `Shift`: it is, `Finger`: not struck and the slide isn't heard), `slide_in` and
 `slide_out` (from or to nowhere in particular: 1 from below or upwards, −1 the other way), `hopo` (hammer-on or pull-off to
 the next note), `harm` (`kind` and `node`, the frets from the end of the string to where it is touched), `vib` (1 narrow,
 2 wide), `lh` (0 to 4, 5 = thumb), `rh` (0 to 4 = p i m a c), `circled` (show the string number).
 
 `art` bits, from 1 upwards: staccato, tenuto, accent, marcato, staccatissimo, fermata, up-bow, down-bow, harmonic,
 left-hand pizzicato, trill, mordent, short trill, turn, inverted turn, breath mark, caesura, snap pizzicato, scoop,
-plop, fall, doit.
+plop, fall, doit, golpe, damp all strings, let vibrate.
 
 `moved` holds the shift of small things that have no entry of their own, by name, as `[right, down]`:
 
@@ -63,6 +63,8 @@ plop, fall, doit.
 | a cell | `rest`, `clef0` (by tick), `change` |
 | a bar | `key`, `time`, `number`, `jump0` (by place in `jumps`) |
 | `meta` | `0` title to `4` copyright, `name` and a staff's id |
+
+A `Words` **span** holds its words in `text`.
 
 **Span** ends that were dragged: `bend` has `a` and `b`, each `[right, down]`, and `arc`, how much further a slur bulges.
 
