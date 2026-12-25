@@ -443,7 +443,7 @@ pub fn page(p: &Picture) -> Sheet {
         return out;
     }
     // The reader gets the lines of the staves whole.
-    out.segs.retain(|l| !st.iter().any(|s| l.b[0] > s.x0 - s.gap && l.a[0] < s.x1 + s.gap && s.y.iter().any(|y| (y - l.y()).abs() < 0.2 * s.gap)));
+    out.segs.retain(|l| !st.iter().any(|s| l.b[0] > s.x0 - s.gap && l.a[0] < s.x1 + s.gap && (s.y.iter().any(|y| (y - l.y()).abs() < 0.2 * s.gap) || l.w > 0.22 * s.gap && l.y() > s.top() - 8.0 * s.gap && l.y() < s.foot() + 8.0 * s.gap)));
     for s in &st {
         out.segs.extend(s.y.iter().map(|y| Seg { a: [s.x0, *y], b: [s.x1, *y], w: 0.05 * s.gap }));
     }
@@ -498,6 +498,52 @@ pub fn page(p: &Picture) -> Sheet {
     let across = runs(&on, w, h, false);
     let slim = (0.3 * big).max(4.0) as u16;
     let thin: Vec<bool> = (0..w * h).map(|i| on[i] && across[i] <= slim).collect();
+    // Time signatures: two numbers that fill a staff together. They come first, as a "4" has a stem too.
+    let whole = blobs(&on, w, h);
+    for s in st.iter().filter(|s| s.y.len() == 5) {
+        let g = s.gap / k;
+        let (top, foot) = (s.top() / k, s.foot() / k);
+        let mut part: Vec<&Blob> = whole.iter().filter(|b| b.y0 as f32 > top - 0.45 * g && (b.y1 as f32) < foot + 0.45 * g && b.x0 as f32 > s.x0 / k + 0.3 * g && (b.x1 as f32) < s.x1 / k && ((b.x1 - b.x0) as f32) < 3.4 * g && b.dots.len() as f32 > 0.02 * g * g).collect();
+        part.sort_by_key(|b| b.x0);
+        let mut i = 0;
+        while i < part.len() {
+            let (mut to, mut j) = (part[i].x1, i + 1);
+            while j < part.len() && part[j].x0 < to {
+                to = to.max(part[j].x1);
+                j += 1;
+            }
+            let set = &part[i..j];
+            i = j;
+            let (y0, y1) = (set.iter().map(|b| b.y0).min().unwrap() as f32, set.iter().map(|b| b.y1).max().unwrap() as f32);
+            let wide = (to - set[0].x0) as f32;
+            if y1 - y0 < 3.5 * g || !(0.9 * g..3.4 * g).contains(&wide) {
+                continue;
+            }
+            let mid = ((top + foot) / 2.0) as usize;
+            let (a, z): (Vec<u32>, Vec<u32>) = set.iter().flat_map(|b| b.dots.iter().copied()).partition(|d| (*d as usize / w) < mid);
+            let read = |d: &[u32]| -> Option<Vec<(char, f32, Blob)>> {
+                let one = |b: Blob| shape::music(&b.look(w), (b.y1 - b.y0) as f32 / g).filter(|m| ('\u{E080}'..='\u{E089}').contains(&m.0) && m.1 > 0.62).map(|m| (m.0, m.1, b));
+                let all = Blob::of(d.to_vec(), w)?;
+                let (x0, n) = (all.x0, all.x1 - all.x0);
+                if (n as f32) < 2.1 * g {
+                    return Some(vec![one(all)?]);
+                }
+                let mut col = vec![0usize; n];
+                d.iter().for_each(|d| col[*d as usize % w - x0] += 1);
+                let cut = (n / 4..n * 3 / 4).min_by_key(|&i| (col[i], i.abs_diff(n / 2)))?;
+                let (l, r): (Vec<u32>, Vec<u32>) = d.iter().copied().partition(|d| *d as usize % w - x0 < cut);
+                Some(vec![one(Blob::of(l, w)?)?, one(Blob::of(r, w)?)?])
+            };
+            if let (Some(a), Some(z)) = (read(&a), read(&z)) {
+                for (c, sure, b) in a.into_iter().chain(z) {
+                    b.dots.iter().for_each(|d| on[*d as usize] = false);
+                    let bb = [b.x0 as f32 * k, b.y0 as f32 * k, b.x1 as f32 * k, b.y1 as f32 * k];
+                    out.signs.push(Sign { text: c.into(), bb, em: 4.0 * s.gap, sure, look: None });
+                }
+            }
+        }
+    }
+    drop(whole);
     // A short one must hang on something taller than a letter.
     let small = st.iter().map(|s| s.gap).fold(f32::MAX, f32::min) / k;
     let mut tall = vec![false; w * h];
@@ -546,6 +592,9 @@ pub fn page(p: &Picture) -> Sheet {
             let long = s.b[0] - s.a[0];
             // Dots far from the middle line mean it is no block.
             let off = dots.iter().map(|d| { let (x, y) = ((d % w) as f32, (d / w) as f32 + 0.5); (y - s.a[1] - (s.b[1] - s.a[1]) * (x - s.a[0]) / long).abs() }).sum::<f32>() / dots.len() as f32;
+            if staff.y.len() == 5 && s.w < 0.36 * size && long < 1.2 * size {
+                continue;
+            }
             if !(0.24 * size..0.75 * size).contains(&s.w) || off > 0.32 * s.w || long < 1.5 * s.w || (s.b[1] - s.a[1]).abs() > 0.6 * long {
                 continue;
             }
