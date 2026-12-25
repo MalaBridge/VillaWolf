@@ -672,7 +672,7 @@ impl Shell {
                 ui.label(RichText::new("Music on paper. Yours, offline, for good.").font(narrow(20.0)).color(t.dim));
                 ui.add_space(16.0);
                 let mut go = None;
-                for (n, id, about) in [("1", "file.new", "Piano, band, choir, orchestra, guitar or your own mix"), ("2", "file.open", "VillaWolf, MusicXML or MIDI"), ("3", "file.sample", "“Night March”, five players, two pages"), ("4", "file.backups", "Earlier versions of what you saved")] {
+                for (n, id, about) in [("1", "file.new", "Piano, band, choir, orchestra, guitar or your own mix"), ("2", "file.open", "VillaWolf, Finale, MusicXML or MIDI"), ("3", "file.sample", "“Night March”, five players, two pages"), ("4", "file.backups", "Earlier versions of what you saved")] {
                     let c = commands::get(id).unwrap();
                     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width().min(440.0), 50.0), Sense::click());
                     resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, c.name));

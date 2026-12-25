@@ -11,6 +11,10 @@ else
 fi
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
 install -Dm755 "$bin" "$HOME/.local/bin/villawolf"
+# The reader for Finale files, when it was built or came with the download.
+if [ -f "$(dirname "$bin")/denigma" ]; then
+    install -Dm755 "$(dirname "$bin")/denigma" "$HOME/.local/lib/villawolf/denigma"
+fi
 install -Dm644 packaging/villawolf.desktop "$data/applications/villawolf.desktop"
 install -Dm644 packaging/villawolf.svg "$data/icons/hicolor/scalable/apps/villawolf.svg"
 install -Dm644 packaging/villawolf-symbolic.svg "$data/icons/hicolor/symbolic/apps/villawolf-symbolic.svg"

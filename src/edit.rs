@@ -55,7 +55,7 @@ pub fn fill_rests(from: Tick, to: Tick, ts: TimeSig) -> Vec<Event> {
     decompose(from, to, ts, false).into_iter().map(Event::rest).collect()
 }
 /// Rests inside a tuplet, where written time runs `n/m` times faster.
-fn fill_tup(from: Tick, to: Tick, start: Tick, t: Tup) -> Vec<Event> {
+pub fn fill_tup(from: Tick, to: Tick, start: Tick, t: Tup) -> Vec<Event> {
     let f = |x: Tick| (x - start) * t.n as i64 / t.m as i64;
     decompose(f(from), f(to), TimeSig::new(4, 4), false).into_iter().map(|d| Event { tup: Some(t), ..Event::rest(d) }).collect()
 }

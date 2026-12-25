@@ -32,6 +32,12 @@ The license texts are beside the fonts', in `OFL-MusicGlyphs.txt`, `MIT-MusicGly
 `vendor/egui-winit` is egui-winit by Emil Ernerfeldt and contributors (MIT or Apache-2.0) with one small change, described
 in its `VILLAWOLF.md`.
 
+## Finale files
+
+Finale's `.mus` and `.musx` files are read by [denigma](https://github.com/openmusx/denigma) and the openmusx libraries it
+uses, by Robert Patterson and contributors (MIT). It ships as a separate program beside VillaWolf, unchanged. Its own
+licence and those of the libraries inside it are in `denigma-licenses.txt`. It is not affiliated with Finale.
+
 ## Libraries
 
 eframe/egui, tiny-skia, resvg, ttf-parser, serde, serde_json, roxmltree, zip, midly, pdf-writer,

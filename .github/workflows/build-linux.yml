@@ -29,7 +29,8 @@ jobs:
             build-essential pkg-config dpkg-dev libasound2-dev \
             libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev \
             libgl1-mesa-dev libegl1-mesa-dev \
-            xvfb xauth libgl1-mesa-dri
+            xvfb xauth libgl1-mesa-dri \
+            cmake ninja-build g++-12 libfontconfig1-dev
 
       - uses: actions/cache@v6
         with:
@@ -41,6 +42,13 @@ jobs:
       - name: Build
         run: cargo build --release --locked
 
+      - name: Build the reader for Finale files
+        env:
+          CC: gcc-12
+          CXX: g++-12
+          LDFLAGS: -static-libstdc++ -static-libgcc
+        run: sh tools/denigma/build.sh
+
       - name: Package
         run: |
           set -eu
@@ -51,6 +59,9 @@ jobs:
           # .tar.gz: the program and the installer for the user's own menu
           root=villawolf-linux-x86_64
           install -Dm755 villawolf-stripped "$root/villawolf"
+          strip -o denigma-stripped target/release/denigma
+          install -Dm755 denigma-stripped "$root/denigma"
+          cp target/release/denigma-licenses.txt "$root/"
           cp -r packaging README.md CREDITS.md "$root/"
           cp -r assets/fonts/licenses "$root/licenses"
           tar -czf "dist/$root.tar.gz" "$root"
@@ -58,6 +69,8 @@ jobs:
           # .deb
           pkg=deb-root
           install -Dm755 villawolf-stripped $pkg/usr/bin/villawolf
+          install -Dm755 denigma-stripped $pkg/usr/lib/villawolf/denigma
+          install -Dm644 target/release/denigma-licenses.txt $pkg/usr/share/doc/villawolf/denigma-licenses.txt
           install -Dm644 packaging/villawolf.desktop $pkg/usr/share/applications/villawolf.desktop
           install -Dm644 packaging/villawolf.svg $pkg/usr/share/icons/hicolor/scalable/apps/villawolf.svg
           install -Dm644 packaging/villawolf-symbolic.svg $pkg/usr/share/icons/hicolor/symbolic/apps/villawolf-symbolic.svg
@@ -66,7 +79,7 @@ jobs:
           install -Dm644 -t $pkg/usr/share/doc/villawolf/licenses assets/fonts/licenses/*
           mkdir -p debian $pkg/DEBIAN
           printf 'Source: villawolf\n\nPackage: villawolf\nArchitecture: amd64\n' > debian/control
-          linked=$(dpkg-shlibdeps -O villawolf-stripped | sed -n 's/^shlibs:Depends=//p')
+          linked=$(dpkg-shlibdeps -O villawolf-stripped denigma-stripped | sed -n 's/^shlibs:Depends=//p')
           # The window libraries are loaded while running, so dpkg-shlibdeps can't see them.
           cat > $pkg/DEBIAN/control <<EOF
           Package: villawolf
@@ -87,7 +100,18 @@ jobs:
         run: |
           set -eu
           sudo apt-get install -y --no-install-recommends ./dist/villawolf-linux-x86_64.deb
-          HOME=$(mktemp -d) sh villawolf-linux-x86_64/packaging/install.sh
+          home=$(mktemp -d)
+          HOME=$home sh villawolf-linux-x86_64/packaging/install.sh
+          # Both installations have to find the reader for Finale files and open real scores with it.
+          samples=target/denigma/src/tests/data/inputs
+          for p in /usr/bin/villawolf "$home/.local/bin/villawolf"; do
+            for f in zwei_gesange.musx legacy-mus/F2008-parts-voiced.mus; do
+              rm -f finale.pdf
+              "$p" --export finale.pdf "$samples/$f"
+              test -s finale.pdf
+            done
+          done
+          "$p" --export finale.pdf "$samples/zwei_gesange.musx"
           LIBGL_ALWAYS_SOFTWARE=1 timeout 120 xvfb-run -a -s "-screen 0 1400x800x24" /usr/bin/villawolf --screenshot window.png
           test -s window.png
 
@@ -97,6 +121,7 @@ jobs:
           path: |
             dist/
             window.png
+            finale.pdf
 
       - name: Publish the release
         if: startsWith(github.ref, 'refs/tags/v')

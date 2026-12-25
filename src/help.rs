@@ -59,7 +59,7 @@ pub const ARTICLES: &[(&str, &str)] = &[
     ),
     (
         "Opening and exporting files",
-        "Open reads VillaWolf scores, MusicXML (.musicxml, .xml, .mxl) and MIDI files. After an import you see what couldn't be read.\nExport writes PDF, PNG, SVG, MusicXML, MIDI and WAV.\nMusicXML carries the notes and most marks to other programs, but not hand-made placement, ossia staves or house style.\nMIDI carries only the performance. Imported MIDI is fitted to sixteenths and triplets, so expect to tidy it.\nVillaWolf's own files are plain text and their format is documented, so your music is never locked in.",
+        "Open reads VillaWolf scores, Finale scores (.mus, .musx), MusicXML (.musicxml, .xml, .mxl) and MIDI files. Finale itself isn't needed. From Sibelius, export MusicXML and open that. After an import you see what couldn't be read.\nExport writes PDF, PNG, SVG, MusicXML, MIDI and WAV.\nMusicXML carries the notes and most marks to other programs, with the page layout, but not ossia staves or linked parts.\nMIDI carries only the performance. Imported MIDI is fitted to sixteenths and triplets, so expect to tidy it.\nVillaWolf's own files are plain text and their format is documented, so your music is never locked in.",
     ),
     (
         "Jazz charts",
@@ -95,7 +95,8 @@ pub const STATUS: &[(&str, &str, &str)] = &[
     ("Works", "Project files", "Documented plain-text format, safe saving, recovery copies, fifteen backups per score."),
     ("Works", "PDF, PNG and SVG", "Exact page sizes and vector outlines."),
     ("Basic", "Playback", "Built-in synthesized instruments with mixer, loop, metronome, speed, repeats, dynamics and gradual tempo changes. No sampled sounds or plug-ins."),
-    ("Basic", "MusicXML", "Reads and writes the common elements and lists what it skips. Files in the rarer “timewise” form are refused with an explanation."),
+    ("Basic", "Finale files", "Reads .mus and .musx through the open-source converter denigma. Fretboard diagrams, guitar bends, slash notation and playback channels don't come across yet."),
+    ("Basic", "MusicXML", "Reads and writes the common elements and lists what it skips. Page size, staff distances, line thickness, breaks, colours and moved words come along. Files in the rarer “timewise” form are refused with an explanation."),
     ("Basic", "MIDI files", "Export of the full performance. Import fits rhythms to sixteenths and triplets."),
     ("Basic", "MIDI keyboard", "Step entry with chords. Checked with simulated keys only, not yet with real keyboards."),
     ("Basic", "Cue notes", "Pasted in small size. They don't yet carry the name of the other player by themselves."),

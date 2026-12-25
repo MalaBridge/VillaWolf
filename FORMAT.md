@@ -2,7 +2,7 @@
 
 One UTF-8 JSON object. Most fields at their default value are left out. Unknown fields are ignored.
 
-    {"format":"villawolf-score","version":1,"app":"0.2.0","ticks_per_quarter":1441440,"score":{…}}
+    {"format":"villawolf-score","version":1,"app":"0.3.0","ticks_per_quarter":1441440,"score":{…}}
 
 A reader refuses a `version` above the one it knows.
 

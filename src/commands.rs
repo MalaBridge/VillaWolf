@@ -1316,7 +1316,7 @@ impl App {
         match id {
             "file.new" => self.dialog = Some(Dialog::New),
             "file.open" => {
-                if let Some(p) = rfd::FileDialog::new().add_filter("Music", &[files::EXT, "musicxml", "xml", "mxl", "mid", "midi"]).add_filter("VillaWolf score", &[files::EXT]).add_filter("MusicXML", &["musicxml", "xml", "mxl"]).add_filter("MIDI", &["mid", "midi"]).pick_file() {
+                if let Some(p) = rfd::FileDialog::new().add_filter("Music", &[files::EXT, "musicxml", "xml", "mxl", "mus", "musx", "mid", "midi"]).add_filter("VillaWolf score", &[files::EXT]).add_filter("MusicXML", &["musicxml", "xml", "mxl"]).add_filter("Finale", &["mus", "musx"]).add_filter("MIDI", &["mid", "midi"]).pick_file() {
                     self.open_path(p);
                 }
             }
