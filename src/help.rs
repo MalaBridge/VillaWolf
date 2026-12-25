@@ -62,6 +62,10 @@ pub const ARTICLES: &[(&str, &str)] = &[
         "Choose a guitar with tablature and both staves show the same music. Write in either.\nOn the tablature staff, up and down choose the string, the digits above the letters write the fret, and the number pad sets the note value.\nWith a tablature note selected, Ctrl with up or down moves it to another string at the same pitch.\nShift+K draws a chord diagram: type a name such as Am7, or frets such as x02210.\nBends, slides, palm mute and let ring are in the Sound workspace and under “Guitar and extras” below the keypad.",
     ),
     (
+        "Micro-Rhythm",
+        "Micro-Rhythm in the Sound workspace moves the notes a little inside each beat when the score plays. The page never changes.\nSelect some bars first to set only those, or nothing for the whole score. Different passages can have different settings, and they are saved with the score.\n3 (triplets) makes the first part of the beat longer than the second, from 2 : 1 to 3 : 1. Pairs of eighths and the first and last triplet notes follow it; the middle triplet note falls halfway through the long part.\n4 (sixteenths) gives each sixteenth its own length. Choose a style such as Samba and how much of it you want.\nWhile a passage has a setting, it takes the place of the swing of a jazz style. Exported sound files have it too; MIDI files stay even.",
+    ),
+    (
         "Drums",
         "On a percussion staff each line and space is a drum. Move the mouse over the staff while writing to see the names.\nHi-hat and cymbals get cross noteheads by themselves. Use voice 1 for the hands and voice 2 for the feet.",
     ),
@@ -104,7 +108,7 @@ pub const STATUS: &[(&str, &str, &str)] = &[
     ("Works", "PDF, PNG and SVG", "Exact page sizes and vector outlines."),
     ("Works", "Fonts", "Font, size, bold and italic for each kind of text or for selected words. Nine built-in families and the fonts of your computer. A missing font is named when the score opens. Fonts in MusicXML and Finale files are not read yet."),
     ("Basic", "Figured bass", "Typed under the bass and read from MusicXML and from Finale files written with the font Eisenach. It isn't played yet, and it doesn't change when you transpose."),
-    ("Basic", "Playback", "Built-in synthesized instruments with mixer, loop, metronome, speed, repeats, dynamics and gradual tempo changes. No sampled sounds or plug-ins."),
+    ("Basic", "Playback", "Built-in synthesized instruments with mixer, loop, metronome, speed, micro-rhythm, repeats, dynamics and gradual tempo changes. No sampled sounds or plug-ins."),
     ("Basic", "Finale files", "Reads .mus and .musx through the open-source converter denigma. Fretboard diagrams, guitar bends, slash notation and playback channels don't come across yet."),
     ("Basic", "MusicXML", "Reads and writes the common elements and lists what it skips. Page size, staff distances, line thickness, breaks, colours and moved words come along. Files in the rarer “timewise” form are refused with an explanation."),
     ("Basic", "MIDI files", "Export of the full performance. Import fits rhythms to sixteenths and triplets."),
