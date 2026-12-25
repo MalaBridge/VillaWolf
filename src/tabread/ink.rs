@@ -319,6 +319,12 @@ fn find_lines(m: &Ink) -> (Vec<(Stroke, Vec<usize>)>, Vec<Staff>, f32) {
                 None => st.push(s),
             }
         }
+        // Chord diagrams side by side line up like a staff, but all their lines stop at once.
+        st.retain(|s| {
+            let (x0, x1) = ((s.x0 / k) as usize, ((s.x1 / k) as usize).min(m.w));
+            let ink = |x: usize| s.y.iter().any(|y| { let y = (y / k) as usize; (y.saturating_sub(2)..(y + 3).min(m.h)).any(|y| m.on[y * m.w + x]) });
+            (x0..x1).filter(|&x| !ink(x)).count() as f32 <= 0.06 * (x1 - x0) as f32
+        });
         st.sort_by(|a, b| a.top().total_cmp(&b.top()));
         if !st.is_empty() {
             return (v, st, k);
@@ -338,8 +344,21 @@ fn rows(m: &Ink, k: f32) -> Vec<(f32, f32, f32)> {
                 v.push((y as f32 + 1.0, from as f32, to as f32, ink));
             }
         };
+        // Names in front of a staff are ink too, but in short pieces.
+        let first = |v: &mut dyn Iterator<Item = usize>| {
+            let mut n = 0;
+            for x in v {
+                n = if on(x) { n + 1 } else { 0 };
+                if n as f32 * k > 6.0 {
+                    return Some((x, n));
+                }
+            }
+            None
+        };
+        let Some((a, n)) = first(&mut (0..m.w)) else { continue };
+        let Some((z, q)) = first(&mut (0..m.w).rev()) else { continue };
         let (mut from, mut to, mut ink) = (0, 0, 0);
-        for x in 0..m.w {
+        for x in a + 1 - n..z + q {
             if on(x) {
                 if ink > 0 && x - to > hole {
                     close(from, to, ink);
@@ -543,15 +562,59 @@ pub fn page(p: &Picture) -> Sheet {
             }
         }
     }
+    for s in st.iter().filter(|s| s.y.len() != 5) {
+        let g = s.gap / k;
+        let mid = (s.top() + s.foot()) / 2.0 / k;
+        let own: Vec<(&Blob, char, f32)> = whole.iter().filter(|b| b.y0 as f32 > s.top() / k - 0.5 * g && (b.y1 as f32) < s.foot() / k + 0.5 * g && (1.2 * g..3.0 * g).contains(&((b.y1 - b.y0) as f32)) && (0.4 * g..2.6 * g).contains(&((b.x1 - b.x0) as f32))).filter_map(|b| shape::music(&b.look(w), 2.0).filter(|m| ('\u{E080}'..='\u{E089}').contains(&m.0) && m.1 > 0.6).map(|m| (b, m.0, m.1))).collect();
+        // The letters TAB are three on top of each other.
+        let tall: Vec<&Blob> = whole.iter().filter(|b| b.y0 as f32 > s.top() / k - 0.5 * g && (b.y1 as f32) < s.foot() / k + 0.5 * g && (b.y1 - b.y0) as f32 > 1.1 * g).collect();
+        for a in &own {
+            for z in &own {
+                if ((a.0.x0 + a.0.x1) as f32) < 2.0 * (s.x0 / k + 1.95 * g) || a.1 == '\u{E081}' || tall.iter().filter(|b| b.x0 < a.0.x1 && a.0.x0 < b.x1).count() != 2 || !['\u{E082}', '\u{E084}', '\u{E088}'].contains(&z.1) {
+                    continue;
+                }
+                let ((ax, zx), gap) = (((a.0.x0 + a.0.x1) as f32 / 2.0, (z.0.x0 + z.0.x1) as f32 / 2.0), z.0.y0 as f32 - a.0.y1 as f32);
+                if (ax - zx).abs() < 0.35 * g && (-0.3 * g..0.8 * g).contains(&gap) && ((a.0.y0 + z.0.y1) as f32 / 2.0 - mid).abs() < 0.6 * g {
+                    for (b, c, sure) in [a, z] {
+                        b.dots.iter().for_each(|d| on[*d as usize] = false);
+                        let bb = [b.x0 as f32 * k, b.y0 as f32 * k, b.x1 as f32 * k, b.y1 as f32 * k];
+                        out.signs.push(Sign { text: (*c).into(), bb, em: 4.0 * s.gap, sure: *sure, look: None });
+                    }
+                }
+            }
+        }
+    }
     drop(whole);
     // A short one must hang on something taller than a letter.
     let small = st.iter().map(|s| s.gap).fold(f32::MAX, f32::min) / k;
     let mut tall = vec![false; w * h];
-    for b in blobs(&on, w, h).iter().filter(|b| (b.y1 - b.y0) as f32 > 2.7 * small) {
-        b.dots.iter().for_each(|d| tall[*d as usize] = true);
+    let deep = runs(&on, w, h, true);
+    let mut block = vec![false; w * h];
+    for s in &st {
+        let g = s.gap / k;
+        let fits: Vec<bool> = (0..w * h).map(|d| on[d] && (0.26 * g..0.72 * g).contains(&(deep[d] as f32))).collect();
+        for (l, dots) in strokes(&fits, w, h, false, (1.3 * g) as usize, 5) {
+            if near(l.a[0], l.a[1]).is_some_and(|n| n.1 < 8.0 && n.0.y[0] == s.y[0]) && (0.24 * g..0.75 * g).contains(&l.w) {
+                dots.iter().for_each(|d| block[*d] = true);
+            }
+        }
     }
-    for (s, dots) in strokes(&thin, w, h, true, (1.45 * big).min(1.7 * small) as usize, (0.55 * big) as usize) {
-        if s.b[1] - s.a[1] < 1.45 * big && !dots.iter().any(|d| tall[*d]) {
+    let mut beamed = vec![false; w * h];
+    for b in blobs(&on, w, h) {
+        let beam = b.dots.iter().filter(|d| block[**d as usize]).count() as f32 > 0.4 * b.dots.len() as f32;
+        if beam || (b.y1 - b.y0) as f32 > 2.7 * small {
+            b.dots.iter().for_each(|d| (tall[*d as usize], beamed[*d as usize]) = (true, beam));
+        }
+    }
+    // Under a number on a string only a small gap comes before its stem.
+    let tab: Vec<bool> = (0..h).map(|y| st.iter().map(|s| (s.y.len() != 5, (s.top() / k - y as f32).max(y as f32 - s.foot() / k).max(0.0))).min_by(|a, b| a.1.total_cmp(&b.1)).is_some_and(|s| s.0)).collect();
+    let part = |t: bool| -> Vec<bool> { thin.iter().enumerate().map(|(i, v)| *v && tab[i / w] == t).collect() };
+    let least = (1.45 * big).min(0.95 * small) as usize;
+    let mut ups = strokes(&part(false), w, h, true, least, (0.55 * big) as usize);
+    ups.extend(strokes(&part(true), w, h, true, least, (0.25 * big) as usize));
+    for (s, dots) in ups {
+        let long = s.b[1] - s.a[1];
+        if long < 1.45 * big && !dots.iter().any(|d| tall[*d]) || long < 1.7 * small && !dots.iter().any(|d| beamed[*d]) {
             continue;
         }
         let (x, y) = ((s.a[0] + s.b[0]) / 2.0, (s.a[1] + s.b[1]) / 2.0);
@@ -580,6 +643,22 @@ pub fn page(p: &Picture) -> Sheet {
         }
         dots.iter().for_each(|d| on[*d] = false);
         out.segs.push(v);
+    }
+
+    // A line that runs from one staff to the next is one again.
+    let mut i = 0;
+    while i < out.segs.len() {
+        let (a, up) = (out.segs[i].clone(), out.segs[i].upright());
+        let cut = |y: f32| { let r = (y / k) as usize; (r.saturating_sub(2)..(r + 3).min(h)).any(|r| r > 0 && tab[r] != tab[r - 1]) };
+        let hit = if up && cut(a.b[1]) { out.segs.iter().position(|b| b.upright() && cut(b.a[1]) && (b.x() - a.x()).abs() < 0.12 * big * k && (b.a[1] - a.b[1]).abs() < 0.3 * big * k && b.b[1] > a.b[1]) } else { None };
+        match hit {
+            Some(j) => {
+                out.segs[i].b[1] = out.segs[j].b[1];
+                out.segs.remove(j);
+                i -= (j < i) as usize;
+            }
+            None => i += 1,
+        }
     }
 
     // Beams and rests that are blocks: ink of an even height over a good length. What hangs on them, and
@@ -758,6 +837,24 @@ pub fn page(p: &Picture) -> Sheet {
                 continue;
             }
         }
+        // A number caught in the brackets around it.
+        if inside && at.is_some_and(|a| a.0.y.len() != 5) && (0.6 * g..1.8 * g).contains(&bh) && (0.95 * g..2.8 * g).contains(&bw) && at.is_some_and(|a| bb[0] > a.0.x0 + 1.95 * g) && shape::digit(&look).is_none_or(|d| d.1 < 0.62) {
+            let n = b.x1 - b.x0;
+            let core = [0.17, 0.23, 0.3].iter().filter_map(|c| {
+                let (l, r) = (b.x0 + (c * n as f32) as usize, b.x1 - (c * n as f32) as usize);
+                let mut on = vec![false; n * (b.y1 - b.y0)];
+                b.dots.iter().filter(|d| (l..r).contains(&(**d as usize % w))).for_each(|d| on[(*d as usize / w - b.y0) * n + *d as usize % w - b.x0] = true);
+                let big = blobs(&on, n, b.y1 - b.y0).into_iter().max_by_key(|b| b.dots.len())?;
+                let part = Blob::of(big.dots.iter().map(|d| ((*d as usize / n + b.y0) * w + *d as usize % n + b.x0) as u32).collect(), w)?;
+                let l = part.look(w);
+                let s = shape::digit(&l)?.1;
+                Some((s, part, l))
+            }).max_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((_, part, l)) = core.filter(|c| c.0 > 0.7) {
+                put(&part, l);
+                continue;
+            }
+        }
         // The two numbers of a time signature that touch.
         if inside && (3.3..4.5).contains(&(bh / g)) && (0.9..3.2).contains(&(bw / g)) {
             let mut row = vec![0usize; b.y1 - b.y0];
@@ -795,6 +892,16 @@ pub fn page(p: &Picture) -> Sheet {
             }
         }
         put(&b, look);
+    }
+    // The letters TAB, whatever is left of them, are no numbers.
+    for s in st.iter().filter(|s| s.y.len() != 5) {
+        let mut v: Vec<usize> = (0..out.signs.len()).filter(|&i| { let b = &out.signs[i].bb; let (x, y) = ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0); x > s.x0 && x < s.x0 + 1.95 * s.gap && y > s.top() && y < s.foot() && b[3] - b[1] > 0.7 * s.gap }).collect();
+        v.sort_by(|a, b| out.signs[*a].bb[1].total_cmp(&out.signs[*b].bb[1]));
+        for (n, i) in v.iter().enumerate() {
+            let q = &mut out.signs[*i];
+            q.text = if v.len() == 3 { ["T", "A", "B"][n].into() } else { "T".into() };
+            (q.sure, q.look) = (0.8, None);
+        }
     }
     // Two dashes on top of each other are an equals sign.
     let mut used = vec![false; dashes.len()];
