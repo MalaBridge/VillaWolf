@@ -257,8 +257,9 @@ pub fn name(text: &str, l: &Look, wide: f32, tall: f32, line: (f32, f32)) -> Opt
             if same(digit(l)) || same(letter(l)) {
                 return None;
             }
-        } else {
-            return None;
+        } else if t == "\u{2039}" {
+            // The "m" of old chord fonts.
+            return letter(l).filter(|m| m.1 > 0.9);
         }
         return music(l, tall).filter(|m| m.1 > 0.82);
     }

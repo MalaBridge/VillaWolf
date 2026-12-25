@@ -92,6 +92,12 @@ pub struct Measure {
     pub beats: Vec<Beat>,
     /// The lengths were read, not worked out from the spacing.
     pub rhythm_sure: bool,
+    /// A first bar that is too short on purpose.
+    pub upbeat: bool,
+    /// A bar the page gives without tablature.
+    pub blank: bool,
+    /// The lengths as read, before `fit` chooses.
+    pub readings: Vec<Vec<super::fit::Slot>>,
 }
 impl Measure {
     pub fn doubtful(&self) -> bool {

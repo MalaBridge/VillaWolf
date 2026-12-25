@@ -2,6 +2,7 @@
 //! All distances are measured against the gap between two strings, so the size of the print
 //! doesn't matter. The reader works the same for a PDF with real text and for a scan.
 
+use super::fit::Slot;
 use super::found::*;
 use super::shape;
 use super::sheet::{Box4, Curve, Seg, Sheet, Sign};
@@ -141,7 +142,7 @@ fn numbers(s: &Sheet, st: &Staff) -> Vec<Num> {
             let like = (n.bb[3] - n.bb[1]) / (l.bb[3] - l.bb[1]);
             let both = l.text.ends_with(|c: char| c.is_ascii_digit()) && n.text.starts_with(|c: char| c.is_ascii_digit());
             let one = format!("{}{}", l.text, n.text).chars().filter(|c| c.is_ascii_digit()).collect::<String>();
-            if l.string == n.string && n.bb[0] - l.bb[2] < if bracket { 0.5 } else { 0.32 } * h && (bracket || both && (0.8..1.25).contains(&like) && one.parse::<u32>().is_ok_and(|x| x <= 36) && !one.starts_with('0')) {
+            if l.string == n.string && (n.bb[0] - l.bb[2] < if bracket { 0.5 } else { 0.32 } * h || both && l.text.len() == 1 && l.text == "1" && n.x() - l.x() < 0.98 * h) && (bracket || both && (0.8..1.25).contains(&like) && one.parse::<u32>().is_ok_and(|x| x <= 36) && !one.starts_with('0')) {
                 l.text.push_str(&n.text);
                 l.bb = [l.bb[0].min(n.bb[0]), l.bb[1].min(n.bb[1]), l.bb[2].max(n.bb[2]), l.bb[3].max(n.bb[3])];
                 l.sure = l.sure.min(n.sure);
@@ -149,6 +150,12 @@ fn numbers(s: &Sheet, st: &Staff) -> Vec<Num> {
             }
         }
         out.push(n);
+    }
+    // A time signature stands on the strings too, in larger figures.
+    let mut hs: Vec<f32> = out.iter().map(|n| n.bb[3] - n.bb[1]).collect();
+    hs.sort_by(f32::total_cmp);
+    if let Some(usual) = hs.get(hs.len() / 2).copied() {
+        out.retain(|n| n.bb[3] - n.bb[1] < 1.28 * usual || !n.text.chars().all(|c| c.is_ascii_digit()));
     }
     // Brackets with nothing in them are not notes.
     out.retain(|n| n.text.chars().any(|c| c.is_ascii_digit() || "xX×✕".contains(c)));
@@ -170,13 +177,18 @@ struct Wall {
     dots_left: bool,
     dots_right: bool,
 }
-fn walls(s: &Sheet, st: &Staff, nums: &[Num]) -> Vec<Wall> {
+fn walls(s: &Sheet, st: &Staff, nums: &[Num], over: Option<f32>) -> Vec<Wall> {
     let g = st.gap;
     // Pieces of upright strokes at one place, with how much of the staff they cover.
     let mut up: Vec<&Seg> = s.segs.iter().filter(|l| l.upright() && l.b[1] - l.a[1] > 0.3 * g && l.w < 1.2 * g && l.b[1].max(l.a[1]) > st.top() && l.b[1].min(l.a[1]) < st.foot() && st.covers(l.x())).collect();
     up.sort_by(|a, b| a.x().total_cmp(&b.x()));
     let mut cols: Vec<(f32, f32, Vec<(f32, f32)>)> = vec![];
     for l in up {
+        // The arrow of a strum stands out of the staff.
+        let (a, b) = (l.a[1].min(l.b[1]), l.a[1].max(l.b[1]));
+        if over.is_none_or(|y| a > y + 0.5 * g) && (st.top() - a > 0.4 * g || b - st.foot() > 0.4 * g) && nums.iter().any(|n| n.bb[0] > l.x() && n.bb[0] - l.x() < 1.2 * g) {
+            continue;
+        }
         let y = (l.a[1].min(l.b[1]).max(st.top()), l.a[1].max(l.b[1]).min(st.foot()));
         match cols.last_mut() {
             Some(c) if (l.x() - c.0).abs() < 0.12 * g => {
@@ -225,7 +237,7 @@ fn walls(s: &Sheet, st: &Staff, nums: &[Num]) -> Vec<Wall> {
     }
     out.sort_by(|a, b| a.x0.total_cmp(&b.x0));
     // Two dots, one above the other, between the strings.
-    let dots: Vec<(f32, f32)> = s.signs.iter().filter(|q| { let (w, h) = (q.bb[2] - q.bb[0], q.bb[3] - q.bb[1]); w < 0.75 * g && h < 0.75 * g && w > 0.12 * g && (0.6..1.6).contains(&(w / h)) && (q.text.is_empty() || ".•·●\u{E044}".contains(q.text.trim())) }).map(|q| mid(&q.bb)).filter(|p| p.1 > st.top() && p.1 < st.foot()).collect();
+    let dots: Vec<(f32, f32)> = s.signs.iter().filter(|q| { let (w, h) = (q.bb[2] - q.bb[0], q.bb[3] - q.bb[1]); w < 0.75 * g && h < 0.75 * g && w > 0.12 * g && (0.6..1.6).contains(&(w / h)) && (q.text.is_empty() || ".•·●\u{E044}\u{E1E7}".contains(q.text.trim())) }).map(|q| mid(&q.bb)).filter(|p| p.1 > st.top() && p.1 < st.foot()).collect();
     let pair = |x0: f32, x1: f32| {
         let v: Vec<_> = dots.iter().filter(|p| p.0 > x0 && p.0 < x1).collect();
         v.iter().any(|a| v.iter().any(|b| b.1 - a.1 > 0.7 * g && (a.0 - b.0).abs() < 0.3 * g)) || s.signs.iter().any(|q| q.text.starts_with('\u{E043}') && mid(&q.bb).0 > x0 && mid(&q.bb).0 < x1 && mid(&q.bb).1 > st.top() && mid(&q.bb).1 < st.foot())
@@ -247,7 +259,11 @@ struct Stem {
 fn stem_at(s: &Sheet, x0: f32, x1: f32, from: f32, to: f32, down: bool, g: f32) -> Option<Stem> {
     // `from` is the end at the notes, `to` as far as a stem can go.
     let (lo, hi) = (from.min(to), from.max(to));
-    let near = |l: &&Seg| l.upright() && l.w < 0.35 * g && l.x() > x0 && l.x() < x1 && l.a[1].min(l.b[1]) > lo - 0.6 * g && l.a[1].max(l.b[1]) < hi + 0.6 * g && (l.b[1] - l.a[1]).abs() > 0.5 * g;
+    let near = |l: &&Seg| l.upright() && l.w < 0.35 * g && l.x() > x0 && l.x() < x1 && {
+        let (a, b) = (l.a[1].min(l.b[1]), l.a[1].max(l.b[1]));
+        // It may run on through the staff to its number, but must stand out of it.
+        b - a > 0.5 * g && if down { b < hi + 0.6 * g && b > lo + 0.5 * g && a > lo - 8.0 * g } else { a > lo - 0.6 * g && a < hi - 0.5 * g && b < hi + 8.0 * g }
+    };
     let mut parts: Vec<&Seg> = s.segs.iter().filter(near).collect();
     if parts.is_empty() {
         return None;
@@ -259,7 +275,7 @@ fn stem_at(s: &Sheet, x0: f32, x1: f32, from: f32, to: f32, down: bool, g: f32) 
     let top = on.iter().map(|l| l.a[1].min(l.b[1])).fold(f32::MAX, f32::min);
     let foot = on.iter().map(|l| l.a[1].max(l.b[1])).fold(f32::MIN, f32::max);
     let tip = if down { foot } else { top };
-    let len = foot - top;
+    let len = if down { foot - top.max(from) } else { foot.min(from) - top };
     let near_tip = |y: f32| if down { y > tip - 3.2 * g.min(len) && y < tip + 0.8 * g } else { y < tip + 3.2 * g.min(len) && y > tip - 0.8 * g };
     // Beams: thick strokes over the stem, counted on each side of it.
     let (mut left, mut right) = (vec![], vec![]);
@@ -306,6 +322,15 @@ fn named(s: &Sheet, all: &[Staff]) -> Sheet {
     let mut s = Sheet { signs: s.signs.clone(), segs: s.segs.clone(), curves: s.curves.clone(), w: s.w, h: s.h, scanned: s.scanned, picture: Default::default() };
     for q in &mut s.signs {
         let (x, y) = mid(&q.bb);
+        // Older music fonts have their signs on accented letters, always the same ones.
+        if let Some(st) = all.iter().find(|t| t.covers(x) && y > t.top() - 4.0 * t.gap && y < t.foot() + 4.0 * t.gap).filter(|t| q.em > 2.4 * t.gap) {
+            let within = y > st.top() - 0.6 * st.gap && y < st.foot() + 0.6 * st.gap;
+            let new = match q.text.trim() { "Œ" => '\u{E4E5}', "‰" => '\u{E4E6}', "≈" => '\u{E4E7}', "®" => '\u{E4E8}', "∑" => '\u{E4E3}', "Ó" => '\u{E4E4}', "œ" => '\u{E0A4}', "˙" => '\u{E0A3}', _ => ' ' };
+            if new != ' ' && (within || "œ˙".contains(q.text.trim())) {
+                (q.text, q.sure) = (new.into(), 0.95);
+                continue;
+            }
+        }
         let far = |t: &Staff| (t.top() - y).max(y - t.foot()).max(0.0) / t.gap;
         let Some(st) = all.iter().filter(|t| t.covers(x)).min_by(|a, b| far(a).total_cmp(&far(b))).filter(|t| far(t) < 9.0) else { continue };
         let Some(l) = &q.look else { continue };
@@ -322,25 +347,64 @@ fn named(s: &Sheet, all: &[Staff]) -> Sheet {
 pub fn page(s: &Sheet, ix: usize, f: &mut Found) {
     let all = staves(s);
     let s = &named(s, &all);
-    let mut tabs: Vec<(Staff, Vec<Num>)> = vec![];
+    let mut tabs: Vec<(Staff, Vec<Num>, bool)> = vec![];
     let mut plain: Vec<Staff> = vec![];
     for st in all {
         let n = numbers(s, &st);
         let letters = ["T", "A", "B"].iter().all(|l| s.signs.iter().any(|q| q.text.trim().eq_ignore_ascii_case(l) && mid(&q.bb).0 < st.x0 + 6.0 * st.gap && mid(&q.bb).0 > st.x0 && mid(&q.bb).1 > st.top() - st.gap && mid(&q.bb).1 < st.foot() + st.gap)) || s.signs.iter().any(|q| ["\u{E06D}", "\u{E06E}", "TAB"].contains(&q.text.trim()) && st.covers(mid(&q.bb).0) && mid(&q.bb).1 > st.top() && mid(&q.bb).1 < st.foot());
         if st.y.len() != 5 || letters {
-            tabs.push((st, n));
+            tabs.push((st, n, letters));
         } else {
             plain.push(st);
         }
     }
+    // Chord diagrams side by side look like a small tablature.
+    if tabs.iter().any(|t| t.2) {
+        tabs.retain(|t| t.2 || !t.1.is_empty());
+    }
+    let mut tabs: Vec<(Staff, Vec<Num>)> = tabs.into_iter().map(|t| (t.0, t.1)).collect();
+    let large = tabs.iter().map(|t| t.0.gap).fold(0.0, f32::max);
+    tabs.retain(|t| t.0.gap > 0.62 * large);
     let used_top = tabs.iter().map(|t| t.0.top()).chain(plain.iter().map(|t| t.top())).fold(f32::MAX, f32::min);
     let every: Vec<&Sign> = s.signs.iter().collect();
     let text = words::lines(&every, 0.9);
     let single = words::lines(&every, 0.3);
     head(s, ix, &text, used_top, tabs.first().map_or(6, |t| t.0.y.len()), f);
-    let strings = f.measures.first().map(|m| m.lines.len()).or(tabs.iter().find(|t| !t.1.is_empty()).map(|t| t.0.y.len()));
+    let strings = f.measures.iter().find(|m| !m.blank).map(|m| m.lines.len()).or(tabs.iter().find(|t| !t.1.is_empty()).map(|t| t.0.y.len()));
     let tops: Vec<f32> = tabs.iter().map(|t| t.0.top()).collect();
-    for (k, (st, nums)) in tabs.iter().enumerate() {
+    // Systems written without tablature keep their place as empty bars.
+    let mut order: Vec<(f32, usize, bool)> = tabs.iter().enumerate().map(|(i, t)| (t.0.top(), i, true)).collect();
+    let mut any: Vec<(f32, f32, f32, bool)> = tabs.iter().map(|t| (t.0.top(), t.0.foot(), t.0.x0, true)).chain(plain.iter().map(|p| (p.top(), p.foot(), p.x0, false))).collect();
+    any.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let joined = |i: usize| { let (a, b) = (any[i], any[i + 1]); s.segs.iter().any(|l| l.upright() && (l.x() - a.2).abs() < 14.0 && l.a[1].min(l.b[1]) < a.1 + 2.0 && l.a[1].max(l.b[1]) > b.0 - 2.0) };
+    let mut i = 0;
+    while i < any.len() {
+        let mut j = i;
+        while j + 1 < any.len() && joined(j) {
+            j += 1;
+        }
+        if !any[i..=j].iter().any(|a| a.3) {
+            if let Some(p) = plain.iter().position(|p| p.top() == any[i].0) {
+                order.push((plain[p].top(), p, false));
+            }
+        }
+        i = j + 1;
+    }
+    order.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (_, k, tab) in order {
+        if !tab {
+            let st = &plain[k];
+            let ceiling = plain.iter().map(|p| p.foot()).chain(tabs.iter().map(|t| t.0.foot())).filter(|y| *y < st.top()).fold(0.0, f32::max);
+            let from = f.measures.len();
+            System { s, st, nums: &[], notes: None, ceiling, floor: st.foot() + 1.0, single: &single, text: &text, page: ix }.read(f);
+            f.measures[from..].iter_mut().for_each(|m| {
+                m.blank = true;
+                m.beats.clear();
+                m.readings.clear();
+            });
+            continue;
+        }
+        let (st, nums) = &tabs[k];
         if strings.is_some_and(|n| n != st.y.len()) {
             f.notes.push(format!("Page {} has another instrument with {} strings. Only the first one was read; save that part as its own PDF to read it.", ix + 1, st.y.len()));
             continue;
@@ -361,6 +425,9 @@ fn head(s: &Sheet, ix: usize, text: &[Words], top: f32, strings: usize, f: &mut 
             if let Some(t) = words::tuning(&w.text, strings).filter(|_| w.bb[3] < top + 2.0 || w.text.to_lowercase().contains("tun")) {
                 (f.tuning, f.tuning_read) = (t, true);
             }
+        }
+        if f.tempo.is_none() && ix == 0 && w.bb[3] < top + 2.0 {
+            f.tempo = words::tempo(&w.text);
         }
         if f.capo == 0 {
             f.capo = words::capo(&w.text).unwrap_or(0);
@@ -416,9 +483,9 @@ struct System<'a> {
 impl System<'_> {
     fn read(&self, f: &mut Found) {
         let (s, st, g) = (self.s, self.st, self.st.gap);
-        let mut w = walls(s, st, self.nums);
+        let mut w = walls(s, st, self.nums, self.notes.map(|n| n.foot()));
         // The system may begin without a line, and must end somewhere.
-        if w.first().is_none_or(|x| x.x0 > st.x0 + 1.2 * g && self.nums.iter().any(|n| n.x() < x.x0)) {
+        if w.first().is_none_or(|x| x.x0 > st.x0 + 1.2 * g) {
             w.insert(0, Wall { x0: st.x0, x1: st.x0, ..Default::default() });
         }
         if w.last().is_none_or(|x| x.x1 < st.x1 - 1.5 * g && self.nums.iter().any(|n| n.x() > x.x1)) {
@@ -456,6 +523,9 @@ impl System<'_> {
         for st in self.notes.into_iter().chain([self.st]) {
             let g = st.gap;
             let mid_y = (st.top() + st.foot()) / 2.0;
+            let mut hs: Vec<f32> = self.nums.iter().map(|n| n.bb[3] - n.bb[1]).collect();
+            hs.sort_by(f32::total_cmp);
+            let usual = hs.get(hs.len() / 2).copied().unwrap_or(1.2 * g);
             let mut v: Vec<(f32, bool, u8)> = vec![];
             for q in &self.s.signs {
                 let (x, y) = mid(&q.bb);
@@ -468,7 +538,7 @@ impl System<'_> {
                     '\u{E08B}' => return Some((2, 2)),
                     _ => {}
                 }
-                let d = match c { '\u{E080}'..='\u{E089}' => Some((c as u32 - 0xE080) as u8), '0'..='9' if q.bb[3] - q.bb[1] > 1.45 * g => Some(c as u8 - b'0'), _ => None };
+                let d = match c { '\u{E080}'..='\u{E089}' => Some((c as u32 - 0xE080) as u8), '0'..='9' if q.bb[3] - q.bb[1] > 1.45 * g || st.y == self.st.y && q.bb[3] - q.bb[1] > 1.28 * usual => Some(c as u8 - b'0'), _ => None };
                 if let Some(d) = d {
                     v.push((x, y < mid_y, d));
                 }
@@ -507,7 +577,9 @@ impl System<'_> {
                 b.grace.push(fret(n));
             }
         }
-        // Lengths: from stems at the tablature, or from the notation above it.
+        // Lengths: from stems at the tablature and from the notation above it. `fit` takes the
+        // reading that fills the bar.
+        let bare = m.beats.clone();
         let below = self.floor.min(st.foot() + 9.0 * g);
         let over = self.ceiling.max(st.top() - 8.0 * g).max(self.notes.map_or(0.0, |n| n.foot()));
         let side = |b: &Beat, down: bool| {
@@ -524,7 +596,7 @@ impl System<'_> {
             for (b, t) in m.beats.iter_mut().zip(&found) {
                 let base = match t {
                     Some(t) if t.beams > 0 => 2 + t.beams as i8,
-                    Some(t) if t.len < 0.62 * long.max(2.2 * g) => 1,
+                    Some(t) if t.len < 0.55 * long.max(2.2 * g) => 1,
                     Some(_) => 2,
                     None => 0,
                 };
@@ -541,14 +613,43 @@ impl System<'_> {
                 }
             }
             self.rests(m, st, 0.0);
+            // A stem without a number: the notes before it go on.
+            let far = if down { below } else { over };
+            let edge = if down { st.foot() } else { st.top() };
+            let mut bare_stems: Vec<f32> = s.segs.iter().filter(|l| {
+                let (a, b) = (l.a[1].min(l.b[1]), l.a[1].max(l.b[1]));
+                l.upright() && l.w < 0.35 * g && l.x() > m.bb[0] + 0.5 * g && l.x() < m.bb[2] - 0.3 * g && b - a > 0.8 * g && if down { a > edge - 0.2 * g && b < far } else { b < edge + 0.2 * g && a > far }
+            }).map(|l| l.x()).filter(|x| !m.beats.iter().any(|b| (b.x - x).abs() < 1.0 * g)).collect();
+            bare_stems.sort_by(f32::total_cmp);
+            bare_stems.dedup_by(|a, b| *a - *b < 0.8 * g);
+            for x in bare_stems.into_iter().filter(|_| self.notes.is_none()) {
+                let Some(t) = stem_at(s, x - 0.3 * g, x + 0.3 * g, edge, far, down, g) else { continue };
+                let base = if t.beams > 0 { 2 + t.beams as i8 } else if t.len < 0.55 * long.max(2.2 * g) { 1 } else { 2 };
+                let dots = self.dots(x + 0.15 * g, x + 1.6 * g, band);
+                m.beats.push(Beat { x, len: Some(Len::new(base, dots)), held: true, ..Default::default() });
+            }
             self.tuplets(m, if down { (st.foot(), below) } else { (over, st.top()) });
-        } else if let Some(n) = self.notes {
-            self.from_notation(m, n);
-        } else {
-            self.rests(m, st, 0.0);
-            m.beats.iter_mut().filter(|b| !b.notes.is_empty()).for_each(|b| b.len = None);
+            self.keep(m, &bare);
         }
+        if let Some(n) = self.notes {
+            self.from_notation(m, n);
+            self.keep(m, &bare);
+        }
+        if m.readings.is_empty() || m.readings.iter().all(|r| r.iter().all(|s| s.len.is_none())) {
+            self.rests(m, st, 0.0);
+            self.keep(m, &bare);
+        }
+    }
+    /// Put a reading of the lengths aside and go back to the bare numbers.
+    fn keep(&self, m: &mut Measure, bare: &[Beat]) {
         m.beats.sort_by(|a, b| a.x.total_cmp(&b.x));
+        let mut n = 0;
+        let r = m.beats.iter().map(|b| {
+            let beat = (!b.notes.is_empty()).then(|| { n += 1; n - 1 });
+            Slot { x: b.x, len: b.len, beat, held: b.held }
+        }).collect();
+        m.readings.push(r);
+        m.beats = bare.to_vec();
     }
     fn dots(&self, x0: f32, x1: f32, y: (f32, f32)) -> u8 {
         let g = self.st.gap;
@@ -583,7 +684,11 @@ impl System<'_> {
         let g = self.st.gap;
         for q in &self.s.signs {
             let (x, y) = mid(&q.bb);
-            if x < m.bb[0] || x > m.bb[2] || y < band.0 || y > band.1 || q.bb[3] - q.bb[1] > 1.6 * g {
+            if x < m.bb[0] || x > m.bb[2] || y < band.0 || y > band.1 || q.bb[3] - q.bb[1] > 1.6 * g || self.nums.iter().any(|n| x > n.bb[0] && x < n.bb[2] && y > n.bb[1] && y < n.bb[3]) {
+                continue;
+            }
+            // Part of a longer number, such as that of the bar.
+            if self.single.iter().any(|w| w.text.len() > 1 && w.text != "3:2" && x > w.bb[0] && x < w.bb[2] && y > w.bb[1] && y < w.bb[3]) {
                 continue;
             }
             let c = q.text.trim().chars().next().unwrap_or(' ');
@@ -626,11 +731,17 @@ impl System<'_> {
             shape::Kind::Head(h) => Some((q.bb, h)),
             _ => None,
         }).filter(|(b, _)| { let (x, y) = mid(b); x > m.bb[0] && x < m.bb[2] && y > over && y < below && b[3] - b[1] > 0.7 * g }).collect();
+        // Smaller heads are grace notes, which take no time.
+        let mut hs: Vec<f32> = heads.iter().filter(|h| h.1 == 2).map(|h| h.0[3] - h.0[1]).collect();
+        hs.sort_by(f32::total_cmp);
+        if let Some(usual) = hs.get(hs.len() * 3 / 4).copied() {
+            heads.retain(|h| h.0[3] - h.0[1] > 0.8 * usual);
+        }
         heads.sort_by(|a, b| a.0[0].total_cmp(&b.0[0]));
         for h in heads {
             let x = mid(&h.0).0;
             match cols.last_mut() {
-                Some(c) if x - c.0 < 0.95 * g => c.1.push(h),
+                Some(c) if x - c.0 < 1.3 * g => c.1.push(h),
                 _ => cols.push((x, vec![h])),
             }
         }
@@ -800,13 +911,15 @@ impl System<'_> {
         let top = self.notes.map_or(st.top(), |n| n.top());
         let lo = self.ceiling.max(top - 13.0 * g);
         let holds = |m: &Measure, x: f32| x >= m.bb[0] - 1.5 * g && x < m.bb[2] - 0.5 * g;
-        for w in self.text.iter().filter(|w| w.y() > lo && w.y() < top) {
+        // The speed of the first system can stand well above it.
+        let far = if self.ceiling == 0.0 { 0.0 } else { lo };
+        for w in self.text.iter().filter(|w| w.y() > far && w.y() < top) {
             if let Some(t) = words::tempo(&w.text) {
                 if let Some(m) = ms.iter_mut().rev().find(|m| w.bb[0] >= m.bb[0] - 9.0 * g) {
                     m.tempo = Some(t);
                     tempo.get_or_insert(t);
                 }
-            } else if words::section(&w.text) {
+            } else if w.y() > lo && words::section(&w.text) {
                 let last = ms.len() - 1;
                 if let Some(m) = ms.iter().position(|m| holds(m, w.bb[0].max(st.x0))).or(Some(last)) {
                     ms[m].section = Some(w.text.trim().trim_matches(['[', ']', ':']).trim().to_string());

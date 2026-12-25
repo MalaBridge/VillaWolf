@@ -50,7 +50,7 @@ pub fn lines(signs: &[&Sign], wide: f32) -> Vec<Words> {
                 *r = s.bb[2];
             }
             None => {
-                let f = if hang { s.bb[3] - 0.2 * s.em } else if high { s.bb[3] + 0.25 * s.em } else { foot };
+                let f = if hang { s.bb[3] - 0.2 * s.em } else if high { s.bb[3] + if s.text == "=" { 0.15 } else { 0.25 } * s.em } else { foot };
                 out.push((Words { text: s.text.clone(), bb: s.bb, em: s.em }, f, s.bb[2]))
             }
         }

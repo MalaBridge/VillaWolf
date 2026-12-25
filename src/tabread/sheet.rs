@@ -195,7 +195,7 @@ impl Pen {
             let mid = |i: usize| [(pts[i][0] + pts[(i + 1) % 4][0]) / 2.0, (pts[i][1] + pts[(i + 1) % 4][1]) / 2.0];
             let (p, q) = (mid(i), mid((i + 2) % 4));
             self.sheet.segs.push(order(Seg { a: p, b: q, w: (len(i) + len((i + 2) % 4)) / 2.0 }));
-        } else if round && w > 3.0 * h.max(0.1) || round && w > 6.0 {
+        } else if round && w > if w > 6.0 { 2.2 } else { 3.0 } * h.max(0.1) {
             self.curve(sub);
         } else {
             // A sign drawn as an outline: recognised by its shape later.

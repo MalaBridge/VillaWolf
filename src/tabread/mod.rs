@@ -1,5 +1,6 @@
 //! Tablature on paper, turned back into music: PDFs, scans and pictures.
 
+pub mod fit;
 pub mod found;
 pub mod read;
 pub mod shape;
