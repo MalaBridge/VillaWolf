@@ -272,7 +272,6 @@ fn walls(s: &Sheet, st: &Staff, nums: &[Num], over: Option<f32>) -> Vec<Wall> {
 struct Stem {
     len: f32,
     beams: usize,
-    beamed: bool,
 }
 fn stem_at(s: &Sheet, x0: f32, x1: f32, from: f32, to: f32, down: bool, g: f32) -> Option<Stem> {
     // `from` is the end at the notes, `to` as far as a stem can go.
@@ -319,7 +318,7 @@ fn stem_at(s: &Sheet, x0: f32, x1: f32, from: f32, to: f32, down: bool, g: f32) 
     };
     let beams = count(&mut left).max(count(&mut right));
     if beams > 0 {
-        return Some(Stem { len, beams, beamed: true });
+        return Some(Stem { len, beams });
     }
     let mut flags = 0;
     for q in &s.signs {
@@ -332,7 +331,7 @@ fn stem_at(s: &Sheet, x0: f32, x1: f32, from: f32, to: f32, down: bool, g: f32) 
             _ => 0,
         });
     }
-    Some(Stem { len, beams: flags, beamed: false })
+    Some(Stem { len, beams: flags })
 }
 
 /// Music fonts often hide behind letters that mean nothing. Near a staff the shape decides.

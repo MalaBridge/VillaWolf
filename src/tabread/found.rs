@@ -65,8 +65,6 @@ pub struct Beat {
     pub chord: Option<String>,
     pub words: Option<String>,
     pub lyric: Option<String>,
-    pub up: bool,
-    pub down: bool,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum End {
@@ -98,11 +96,6 @@ pub struct Measure {
     pub blank: bool,
     /// The lengths as read, before `fit` chooses.
     pub readings: Vec<Vec<super::fit::Slot>>,
-}
-impl Measure {
-    pub fn doubtful(&self) -> bool {
-        self.beats.iter().any(|b| b.notes.iter().chain(&b.grace).any(|n| n.doubtful()))
-    }
 }
 #[derive(Clone, Default)]
 pub struct Leaf {

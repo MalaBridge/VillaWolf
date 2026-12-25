@@ -736,10 +736,11 @@ impl eframe::App for Shell {
         for (k, chord) in self.app.midi_in.take() {
             self.app.midi_note(k, chord);
         }
-        for f in ctx.input(|i| i.raw.dropped_files.clone()) {
-            if let Some(p) = f.path {
-                self.open_recent(p);
-            }
+        let mut dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
+        if dropped.len() > 1 && dropped.iter().all(|p| crate::tabread::load::is_page(p)) && !self.app.dirty() {
+            self.app.open_pages(dropped);
+        } else if !dropped.is_empty() {
+            self.open_recent(dropped.remove(0));
         }
         self.keys(ctx);
         // The caret or a selection opens its own workspace; it closes when that ends.

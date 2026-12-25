@@ -60,11 +60,6 @@ pub struct Picture {
     /// 0 black, 255 white.
     pub px: Vec<u8>,
 }
-impl Picture {
-    pub fn at(&self, x: usize, y: usize) -> u8 {
-        self.px[y * self.w + x]
-    }
-}
 #[derive(Clone, Default)]
 pub struct Sheet {
     pub w: f32,
@@ -83,7 +78,18 @@ const LONGEST: f32 = 5200.0;
 pub const MOST_PAGES: usize = 200;
 
 /// Every page of a PDF. Pages are drawn `scale` times 72 dots per inch.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn pdf(data: Vec<u8>, scale: f32) -> Result<Vec<Sheet>, String> {
+    let mut out = vec![];
+    pages(data, scale, None, &mut |s, _, _| {
+        out.push(s);
+        true
+    })?;
+    Ok(out)
+}
+/// The pages of a PDF one by one, or only one of them. `each` gets the page, its number and how
+/// many there are, and says whether to go on.
+pub fn pages(data: Vec<u8>, scale: f32, only: Option<usize>, each: &mut dyn FnMut(Sheet, usize, usize) -> bool) -> Result<(), String> {
     use hayro_interpret::hayro_syntax::LoadPdfError;
     let pdf = Pdf::new(data).map_err(|e| match e {
         LoadPdfError::Invalid => "This PDF is damaged and can't be read.".to_string(),
@@ -94,8 +100,8 @@ pub fn pdf(data: Vec<u8>, scale: f32) -> Result<Vec<Sheet>, String> {
         return Err(format!("This PDF has {} pages. VillaWolf reads up to {MOST_PAGES} at a time: save the pages you need as their own PDF.", pages.len()));
     }
     let cache = InterpreterCache::new();
-    let mut out = vec![];
-    for p in pages.iter() {
+    let (mut any, all) = (false, pages.len());
+    for (i, p) in pages.iter().enumerate().filter(|p| only.is_none_or(|o| o == p.0)) {
         let (w, h) = p.render_dimensions();
         if !(w > 1.0 && h > 1.0) {
             continue;
@@ -108,12 +114,15 @@ pub fn pdf(data: Vec<u8>, scale: f32) -> Result<Vec<Sheet>, String> {
         interpret_page(p, &mut ctx, &mut pen);
         let Pen { mut sheet, map, .. } = pen;
         sheet.picture = Picture { w: map.width() as usize, h: map.height() as usize, px: map.pixels().iter().map(|p| ((p.red() as u32 * 77 + p.green() as u32 * 151 + p.blue() as u32 * 28) >> 8) as u8).collect() };
-        out.push(sheet);
+        any = true;
+        if !each(sheet, i, all) {
+            return Ok(());
+        }
     }
-    if out.is_empty() {
+    if !any {
         return Err("This PDF has no pages in it.".into());
     }
-    Ok(out)
+    Ok(())
 }
 
 struct Pen {

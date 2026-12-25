@@ -122,7 +122,7 @@ fn line<R>(ui: &mut Ui, t: &Theme, name: &str, f: impl FnOnce(&mut Ui) -> R) -> 
     .inner
 }
 /// The one button the window is about.
-fn main_button(ui: &mut Ui, t: &Theme, s: &str, enabled: bool) -> bool {
+pub fn main_button(ui: &mut Ui, t: &Theme, s: &str, enabled: bool) -> bool {
     let w = ui.painter().layout_no_wrap(s.into(), bold(16.0), t.on_red).size().x + 34.0;
     let (r, resp) = ui.allocate_exact_size(vec2(w, 32.0), if enabled { Sense::click() } else { Sense::hover() });
     resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, s));
@@ -225,6 +225,7 @@ pub fn show(ctx: &Context, app: &mut App, f: &mut Form, t: &Theme) {
         Dialog::Recover(_) => ("Recovered work", 540.0),
         Dialog::Keys => ("Keyboard shortcuts", 720.0),
         Dialog::Pick(what) => (*what, 640.0),
+        Dialog::Tablature => ("Tablature from a page", 1240.0),
         Dialog::GoTo(page) => (if *page { "Go to page" } else { "Go to bar" }, 320.0),
     };
     let w = w.min(ctx.screen_rect().width() - 40.0);
@@ -257,6 +258,7 @@ pub fn show(ctx: &Context, app: &mut App, f: &mut Form, t: &Theme) {
             }
             Dialog::Pick(what) => pick(ui, app, t, what),
             Dialog::GoTo(page) => go_to(ui, app, f, t, *page),
+            Dialog::Tablature => crate::tabreview::window(ui, app, t),
             Dialog::Meta => meta(ui, app, t),
             Dialog::Export => export(ui, app, f, t),
             Dialog::Prefs => prefs(ui, app, f, t),
@@ -420,7 +422,7 @@ pub fn show(ctx: &Context, app: &mut App, f: &mut Form, t: &Theme) {
         };
     });
     // Escape belongs to the shortcut catcher while it waits.
-    let out = r.should_close() && f.catching.is_none() && !matches!(d, Dialog::Unsaved(_));
+    let out = r.should_close() && f.catching.is_none() && !matches!(d, Dialog::Unsaved(_) | Dialog::Tablature);
     if (close || out) && app.dialog.as_ref() == Some(&d) {
         if d == Dialog::Prefs {
             app.prefs.save();

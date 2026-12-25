@@ -41,6 +41,8 @@ mod shell;
 mod sound;
 mod staffdraw;
 mod tabread;
+mod tabreview;
+mod tabscore;
 #[cfg(test)]
 mod tests;
 mod technique;
@@ -52,7 +54,8 @@ use std::path::PathBuf;
 
 const HELP: &str = "VillaWolf, music notation
 
-  villawolf [file]                  open a score, Finale, MusicXML or MIDI file
+  villawolf [file]                  open a score, Finale, Guitar Pro, MusicXML or MIDI file,
+                                    or a tablature as PDF or picture
   villawolf --export out.ext file   convert without a window (pdf png svg musicxml mid wav vwolf)
   villawolf --screenshot out.png    draw the window, save a picture of it and leave
   villawolf --self-test out.json    drive the app with scripted input and write the results
@@ -108,6 +111,16 @@ fn main() -> eframe::Result {
 fn convert(out: PathBuf, file: Option<PathBuf>) -> i32 {
     let mut a = app::App::new(app::Prefs::default(), true);
     match file {
+        Some(f) if tabread::load::is_page(&f) => match tabread::load::open(vec![f], &Default::default()) {
+            Ok(r) => {
+                eprintln!("{} fret numbers in {} bars, {} in doubt. Check the result against the page.", r.count(), r.measures.len(), r.doubts());
+                a.open_score(tabscore::build(&r), None, false);
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                return 1;
+            }
+        },
         Some(f) => a.open_path(f),
         None => a.open_score(sample::sample(), None, true),
     }

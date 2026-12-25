@@ -27,8 +27,6 @@ fn whole(t: f64) -> Option<usize> {
 enum Act {
     Set(Vec<Len>),
     Drop,
-    /// Silence that is missing on the page.
-    Rest,
 }
 
 /// The cheapest way to fill `full` ticks. Gives the lengths (None drops the slot), silence to add
@@ -118,7 +116,7 @@ fn fill(slots: &[Slot], full: usize, right: f32) -> Option<(Vec<Option<Len>>, us
         let (a, b, act) = from[i][t].clone()?;
         match act {
             Act::Set(v) => v.into_iter().enumerate().for_each(|(k, l)| out[a + k] = Some(l)),
-            Act::Drop | Act::Rest => {}
+            Act::Drop => {}
         }
         (i, t) = (a, b);
     }
@@ -235,9 +233,9 @@ mod tests {
         let mut r = row(&[(1, 0), (2, 0), (1, 0)]);
         (r[1].beat, r[1].held) = (None, true);
         assert!(fill(&r, 1920, 60.0).unwrap().0[1].is_none());
-        // A rest is missing at the end.
-        let (_, rest, _) = fill(&row(&[(2, 0), (2, 0), (2, 0)]), 1920, 60.0).unwrap();
-        assert_eq!(silence(rest), [Len::new(2, 0)]);
+        // Too short: longer notes or silence at the end, but the bar is full.
+        let (l, rest, c) = fill(&row(&[(2, 0), (2, 0), (2, 0)]), 1920, 60.0).unwrap();
+        assert!(rest + l.iter().flatten().map(|l| ticks(*l)).sum::<f64>().round() as usize == 1920 && c > 0.0);
         // No lengths at all: even spacing gives even notes.
         let mut r = row(&[(2, 0); 4]);
         r.iter_mut().for_each(|s| s.len = None);

@@ -3,6 +3,7 @@
 pub mod fit;
 pub mod found;
 pub mod ink;
+pub mod load;
 pub mod read;
 pub mod shape;
 pub mod sheet;

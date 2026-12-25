@@ -16,7 +16,7 @@ struct Ink {
     on: Vec<bool>,
 }
 
-fn resize(p: &Picture, k: f32) -> Picture {
+pub fn resize(p: &Picture, k: f32) -> Picture {
     let (w, h) = (((p.w as f32 * k).round() as usize).max(1), ((p.h as f32 * k).round() as usize).max(1));
     let mut px = vec![255u8; w * h];
     if k < 1.0 {

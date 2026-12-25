@@ -33,7 +33,7 @@ const fn k(id: &'static str, name: &'static str, group: &'static str, key: &'sta
 static LIST: &[Command] = &[
     // file
     k("file.new", "New score", "File", "Ctrl+N", Line("new"), "New", "create start blank template"),
-    k("file.open", "Open or import a file", "File", "Ctrl+O", Line("open"), "Open", "load musicxml midi mxl import"),
+    k("file.open", "Open or import a file", "File", "Ctrl+O", Line("open"), "Open", "load musicxml midi mxl import pdf picture scan tablature ocr"),
     k("file.save", "Save", "File", "Ctrl+S", Line("save"), "Save", ""),
     k("file.saveas", "Save as", "File", "Ctrl+Shift+S", Line("save-as"), "Save as", "copy rename"),
     k("file.export", "Export", "File", "Ctrl+P", Line("export"), "Export", "pdf print png svg musicxml midi wav audio picture"),
@@ -1339,8 +1339,8 @@ impl App {
         match id {
             "file.new" => self.dialog = Some(Dialog::New),
             "file.open" => {
-                if let Some(p) = rfd::FileDialog::new().add_filter("Music", &[files::EXT, "musicxml", "xml", "mxl", "mus", "musx", "gp", "gpx", "gp5", "gp4", "gp3", "gtp", "mid", "midi"]).add_filter("VillaWolf score", &[files::EXT]).add_filter("MusicXML", &["musicxml", "xml", "mxl"]).add_filter("Finale", &["mus", "musx"]).add_filter("Guitar Pro", &["gp", "gpx", "gp5", "gp4", "gp3", "gtp"]).add_filter("MIDI", &["mid", "midi"]).pick_file() {
-                    self.open_path(p);
+                if let Some(v) = rfd::FileDialog::new().add_filter("Music", &[files::EXT, "musicxml", "xml", "mxl", "mus", "musx", "gp", "gpx", "gp5", "gp4", "gp3", "gtp", "mid", "midi", "pdf", "png", "jpg", "jpeg", "tif", "tiff"]).add_filter("VillaWolf score", &[files::EXT]).add_filter("MusicXML", &["musicxml", "xml", "mxl"]).add_filter("Finale", &["mus", "musx"]).add_filter("Guitar Pro", &["gp", "gpx", "gp5", "gp4", "gp3", "gtp"]).add_filter("MIDI", &["mid", "midi"]).add_filter("Tablature as PDF or pictures", &["pdf", "png", "jpg", "jpeg", "tif", "tiff"]).pick_files() {
+                    self.open_paths(v);
                 }
             }
             "file.sample" => self.open_score(crate::sample::sample(), Option::None, true),

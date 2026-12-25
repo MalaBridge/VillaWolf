@@ -276,6 +276,8 @@ pub enum Dialog {
     Pick(&'static str),
     /// Go to a page, or else to a bar.
     GoTo(bool),
+    /// Check a tablature that was read from pages.
+    Tablature,
 }
 
 pub struct Toast {
@@ -324,6 +326,8 @@ pub struct App {
     /// The number pad was given to the fretted instruments panel.
     pub fret_pad: bool,
     pub dialog: Option<Dialog>,
+    /// Pages being read or checked.
+    pub reading: Option<crate::tabreview::Review>,
     pub palette: Option<String>,
     pub palette_ix: usize,
     pub toasts: Vec<Toast>,
@@ -386,6 +390,7 @@ impl App {
             fretted_page: 0,
             fret_pad: false,
             dialog: None,
+            reading: None,
             palette: None,
             palette_ix: 0,
             toasts: vec![],
@@ -460,7 +465,27 @@ impl App {
             s.clear();
         }
     }
+    /// Read tablature from PDFs and pictures, then let the person check it.
+    pub fn open_pages(&mut self, files: Vec<PathBuf>) {
+        let mut r = crate::tabreview::Review::start(files);
+        if self.session.is_none() {
+            r.wait();
+        }
+        self.reading = Some(r);
+        self.dialog = Some(Dialog::Tablature);
+    }
+    /// Several pages become one piece; of other files the first is opened.
+    pub fn open_paths(&mut self, v: Vec<PathBuf>) {
+        if v.len() > 1 && v.iter().all(|p| crate::tabread::load::is_page(p)) {
+            self.open_pages(v);
+        } else if let Some(p) = v.into_iter().next() {
+            self.open_path(p);
+        }
+    }
     pub fn open_path(&mut self, p: PathBuf) {
+        if crate::tabread::load::is_page(&p) {
+            return self.open_pages(vec![p]);
+        }
         let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
         let name = p.file_stem().and_then(|e| e.to_str()).unwrap_or("Imported").to_string();
         let read = |p: &PathBuf| std::fs::read(p).map_err(|e| format!("Couldn't open {}: {e}.", p.display()));
@@ -488,7 +513,7 @@ impl App {
             Err(e) => self.dialog = Some(Dialog::Report { title: "That file couldn't be opened".into(), lines: vec![e] }),
         }
     }
-    fn remember(&mut self, p: PathBuf) {
+    pub fn remember(&mut self, p: PathBuf) {
         self.prefs.recent.retain(|x| *x != p);
         self.prefs.recent.insert(0, p);
         self.prefs.recent.truncate(8);
