@@ -13,6 +13,12 @@ sounds were made for this project.
 | Russo One | headings and the title poster | Jovanny Lemonad |
 | PT Serif, PT Sans, PT Sans Narrow | words on the page and in the window | ParaType |
 | Old Standard | an alternative page font | Alexey Kryukov |
+| Edwin | page font for scores | MuseScore BVBA, based on C059 by (URW)++ |
+| Domitian 1.0.1 | page font like Palatino, used here under the OFL | Daniel Benjamin Miller, based on Palladio by (URW)++ |
+| Liberation Serif 2.1.5 | page font like Times New Roman | Google and Red Hat |
+| Quicksand | modern page font | Andrew Paglinawan and the Quicksand Project Authors |
+| Anton | heavy page font for titles | Vernon Adams and the Anton Project Authors |
+| Petaluma Script | handwritten page font | Steinberg Media Technologies |
 | JetBrains Mono | numbers and shortcuts | JetBrains |
 
 Each font's copyright notice and license text is in `assets/fonts/licenses` (`licenses` in the release downloads).

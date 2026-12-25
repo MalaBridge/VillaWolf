@@ -879,7 +879,7 @@ impl Canvas {
             return;
         };
         let q = sys.staves.iter().find(|q| q.ix == ty.staff).copied().unwrap_or(sys.staves[0]);
-        let below = matches!(ty.what, Words::Lyric(_) | Words::Dynamic | Words::Text(TextStyle::Expression));
+        let below = matches!(ty.what, Words::Lyric(_) | Words::Dynamic | Words::Figures | Words::Text(TextStyle::Expression));
         let (mut tick, mut bar_x) = (ty.tick, sb);
         if let Words::Lyric(_) = ty.what {
             // Words follow the selected note.
@@ -901,6 +901,7 @@ impl Canvas {
             Words::Lyric(v) => (["Verse 1", "Verse 2", "Verse 3", "Verse 4"][v.min(3) as usize], &[]),
             Words::Chord => ("Chord, such as Am7 or C/G", &[]),
             Words::Poly => ("Polychord, such as F/C", &[]),
+            Words::Figures => ("Figures, such as 6, 642, b7, 4-3 or 6\\", &[]),
             Words::Diagram => ("Chord name, or frets such as x02210", &[]),
             Words::Finger => ("Fingering", &[]),
             Words::Rehearsal => ("Rehearsal mark", &[]),
@@ -928,9 +929,9 @@ impl Canvas {
                     st.store(ui.ctx(), id);
                     ty.fresh = false;
                 }
-                let moves_on = matches!(ty.what, Words::Lyric(_) | Words::Chord);
+                let moves_on = matches!(ty.what, Words::Lyric(_) | Words::Chord | Words::Figures);
                 if moves_on && r.changed() {
-                    if let Some(c) = ty.text.chars().last().filter(|c| *c == ' ' || (*c == '-' && ty.what != Words::Chord)) {
+                    if let Some(c) = ty.text.chars().last().filter(|c| *c == ' ' || (*c == '-' && matches!(ty.what, Words::Lyric(_)))) {
                         ty.text.pop();
                         done = Some(Some(c));
                     }
@@ -945,7 +946,7 @@ impl Canvas {
                         }
                     });
                 } else if moves_on {
-                    ui.label(RichText::new(if ty.what == Words::Chord { "Space: next beat   Enter: done" } else { "Space: next note   -: next syllable   Enter: done" }).font(narrow(12.5)).color(t.dim));
+                    ui.label(RichText::new(if ty.what == Words::Figures { "Space: next note or beat   Enter: done" } else if ty.what == Words::Chord { "Space: next beat   Enter: done" } else { "Space: next note   -: next syllable   Enter: done" }).font(narrow(12.5)).color(t.dim));
                 }
                 let (enter, esc) = ui.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
                 if esc {

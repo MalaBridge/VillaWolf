@@ -313,7 +313,7 @@ impl App {
             match v.iter_mut().find(|t| t.tick == tick) {
                 Some(t) if t.capsule && t.text == text => (t.text, t.capsule) = (String::new(), false),
                 Some(t) => (t.text, t.capsule) = (text.into(), true),
-                None => v.push(Tempo { id: new_id(), tick, text: text.into(), bpm: now, beat: Dur::new(2, 0), show_bpm: false, capsule: true, dx: 0.0, dy: 0.0 }),
+                None => v.push(Tempo { id: new_id(), tick, text: text.into(), bpm: now, beat: Dur::new(2, 0), show_bpm: false, capsule: true, dx: 0.0, dy: 0.0, look: Default::default() }),
             }
             v.retain(|t| t.show_bpm || !t.text.is_empty());
             v.sort_by_key(|t| t.tick);
@@ -362,7 +362,7 @@ mod tests {
         a.edit("m", |s| {
             s.cell_mut(staff, 0).voices[0] = vec![Event { art: art::ACCENT | art::TRILL, ..ev(2, 1, &[60, 64], false) }, ev(3, 0, &[67], true), ev(1, 0, &[67], true)];
             s.cell_mut(staff, 1).voices[0] = vec![ev(1, 0, &[67], false), ev(1, 0, &[], false)];
-            s.cell_mut(staff, 0).marks.push(Mark { id: new_id(), tick: 0, kind: MarkKind::Chord("C7".into()), dx: 0.0, dy: 0.0 });
+            s.cell_mut(staff, 0).marks.push(Mark { id: new_id(), tick: 0, kind: MarkKind::Chord("C7".into()), dx: 0.0, dy: 0.0, look: Default::default() });
         });
     }
     fn there_and_back(s: &Score) -> Score {
@@ -375,7 +375,7 @@ mod tests {
     fn slashes_fill_beats_and_keep_chords() {
         for (ts, n) in [(TimeSig::new(4, 4), 4), (TimeSig::new(3, 4), 3), (TimeSig::new(2, 2), 4), (TimeSig::new(6, 8), 2), (TimeSig::new(7, 8), 7)] {
             let mut a = app(&["trumpet-bb"], ts);
-            a.edit("c", |s| s.cell_mut(0, 0).marks.push(Mark { id: new_id(), tick: 0, kind: MarkKind::Chord("C7".into()), dx: 0.0, dy: 0.0 }));
+            a.edit("c", |s| s.cell_mut(0, 0).marks.push(Mark { id: new_id(), tick: 0, kind: MarkKind::Chord("C7".into()), dx: 0.0, dy: 0.0, look: Default::default() }));
             bars(&mut a, 0, 0, 1);
             a.run("jazz.slashes");
             let c = a.s().cell(0, 0);

@@ -61,7 +61,7 @@ pub fn put_bars(s: &mut Score, staff: usize, bar: usize, voice: usize, t: &str) 
     }
 }
 fn mark(s: &mut Score, staff: usize, bar: usize, tick: Tick, kind: MarkKind) {
-    s.cell_mut(staff, bar).marks.push(Mark { id: new_id(), tick, kind, dx: 0.0, dy: 0.0 });
+    s.cell_mut(staff, bar).marks.push(Mark { id: new_id(), tick, kind, dx: 0.0, dy: 0.0, look: Default::default() });
 }
 fn span(s: &mut Score, kind: SpanKind, staff: usize, a: (usize, Tick), b: (usize, Tick)) {
     let id = s.staves[staff].id;
@@ -97,7 +97,7 @@ pub fn sample() -> Score {
         for e in s.cell_mut(voice, b).voices[0].iter_mut().filter(|e| !e.is_rest()) {
             if let Some(t) = w.next() {
                 let hyphen = t.ends_with('-');
-                e.lyrics.push(Lyric { text: t.trim_end_matches('-').into(), hyphen, verse: 0 });
+                e.lyrics.push(Lyric { text: t.trim_end_matches('-').into(), hyphen, verse: 0, look: Default::default() });
             }
         }
     }

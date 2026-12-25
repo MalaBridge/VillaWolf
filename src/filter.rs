@@ -16,7 +16,7 @@ pub const GROUPS: &[(&str, &[&str])] = &[
     ("Voices", &["filter.v1", "filter.v2", "filter.v3", "filter.v4", "filter.o1", "filter.o2", "filter.o3", "filter.o4"]),
     ("Players, for deletion", &["filter.p1", "filter.p2"]),
     ("Barlines", &["filter.bars", "filter.special", "filter.plain"]),
-    ("Other", &["filter.diagrams", "filter.hidden", "filter.simile"]),
+    ("Other", &["filter.diagrams", "filter.figures", "filter.hidden", "filter.simile"]),
 ];
 
 /// A filter in use: the passage it started from, what it left, and what was asked for.
@@ -128,6 +128,7 @@ fn keeps(id: &str, e: &Elem, f: &Facts) -> bool {
         "bars" => return matches!(e, Elem::Barline { .. }),
         "special" => return matches!(e, Elem::Barline { .. }) && f.special,
         "plain" => return matches!(e, Elem::Barline { .. }) && !f.special,
+        "figures" => return matches!(f.mark, Some(MarkKind::Figures(_))),
         "diagrams" => return matches!(f.mark, Some(MarkKind::Frets(_))),
         "hidden" => return f.hidden && (note || f.rest),
         "simile" => return matches!(e, Elem::BarRest { .. }),
@@ -595,7 +596,7 @@ mod tests {
         a.edit("marks", |s| {
             for (bar, tick, t) in [(4, Q, "p"), (5, 0, "ff")] {
                 s.cell_mut(from, bar).marks.retain(|_| false);
-                s.cell_mut(from, bar).marks.push(Mark { id: new_id(), tick, kind: MarkKind::Dynamic(t.into()), dx: 0.0, dy: 0.0 });
+                s.cell_mut(from, bar).marks.push(Mark { id: new_id(), tick, kind: MarkKind::Dynamic(t.into()), dx: 0.0, dy: 0.0, look: Default::default() });
             }
             s.spans.clear();
         });
@@ -653,7 +654,7 @@ mod tests {
         let st = staff(&a, "Voice");
         chords(&mut a, st, 2);
         chords(&mut a, 0, 3);
-        a.edit("words", |s| s.cell_mut(st, 2).voices[0].iter_mut().take(3).for_each(|e| e.lyrics = vec![Lyric { text: "la".into(), hyphen: false, verse: 0 }]));
+        a.edit("words", |s| s.cell_mut(st, 2).voices[0].iter_mut().take(3).for_each(|e| e.lyrics = vec![Lyric { text: "la".into(), hyphen: false, verse: 0, look: Default::default() }]));
         bars(&mut a, st, st, 2, 2);
         a.run("filter.lyrics");
         a.run("edit.copy");

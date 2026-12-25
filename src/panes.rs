@@ -154,7 +154,7 @@ pub fn grid(ui: &mut Ui, app: &mut App, t: &Theme, cols: usize, h: f32, ids: &[&
 }
 
 /// Text beside a control, in one column.
-fn row<R>(ui: &mut Ui, t: &Theme, name: &str, f: impl FnOnce(&mut Ui) -> R) -> R {
+pub fn row<R>(ui: &mut Ui, t: &Theme, name: &str, f: impl FnOnce(&mut Ui) -> R) -> R {
     // What doesn't fit beside the name goes on to a new line, so a pane can be made narrow.
     if ui.available_width() < 185.0 {
         ui.label(RichText::new(name).font(narrow(14.0)).color(t.dim));
@@ -175,6 +175,12 @@ pub fn number(ui: &mut Ui, name: &str, v: &mut f32, range: std::ops::RangeInclus
 }
 
 fn inspector(ui: &mut Ui, app: &mut App, t: &Theme) {
+    details(ui, app, t);
+    if app.score.is_some() {
+        crate::fontui::inspector(ui, app, t);
+    }
+}
+fn details(ui: &mut Ui, app: &mut App, t: &Theme) {
     if app.score.is_none() {
         ui.label(RichText::new("Open a score to see its details here.").color(t.dim));
         return;

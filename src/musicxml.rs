@@ -88,6 +88,9 @@ pub fn export(s: &Score) -> (String, Vec<String>) {
     if s.staves.iter().any(|x| x.ossia.is_some()) {
         lost.push("Ossia staves were left out: MusicXML has no reliable way to show them.".into());
     }
+    if s.uses_fonts() {
+        lost.push("The fonts you chose were left out. Other programs use their own.".into());
+    }
     if s.parts.len() > 1 {
         lost.push("Linked parts are not stored. Other programs make their own parts from the full score.".into());
     }
@@ -296,6 +299,7 @@ fn bar_out(s: &Score, staves: &[usize], b: usize, first: bool, lines: &HashMap<I
                         Some(h) => format!("{h}<staff>{}</staff></harmony>", k + 1),
                         None => dir(&format!("<words>{}</words>", esc(t)), true, k, ""),
                     },
+                    MarkKind::Figures(t) => format!("{}</figured-bass>", crate::figbass::to_xml(t)),
                     MarkKind::Frets(f) => {
                         let max = *f.iter().max().unwrap_or(&0);
                         let base = if max > 4 { *f.iter().filter(|x| **x > 0).min().unwrap_or(&1) } else { 1 };
@@ -828,7 +832,7 @@ fn read_score(root: Node) -> Result<(Score, Vec<String>), String> {
     }
     xmllook::layout(&mut s, root, &parts, &firsts, &mut said);
     if !metro {
-        s.bar_mut(0).tempos.push(Tempo { id: new_id(), tick: 0, text: String::new(), bpm: 120.0, beat: Dur::new(2, 0), show_bpm: false, capsule: false, dx: 0.0, dy: 0.0 });
+        s.bar_mut(0).tempos.push(Tempo { id: new_id(), tick: 0, text: String::new(), bpm: 120.0, beat: Dur::new(2, 0), show_bpm: false, capsule: false, dx: 0.0, dy: 0.0, look: Default::default() });
     }
     // "To Piccolo" and the like name a change of instrument.
     for st in 0..s.staves.len() {
@@ -1049,6 +1053,8 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
         let mut far: Tick = 0;
         let mut voices: BTreeMap<(usize, String), Voice> = BTreeMap::new();
         let mut last_start = 0;
+    // Time already filled by figured bass under the next note.
+    let mut figured = 0;
         // Where the notes of a chord go: with its first note.
         let mut lead: Option<(usize, String)> = None;
         let mut grace: Vec<Grace> = vec![];
@@ -1157,6 +1163,16 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
                         }
                     }
                 }
+                "figured-bass" => {
+                    // It belongs to the note that follows; a second one stands later under the same note.
+                    let k = n.next_siblings().find(|x| x.has_tag_name("note")).and_then(|x| num::<usize>(x, "staff")).unwrap_or(1).clamp(1, nst) - 1;
+                    let t: Vec<String> = n.children().filter(|c| c.has_tag_name("figure")).map(|f| crate::figbass::from_xml(txt(f, "prefix"), txt(f, "figure-number"), txt(f, "suffix"))).filter(|x| !x.is_empty()).collect();
+                    let at = pos + figured;
+                    figured += tk(num(n, "duration").unwrap_or(0.0), div);
+                    if !t.is_empty() {
+                        s.cell_mut(base + k, b).marks.push(Mark { id: new_id(), tick: at, kind: MarkKind::Figures(crate::figbass::tidy(&t.join("/"))), dx: 0.0, dy: 0.0, look: Default::default() });
+                    }
+                }
                 "harmony" => {
                     let (dx, dy) = xmllook::moved(n);
                     let k = num::<usize>(n, "staff").unwrap_or(1).clamp(1, nst) - 1;
@@ -1212,7 +1228,7 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
                         }
                         names.push(t);
                         }
-                        s.cell_mut(base + k, b).marks.push(Mark { id: new_id(), tick: at, kind: MarkKind::Chord(names.join("|")), dx, dy });
+                        s.cell_mut(base + k, b).marks.push(Mark { id: new_id(), tick: at, kind: MarkKind::Chord(names.join("|")), dx, dy, look: Default::default() });
                     }
                     if let Some(f) = kid(n, "frame") {
                         let c = num::<usize>(f, "frame-strings").unwrap_or(6).clamp(3, 10);
@@ -1224,7 +1240,7 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
                                 }
                             }
                         }
-                        s.cell_mut(base + k, b).marks.push(Mark { id: new_id(), tick: at, kind: MarkKind::Frets(v), dx, dy });
+                        s.cell_mut(base + k, b).marks.push(Mark { id: new_id(), tick: at, kind: MarkKind::Frets(v), dx, dy, look: Default::default() });
                     }
                 }
                 "direction" => direction(s, n, b, (pos + num::<f64>(n, "offset").map_or(0, |o| tk(o, div))).max(0), base, nst, &sids, pi, &mut open, metro, said),
@@ -1281,6 +1297,7 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
                     lead = Some((k, voice.clone()));
                     last_start = pos;
                     let start = pos;
+                    figured = 0;
                     pos += dur;
                     far = far.max(pos);
                     let whole = kid(n, "rest").map_or(false, |r| r.attribute("measure") == Some("yes")) || (note.is_none() && base_t.is_none());
@@ -1334,7 +1351,19 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
                         let no = verse_no(l);
                         let no = lines.get(&no).copied().unwrap_or(no);
                         if figures(l) {
-                            *said.entry("Figured bass written with a special font was left out").or_default() += 1;
+                            // Fonts made for figured bass draw it with ordinary letters. Eisenach's are known.
+                            let known = l.descendants().filter_map(|x| x.attribute("font-family")).any(|f| f.to_lowercase().contains("eisenach"));
+                            for c in t.chars().filter(|c| !c.is_whitespace()) {
+                                match crate::figbass::from_eisenach(c).filter(|_| known) {
+                                    Some(f) => {
+                                        let v = &mut s.cell_mut(base + k, b).marks;
+                                        if !v.iter().any(|m| m.tick == start && matches!(m.kind, MarkKind::Figures(_))) {
+                                            v.push(Mark { id: new_id(), tick: start, kind: MarkKind::Figures(f.into()), dx: 0.0, dy: 0.0, look: Default::default() });
+                                        }
+                                    }
+                                    None => *said.entry("Signs of a figured bass font that aren't known here were left out").or_default() += 1,
+                                }
+                            }
                             continue;
                         }
                         if no > 4 {
@@ -1342,7 +1371,7 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
                             continue;
                         }
                         let syl = l.children().filter(|c| c.has_tag_name("syllabic")).last().and_then(|c| c.text()).map(|t| t.trim());
-                        e.lyrics.push(Lyric { text: t, hyphen: matches!(syl, Some("begin" | "middle")), verse: no as u8 - 1 });
+                        e.lyrics.push(Lyric { text: t, hyphen: matches!(syl, Some("begin" | "middle")), verse: no as u8 - 1, look: Default::default() });
                     }
                     let mut tup_end = false;
                     let v_ix = voice.parse::<usize>().map_or(0, |v| (v.max(1) - 1) % 4) as u8;
@@ -1439,7 +1468,7 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
                 "sound" => {
                     if let (Some(t), false) = (n.attribute("tempo").and_then(|t| t.parse::<f32>().ok()), *metro) {
                         *metro = true;
-                        s.bar_mut(b).tempos.push(Tempo { id: new_id(), tick: pos, text: String::new(), bpm: t, beat: Dur::new(2, 0), show_bpm: false, capsule: false, dx: 0.0, dy: 0.0 });
+                        s.bar_mut(b).tempos.push(Tempo { id: new_id(), tick: pos, text: String::new(), bpm: t, beat: Dur::new(2, 0), show_bpm: false, capsule: false, dx: 0.0, dy: 0.0, look: Default::default() });
                     }
                 }
                 _ => {}
@@ -1689,7 +1718,7 @@ fn direction(s: &mut Score, n: Node, b: usize, at: Tick, base: usize, nst: usize
     let text = words.iter().filter_map(|w| w.text()).collect::<Vec<_>>().join(" ").trim().to_string();
     let mark = |s: &mut Score, kind: MarkKind, from: Node| {
         let (dx, dy) = xmllook::moved(from);
-        s.cell_mut(base + k, b).marks.push(Mark { id: new_id(), tick: at, kind, dx, dy });
+        s.cell_mut(base + k, b).marks.push(Mark { id: new_id(), tick: at, kind, dx, dy, look: Default::default() });
     };
     let mut span = |s: &mut Score, kind: Option<SpanKind>, tag: &str, no: &str, ty: Option<&str>, extra: &str| {
         let key = (tag.to_string(), format!("{k}/{no}"));
@@ -1780,7 +1809,7 @@ fn direction(s: &mut Score, n: Node, b: usize, at: Tick, base: usize, nst: usize
                 (text, beat, n) = (t, d, x);
             }
             let place = words.first().copied().or(met).map_or((0.0, 0.0), |w| xmllook::moved(*w));
-            s.bar_mut(b).tempos.push(Tempo { id: new_id(), tick: at, text, bpm: n.clamp(5.0, 999.0), beat, show_bpm: shown, capsule: words.iter().any(|w| w.attribute("enclosure") == Some("bracket")), dx: place.0, dy: place.1 });
+            s.bar_mut(b).tempos.push(Tempo { id: new_id(), tick: at, text, bpm: n.clamp(5.0, 999.0), beat, show_bpm: shown, capsule: words.iter().any(|w| w.attribute("enclosure") == Some("bracket")), dx: place.0, dy: place.1, look: Default::default() });
         }
         return;
     }
@@ -1824,7 +1853,7 @@ fn direction(s: &mut Score, n: Node, b: usize, at: Tick, base: usize, nst: usize
             "pedal" => span(s, Some(SpanKind::Pedal), "pedal", "1", ty, if t.attribute("line") == Some("yes") { "" } else { "star" }),
             "rehearsal" => {
                 if pi == 0 || s.bars[b].rehearsal.is_none() {
-                    s.bar_mut(b).rehearsal = Some(Rehearsal { text: t.text().unwrap_or("").trim().into(), dx: xmllook::moved(t).0, dy: xmllook::moved(t).1 });
+                    s.bar_mut(b).rehearsal = Some(Rehearsal { text: t.text().unwrap_or("").trim().into(), dx: xmllook::moved(t).0, dy: xmllook::moved(t).1, look: Default::default() });
                 }
             }
             "segno" | "coda" => {

@@ -229,6 +229,7 @@ fn sort_of(s: &Score, e: &Elem) -> String {
             Some(MarkKind::Text(_, t)) => format!("{t:?}"),
             Some(MarkKind::Chord(_)) => "chord".into(),
             Some(MarkKind::Frets(_)) => "frets".into(),
+            Some(MarkKind::Figures(_)) => "figures".into(),
             None => String::new(),
         },
         Elem::Span { id } => match span(s, id).map(|x| x.kind) {

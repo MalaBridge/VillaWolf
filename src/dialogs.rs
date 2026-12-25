@@ -206,6 +206,7 @@ pub fn show(ctx: &Context, app: &mut App, f: &mut Form, t: &Theme) {
         Dialog::Players => ("Players", 700.0),
         Dialog::PageSetup => ("Page set-up", 460.0),
         Dialog::Style => ("House style", 480.0),
+        Dialog::Fonts => ("Fonts", 780.0),
         Dialog::Meta => ("Titles and credits", 500.0),
         Dialog::Export => ("Export", 560.0),
         Dialog::Prefs => ("Preferences", 640.0),
@@ -245,6 +246,10 @@ pub fn show(ctx: &Context, app: &mut App, f: &mut Form, t: &Theme) {
             Dialog::Players => players(ui, app, f, t),
             Dialog::PageSetup => page(ui, app, t),
             Dialog::Style => style(ui, app, t),
+            Dialog::Fonts => {
+                crate::fontui::window(ui, app, t);
+                false
+            }
             Dialog::Keys => {
                 shortcuts(ui, app, f, t);
                 false
@@ -720,10 +725,9 @@ fn style(ui: &mut Ui, app: &mut App, t: &Theme) -> bool {
     let old = s.clone();
     ScrollArea::vertical().max_height((ui.ctx().screen_rect().height() - 250.0).min(430.0)).auto_shrink([false, true]).show(ui, |ui| {
         line(ui, t, "Text font", |ui| {
-            for f in crate::draw::TEXT_FONTS {
-                if ui.selectable_label(s.text_font == f, f).clicked() {
-                    s.text_font = f.into();
-                }
+            ui.label(&s.text_font);
+            if ui.button("Fonts…").clicked() {
+                app.dialog = Some(Dialog::Fonts);
             }
         });
         let n = |ui: &mut Ui, name: &str, v: &mut f32, a: f32, b: f32, u: &str| {

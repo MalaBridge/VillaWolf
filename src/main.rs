@@ -11,10 +11,13 @@ mod dialogs;
 mod draw;
 mod edit;
 mod engrave;
+mod figbass;
 mod files;
 mod filter;
 mod finale;
 mod float;
+mod fonts;
+mod fontui;
 mod guitar;
 #[cfg(test)]
 mod handtests;
@@ -37,6 +40,7 @@ mod sound;
 mod staffdraw;
 #[cfg(test)]
 mod tests;
+mod texts;
 
 use eframe::egui::{ViewportBuilder, WindowLevel};
 use std::path::PathBuf;

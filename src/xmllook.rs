@@ -544,7 +544,9 @@ mod tests {
         assert_eq!(words(1), [(2, "v6".into()), (3, "v7".into())]);
         // A real fifth verse still has no line, and that is said.
         assert_eq!(words(2).len(), 4);
-        assert!(notes.iter().any(|l| l.contains("Verses after the fourth")) && notes.iter().any(|l| l.contains("Figured bass")), "{notes:?}");
+        assert!(notes.iter().any(|l| l.contains("Verses after the fourth")) && notes.iter().any(|l| l.contains("figured bass font")), "{notes:?}");
+        // Eisenach's letters turn into figures; what isn't known in it is said.
+        assert!(s.cell(0, 1).marks.iter().any(|m| m.kind == MarkKind::Figures("4".into())));
     }
     #[test]
     fn what_cannot_be_shown_is_said() {

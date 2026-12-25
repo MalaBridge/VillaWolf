@@ -14,6 +14,14 @@ pub const ARTICLES: &[(&str, &str)] = &[
         "The keypad is laid out like the number pad on your keyboard. Pressing a key there and clicking the button in the same place do the same, with Num Lock on or off.\nThe six pages are on F7 to F12: common notes, more notes, beams and tremolos, articulations, jazz articulations, accidentals. The plus key goes to the next page.\nWhile you write, a button sets what the next notes get. With notes selected, it changes them.\nHold the button with the two arrows and drag to correct a pitch: up and down by steps, left for flat, right for sharp. The one below it adds a third above; drag to choose another note.\nDrag the keypad by its title to lift it off the side and put it anywhere over the score; drag its lower right corner to make it larger or smaller. The button in its title docks it again. Alt+K hides it, Alt+Shift+K floats or docks it. The inspector does the same with Alt+I and Alt+Shift+I.\nDrag the edge between a side and the score to make that side wider or narrower.\nFaded buttons are in Sibelius but can't be written in VillaWolf yet.\nWithout a number pad, click the buttons, or give a note value its own shortcut in Preferences.",
     ),
     (
+        "Figured bass",
+        "Select a bass note and choose Figures on the Words tab. Type the numbers from top to bottom: 642 makes three lines, 65 makes two. Space goes to the next note or beat, Enter finishes.\nb is a flat, # a sharp and n a natural, before the number: b7, n6, or alone for the third: 7n. A backslash after a number draws the stroke that raises it: 6\\. A hyphen joins two numbers on one line: 4-3.\nWhere an accidental should follow its number, put / between the lines yourself: 6#/4.\nClick figures twice to change them, or drag them like any other mark. Figured bass isn't played yet.",
+    ),
+    (
+        "Fonts",
+        "Fonts, on the House and Words tabs, sets the font, size, bold and italic for each kind of text: title, composer, lyrics, tempo, chord symbols and the rest. All text at the top is the font for everything that has none of its own.\nTo change only some words, select them on the page and use Font and Size in the Inspector. Ctrl-click adds more words. Titles, instrument names, bar numbers and lines have one look each, so those change together.\nNine fonts come with VillaWolf and look the same on every computer. Below them are the fonts of this computer. If a score uses a font that another computer lacks, VillaWolf shows the closest one it has and says so.",
+    ),
+    (
         "Chords, voices and grace notes",
         "Hold Shift and type a letter to add a note on top of the last one.\nAlt+1 to Alt+4 choose the voice, V goes to the next one and Shift+V swaps voices 1 and 2. Voice 1 usually has stems up and voice 2 stems down when both are present.\nAlt+J turns on grace notes with a slash, Alt+Shift+J without. Move the caret onto the main note, then type the letters. Press Alt+J again to return to normal notes.",
     ),
@@ -94,6 +102,8 @@ pub const STATUS: &[(&str, &str, &str)] = &[
     ("Works", "Filters", "Select a passage and keep only one kind of thing in it, such as lyrics, dynamics or the top note of each chord, then copy, cut or delete just that. Comments, page numbers and instrument changes can't be filtered."),
     ("Works", "Project files", "Documented plain-text format, safe saving, recovery copies, fifteen backups per score."),
     ("Works", "PDF, PNG and SVG", "Exact page sizes and vector outlines."),
+    ("Works", "Fonts", "Font, size, bold and italic for each kind of text or for selected words. Nine built-in families and the fonts of your computer. A missing font is named when the score opens. Fonts in MusicXML and Finale files are not read yet."),
+    ("Basic", "Figured bass", "Typed under the bass and read from MusicXML and from Finale files written with the font Eisenach. It isn't played yet, and it doesn't change when you transpose."),
     ("Basic", "Playback", "Built-in synthesized instruments with mixer, loop, metronome, speed, repeats, dynamics and gradual tempo changes. No sampled sounds or plug-ins."),
     ("Basic", "Finale files", "Reads .mus and .musx through the open-source converter denigma. Fretboard diagrams, guitar bends, slash notation and playback channels don't come across yet."),
     ("Basic", "MusicXML", "Reads and writes the common elements and lists what it skips. Page size, staff distances, line thickness, breaks, colours and moved words come along. Files in the rarer “timewise” form are refused with an explanation."),
@@ -105,6 +115,6 @@ pub const STATUS: &[(&str, &str, &str)] = &[
     ("Planned", "Tuplets inside tuplets", "One level only for now."),
     ("Planned", "Beams across two staves", "Notes stay on the staff they are written on."),
     ("Planned", "Recording in real time", "MIDI notes are entered one after another, not from a live performance."),
-    ("Planned", "Figured bass, quarter tones and early notation", "Not available."),
+    ("Planned", "Quarter tones and early notation", "Not available."),
     ("Planned", "Sampled instruments and plug-ins", "Not available."),
 ];

@@ -4,6 +4,7 @@
 
 use crate::draw::*;
 use crate::model::*;
+use crate::texts::*;
 use crate::staffdraw::{self, Buf};
 use std::collections::HashMap;
 
@@ -576,8 +577,12 @@ fn measure_unit(s: &Score, v: &View, an: &[Vec<StaffBar>], b: usize, n: usize) -
     let mut edge = vec![f32::MIN; an.len()];
     let mut words = vec![[f32::MIN; 4]; an.len()];
     let mut names = vec![f32::MIN; an.len()];
+    let mut figs = vec![f32::MIN; an.len()];
     let (mut x, mut sum) = (0.0f32, 0.0f32);
-    let lyr = 2.3 * s.style.text_scale;
+    let lyr = |l: &Lyric| {
+        let t = s.style.set(Kind::Lyrics, &l.look);
+        text_width(t.font, &l.text, t.size)
+    };
     for (i, &t) in ticks.iter().enumerate() {
         if i > 0 {
             let g = spring(t - ticks[i - 1], &s.style) * bar.stretch;
@@ -594,13 +599,16 @@ fn measure_unit(s: &Score, v: &View, an: &[Vec<StaffBar>], b: usize, n: usize) -
                     need = need.max(c.left - 0.4);
                 }
                 for l in &c.ev.lyrics {
-                    let w = text_width(text_font(&s.style.text_font, false, false), &l.text, lyr);
+                    let w = lyr(l);
                     need = need.max(words[k][l.verse.min(3) as usize] + 0.7 + w / 2.0 - 0.6);
                 }
             }
             for m in cell.marks.iter().filter(|m| m.tick == t) {
                 if let MarkKind::Chord(_) = m.kind {
                     need = need.max(names[k] + 0.8);
+                }
+                if let MarkKind::Figures(t) = &m.kind {
+                    need = need.max(figs[k] + 0.4 + crate::figbass::reach(t).0);
                 }
             }
         }
@@ -609,13 +617,16 @@ fn measure_unit(s: &Score, v: &View, an: &[Vec<StaffBar>], b: usize, n: usize) -
             for c in a[b].chords.iter().filter(|c| c.t == t) {
                 edge[k] = edge[k].max(x + c.right);
                 for l in &c.ev.lyrics {
-                    let w = text_width(text_font(&s.style.text_font, false, false), &l.text, lyr);
+                    let w = lyr(l);
                     words[k][l.verse.min(3) as usize] = x + 0.6 + w / 2.0 + if l.hyphen { 0.9 } else { 0.0 };
                 }
             }
             for m in s.cell(v.staves[k], b).marks.iter().filter(|m| m.tick == t) {
                 if let MarkKind::Chord(c) = &m.kind {
-                    names[k] = x + staffdraw::chord_width(c, &s.style);
+                    names[k] = x + staffdraw::chord_width(c, &s.style, &m.look);
+                }
+                if let MarkKind::Figures(t) = &m.kind {
+                    figs[k] = x + crate::figbass::reach(t).1;
                 }
             }
         }
@@ -735,14 +746,14 @@ pub fn layout(s: &Score, v: &View) -> Layout {
     let un = units(s, v, &an);
 
     // Widths of names and of the clef/key prefix.
-    let nf = text_font(&s.style.text_font, false, false);
+    let nf = s.style.plain_set(Kind::Names);
     let name_w = |mode: Names| -> f32 {
         let w = v
             .staves
             .iter()
             .map(|&i| {
                 let ins = &s.player_of(i).instr;
-                text_width(nf, &staffdraw::pretty(if mode == Names::Full { &ins.name } else { &ins.abbr }), 2.3 * sp)
+                text_width(nf.font, &staffdraw::pretty(if mode == Names::Full { &ins.name } else { &ins.abbr }), nf.size * sp)
             })
             .fold(0.0, f32::max);
         if mode == Names::None {
@@ -1031,7 +1042,7 @@ fn hash(items: &[Item]) -> u64 {
         }
         match &it.shape {
             Shape::Glyph { c, .. } => c.hash(&mut h),
-            Shape::Text { s, font, .. } => (s, *font as u8).hash(&mut h),
+            Shape::Text { s, font, .. } => (s, *font).hash(&mut h),
             _ => {}
         }
         if let Ink::Rgb(c) = it.ink {

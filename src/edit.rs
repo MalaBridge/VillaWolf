@@ -234,6 +234,10 @@ impl Score {
     /// Write an event at a position, tying over barlines and adding bars at the end if needed.
     /// Returns where it ends and the ids written as (bar, id).
     pub fn put(&mut self, staff: usize, bar: usize, tick: Tick, voice: usize, e: Event) -> ((usize, Tick), Vec<(usize, Id)>) {
+        // Writing after the last bar adds one.
+        if bar >= self.bars.len() {
+            self.insert_bars(self.bars.len(), 1);
+        }
         let ts = self.time_at(bar);
         let len = self.bar_len(bar);
         if let Some(t) = e.tup {
@@ -641,7 +645,7 @@ impl Score {
             self.fix_ties(s);
         }
         if cue && !clip.from.is_empty() {
-            let m = Mark { id: new_id(), tick, kind: MarkKind::Text(format!("({})", clip.from), TextStyle::Technique), dx: 0.0, dy: 0.0 };
+            let m = Mark { id: new_id(), tick, kind: MarkKind::Text(format!("({})", clip.from), TextStyle::Technique), dx: 0.0, dy: 0.0, look: Default::default() };
             self.cell_mut(staff, bar).marks.push(m);
         }
     }
@@ -883,7 +887,7 @@ pub fn blank(title: &str, composer: &str, players: &[&str], bars: usize, ts: Tim
     let b = s.bar_mut(0);
     b.time = Some(ts);
     b.key = Some(key);
-    b.tempos.push(Tempo { id: new_id(), tick: 0, text: String::new(), bpm, beat: Dur::new(2, ts.compound() as u8), show_bpm: true, capsule: false, dx: 0.0, dy: 0.0 });
+    b.tempos.push(Tempo { id: new_id(), tick: 0, text: String::new(), bpm, beat: Dur::new(2, ts.compound() as u8), show_bpm: true, capsule: false, dx: 0.0, dy: 0.0, look: Default::default() });
     let n = s.bars.len();
     s.bar_mut(n - 1).barline = Barline::Final;
     for p in players {

@@ -217,6 +217,7 @@ impl Prefs {
 pub enum Words {
     Lyric(u8),
     Chord,
+    Figures,
     /// A polychord, where a slash stands for the line between two chords.
     Poly,
     Text(TextStyle),
@@ -245,6 +246,7 @@ pub enum Dialog {
     Players,
     PageSetup,
     Style,
+    Fonts,
     Meta,
     Export,
     Prefs,
@@ -429,6 +431,10 @@ impl App {
         self.opened += 1;
         self.changed();
         self.reveal = true;
+        let missing = crate::fontui::missing(self);
+        if !missing.is_empty() {
+            self.warn(&missing);
+        }
     }
     pub fn close_score(&mut self) {
         self.speaker.stop();
@@ -863,6 +869,7 @@ impl App {
                     MarkKind::Chord(t) if t.contains('|') => format!("Polychord {}", t.replace('|', " over ")),
                     MarkKind::Chord(t) => format!("Chord symbol {t}"),
                     MarkKind::Frets(_) => "Chord diagram".into(),
+                    MarkKind::Figures(t) => format!("Figured bass {}", crate::figbass::spoken(t)),
                 }),
                 Elem::Span { id } => s.spans.iter().find(|x| x.id == id).map_or(String::new(), |x| x.kind.name().into()),
                 Elem::Tempo { bar, id } => match s.bars[bar].tempos.iter().find(|t| t.id == id) {

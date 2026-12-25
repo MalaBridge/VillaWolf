@@ -846,6 +846,7 @@ impl Shell {
                         self.app.select(Sel::Range(Range { s0: v[0], s1: v[0], a: (v[1], 0), b: end }));
                         self.app.reveal = true;
                     }
+                    Some(("meta", v)) => self.app.select(Sel::Items(vec![crate::draw::Elem::Meta(v.parse().unwrap_or(0))])),
                     _ if c == "clear" => self.app.dialog = None,
                     _ => self.run(ctx, &c),
                 }

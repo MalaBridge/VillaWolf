@@ -506,7 +506,7 @@ pub fn midi_import(data: &[u8], name: &str) -> Result<(Score, Vec<String>), Stri
         if let Some((bar, tick)) = s.locate(*t) {
             let have = s.bars[..=bar].iter().flat_map(|x| x.tempos.iter()).last().map(|x| x.bpm);
             if have != Some(*b) {
-                s.bar_mut(bar).tempos.push(Tempo { id: new_id(), tick, text: String::new(), bpm: *b, beat: Dur::new(2, 0), show_bpm: true, capsule: false, dx: 0.0, dy: 0.0 });
+                s.bar_mut(bar).tempos.push(Tempo { id: new_id(), tick, text: String::new(), bpm: *b, beat: Dur::new(2, 0), show_bpm: true, capsule: false, dx: 0.0, dy: 0.0, look: Default::default() });
             }
         }
     }

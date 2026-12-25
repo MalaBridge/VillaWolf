@@ -23,6 +23,8 @@ pub enum Font {
     Mono,
     MonoB,
     Poster,
+    /// A text face outside this list, see [`crate::fonts`].
+    Extra(u16),
 }
 pub const FONT_FILES: [(Font, &[u8]); 15] = [
     (Font::Music, include_bytes!("../assets/fonts/Bravura.otf")),
@@ -41,7 +43,7 @@ pub const FONT_FILES: [(Font, &[u8]); 15] = [
     (Font::MonoB, include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf")),
     (Font::Poster, include_bytes!("../assets/fonts/RussoOne-Regular.ttf")),
 ];
-/// Text families offered for scores.
+/// Text families with faces in this list.
 pub const TEXT_FONTS: [&str; 3] = ["PT Serif", "Old Standard", "PT Sans"];
 
 /// Pick a face of a text family.
@@ -97,11 +99,19 @@ impl OutlineBuilder for Out<'_> {
         self.v.push(Cmd::Z);
     }
 }
-struct Loaded {
+pub(crate) struct Loaded {
     face: Face<'static>,
     cache: Mutex<HashMap<char, Arc<Glyph>>>,
 }
+impl Loaded {
+    pub fn new(face: Face<'static>) -> Loaded {
+        Loaded { face, cache: Mutex::default() }
+    }
+}
 fn loaded(f: Font) -> &'static Loaded {
+    if let Font::Extra(n) = f {
+        return crate::fonts::extra(n);
+    }
     static FONTS: OnceLock<Vec<Loaded>> = OnceLock::new();
     let all = FONTS.get_or_init(|| FONT_FILES.iter().map(|(_, d)| Loaded { face: Face::parse(d, 0).expect("embedded font"), cache: Mutex::default() }).collect());
     &all[FONT_FILES.iter().position(|x| x.0 == f).unwrap()]
@@ -127,6 +137,11 @@ fn load(face: &Face, c: char) -> Glyph {
         let path = place(&g.path, k, 0.03, dy);
         let bb = [g.bb[0] * k + 0.03, g.bb[1] * k + dy, g.bb[2] * k + 0.03, g.bb[3] * k + dy];
         return Glyph { skia: to_skia(&path), path, adv: g.bb[2] * k + 0.07, bb };
+    }
+    // Fonts from elsewhere may lack letters that PT Serif has.
+    let serif = &loaded(Font::Serif).face;
+    if !std::ptr::eq(face, serif) && face.glyph_index(c).is_none() && serif.glyph_index(c).is_some() {
+        return load(serif, c);
     }
     // A text font without the character falls back to a plain hyphen, never to nothing.
     let Some(id) = face.glyph_index(c).or_else(|| face.glyph_index('-')) else { return Glyph::default() };

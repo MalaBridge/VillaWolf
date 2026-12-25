@@ -283,6 +283,7 @@ static LIST: &[Command] = &[
     k("type.expression", "Expression text", "Words", "Ctrl+E", Icon::Word("dolce"), "", "italic"),
     k("type.plain", "Plain text", "Words", "", Line("text"), "Plain", ""),
     k("type.boxed", "Boxed text", "Words", "", Line("boxed"), "Boxed", "frame"),
+    k("type.figures", "Figured bass", "Words", "", Music('\u{EA5B}'), "Figures", "continuo thoroughbass basso baroque numbers"),
     k("type.dynamic", "Type a dynamic", "Words", "Alt+D", Music('\u{E52D}'), "Type", ""),
     k("type.tempo", "Tempo mark", "Words", "Ctrl+Alt+T", Music('\u{E1D5}'), "Tempo", "speed bpm metronome"),
     k("type.rehearsal", "Rehearsal mark", "Words", "Ctrl+R", Line("rehearsal"), "Rehearsal", "letter section"),
@@ -340,7 +341,8 @@ static LIST: &[Command] = &[
     k("style.numbers", "Bar numbers", "House style", "", Word("12"), "Bar numbers", ""),
     k("style.tighter", "Tighter note spacing", "House style", "", Word("−"), "Spacing", ""),
     k("style.looser", "Looser note spacing", "House style", "", Word("+"), "Spacing", ""),
-    k("style.font", "Next text font", "House style", "", Line("font"), "Text font", "typeface"),
+    k("style.fonts", "Fonts", "House style", "", Line("font"), "Fonts", "typeface text size bold italic lyrics title"),
+    k("style.font", "Next text font", "House style", "", None, "", "typeface"),
     // players
     k("players.open", "Players", "Players", "I", Line("players"), "Players", "instruments add remove staves"),
     k("players.change", "Change instrument from here", "Players", "Ctrl+Alt+Shift+I", Line("change"), "Change", "double switch"),
@@ -447,6 +449,7 @@ static LIST: &[Command] = &[
     k("filter.bars", "Keep only: all barlines", "Filter", "", None, "All barlines", "filter select "),
     k("filter.special", "Keep only: special barlines", "Filter", "", None, "Special barlines", "filter select double repeat final"),
     k("filter.plain", "Keep only: non-special barlines", "Filter", "", None, "Non-special barlines", "filter select normal single"),
+    k("filter.figures", "Keep only: figured bass", "Filter", "", None, "Figured bass", "filter select continuo thoroughbass"),
     k("filter.diagrams", "Keep only: chord diagrams", "Filter", "", None, "Chord diagrams", "filter select guitar frets"),
     k("filter.hidden", "Keep only: hidden objects", "Filter", "", None, "Hidden objects", "filter select invisible"),
     k("filter.simile", "Keep only: repeat bars", "Filter", "", None, "Repeat bars", "filter select simile percent"),
@@ -492,10 +495,11 @@ pub const TABS: &[(&str, &[(&str, &[&str])])] = &[
         "WORDS",
         &[
             ("Lyrics", &["type.lyric.0", "type.lyric.1", "type.lyric.2"]),
-            ("Harmony", &["type.chord", "type.diagram"]),
+            ("Harmony", &["type.chord", "type.diagram", "type.figures"]),
             ("Text", &["type.technique", "type.expression", "type.plain", "type.boxed", "type.dynamic", "type.finger"]),
             ("For everyone", &["type.tempo", "type.rehearsal"]),
             ("Front page", &["score.meta"]),
+            ("Look", &["style.fonts"]),
         ],
     ),
     (
@@ -524,7 +528,7 @@ pub const TABS: &[(&str, &[(&str, &[&str])])] = &[
     (
         "HOUSE",
         &[
-            ("House style", &["style.open", "style.font"]),
+            ("House style", &["style.open", "style.fonts"]),
             ("Spacing", &["style.tighter", "style.looser"]),
             ("Rules", &["style.collide", "style.numbers"]),
             ("Front page", &["score.meta"]),
@@ -916,6 +920,7 @@ impl App {
             "type.lyric.2" => Some(Words::Lyric(2)),
             "type.chord" => Some(Words::Chord),
             "type.diagram" => Some(Words::Diagram),
+            "type.figures" => Some(Words::Figures),
             "type.capsule" => Some(Words::Text(TextStyle::Capsule)),
             "type.technique" => Some(Words::Text(TextStyle::Technique)),
             "type.expression" => Some(Words::Text(TextStyle::Expression)),
@@ -1166,14 +1171,15 @@ impl App {
             "page.empty" => self.edit_setup("Hide empty staves", |p| p.hide_empty = !p.hide_empty),
             "page.multirest" => self.edit_setup("Long rests", |p| p.multirest = !p.multirest),
             "style.open" => self.dialog = Some(Dialog::Style),
+            "style.fonts" => self.dialog = Some(Dialog::Fonts),
             "style.collide" => self.edit("Avoid collisions", |s| s.style.avoid_collisions = !s.style.avoid_collisions),
             "style.numbers" => self.edit("Bar numbers", |s| s.style.bar_numbers = !s.style.bar_numbers),
             "style.tighter" => self.edit_smooth("Note spacing", |s| s.style.spacing = (s.style.spacing - 0.05).max(0.5)),
             "style.looser" => self.edit_smooth("Note spacing", |s| s.style.spacing = (s.style.spacing + 0.05).min(2.5)),
             "style.font" => {
-                let f = crate::draw::TEXT_FONTS;
-                let i = f.iter().position(|x| *x == self.s().style.text_font).unwrap_or(0);
-                self.edit("Text font", |s| s.style.text_font = f[(i + 1) % f.len()].into());
+                let f = crate::fonts::BUILT_IN;
+                let i = f.iter().position(|x| x.0 == self.s().style.text_font).unwrap_or(0);
+                self.edit("Text font", |s| s.style.text_font = f[(i + 1) % f.len()].0.into());
             }
             "players.open" => self.dialog = Some(Dialog::Players),
             "players.change" => {

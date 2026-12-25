@@ -272,7 +272,7 @@ fn a_tuplet_repeats_whole() {
 fn bars_take_everything_along() {
     let mut a = quartet(12);
     a.edit("fill", |s| {
-        s.cell_mut(0, 2).marks.push(Mark { id: new_id(), tick: Q, kind: MarkKind::Dynamic("mf".into()), dx: 0.0, dy: 0.0 });
+        s.cell_mut(0, 2).marks.push(Mark { id: new_id(), tick: Q, kind: MarkKind::Dynamic("mf".into()), dx: 0.0, dy: 0.0, look: Default::default() });
         s.cell_mut(0, 2).voices[0][0].art |= art::STACCATO;
         let b = s.bar_mut(2);
         b.rehearsal = Some(Rehearsal { text: "A".into(), ..Default::default() });
@@ -332,7 +332,7 @@ fn marks_line_up() {
         for (t, dy, dx) in [(0, 0.0, 0.0), (Q, 3.0, 0.7), (2 * Q, -0.5, 0.0), (3 * Q, 1.0, -0.4)] {
             let id = new_id();
             ids.push(id);
-            s.cell_mut(1, 0).marks.push(Mark { id, tick: t, kind: MarkKind::Dynamic("mp".into()), dx, dy });
+            s.cell_mut(1, 0).marks.push(Mark { id, tick: t, kind: MarkKind::Dynamic("mp".into()), dx, dy, look: Default::default() });
         }
     });
     a.ensure_layout();
@@ -361,7 +361,7 @@ fn marks_line_up() {
         for st in 0..4 {
             let id = new_id();
             col.push(Elem::Mark { staff: st, bar: 0, id });
-            s.cell_mut(st, 0).marks.push(Mark { id, tick: 0, kind: MarkKind::Text("dolce".into(), TextStyle::Technique), dx: st as f32 * 0.9, dy: 0.0 });
+            s.cell_mut(st, 0).marks.push(Mark { id, tick: 0, kind: MarkKind::Text("dolce".into(), TextStyle::Technique), dx: st as f32 * 0.9, dy: 0.0, look: Default::default() });
         }
     });
     a.select(Sel::Items(col.clone()));
@@ -375,4 +375,20 @@ fn marks_line_up() {
     a.run("align.row");
     assert_eq!(a.undo.len(), n);
     assert!(a.toasts.iter().any(|t| t.bad));
+}
+/// Tying the very last note writes the second one into a new bar.
+#[test]
+fn the_last_note_can_be_tied() {
+    let mut a = open(crate::sample::sample());
+    let bars = a.s().bars.len();
+    a.edit("test", |s| {
+        s.put(0, bars - 1, 0, 0, Event::new(Dur::new(0, 0), vec![Note::new(Pitch::from_midi(67, 0))]));
+    });
+    let e = a.events(0, bars - 1, 0)[0].1.clone();
+    let el = a.elem_at(0, bars - 1, 0, &e);
+    a.select(Sel::Items(vec![el]));
+    a.tie();
+    assert_eq!(a.s().bars.len(), bars + 1);
+    assert!(a.events(0, bars - 1, 0)[0].1.notes[0].tie);
+    assert!(!a.events(0, bars, 0)[0].1.is_rest());
 }

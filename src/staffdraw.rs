@@ -5,6 +5,7 @@
 use crate::draw::*;
 use crate::engrave::*;
 use crate::model::*;
+use crate::texts::*;
 use std::collections::BTreeMap;
 
 pub struct Buf {
@@ -253,38 +254,39 @@ impl<'s> D<'s> {
             self.line([x1, y], [x1, y + hook * sp], 0.13, Some(e));
         }
     }
-    fn chord_symbol(&mut self, t: &str, x: f32, y: f32, e: Elem) -> f32 {
+    fn chord_symbol(&mut self, t: &str, look: &Look, x: f32, y: f32, e: Elem) -> f32 {
+        let set = self.s.style.set(Kind::Chords, look);
         if let Some((over, under)) = t.rsplit_once('|') {
             // A polychord: one chord on top of another, with a line between them.
-            let (sp, ts) = (self.sp, self.s.style.text_scale);
-            let (a, b) = (chord_width(over, &self.s.style) * sp, chord_width(under, &self.s.style) * sp);
+            let (sp, ts) = (self.sp, set.size / 2.5);
+            let (a, b) = (chord_width(over, &self.s.style, look) * sp, chord_width(under, &self.s.style, look) * sp);
             let w = a.max(b);
-            self.chord_symbol(under, x + (w - b) / 2.0, y, e);
+            self.chord_symbol(under, look, x + (w - b) / 2.0, y, e);
             let line = y - 2.3 * ts * sp;
             self.line([x - 0.2 * sp, line], [x + w + 0.2 * sp, line], 0.16, Some(e));
-            self.chord_symbol(over, x + (w - a) / 2.0, line - 0.5 * ts * sp, e);
+            self.chord_symbol(over, look, x + (w - a) / 2.0, line - 0.5 * ts * sp, e);
             return x + w;
         }
         let mut p = x;
         for (s, k, up) in chord_parts(t) {
-            let f = text_font(self.font, true, false);
-            let size = 2.5 * k * self.sp * self.s.style.text_scale;
-            self.text(f, &s, size, p, y - up * self.sp, Some(e));
+            let (f, size) = (set.font, set.size * k * self.sp);
+            self.text(f, &s, size, p, y - up * self.sp * set.k, Some(e));
             p += text_width(f, &s, size);
         }
         p
     }
     /// The ink a chord symbol would cover: left, top, right, bottom.
-    fn chord_box(&self, t: &str, x: f32, y: f32) -> [f32; 4] {
-        let ts = self.s.style.text_scale;
+    fn chord_box(&self, t: &str, look: &Look, x: f32, y: f32) -> [f32; 4] {
+        let set = self.s.style.set(Kind::Chords, look);
+        let ts = set.size / 2.5;
         if let Some((over, under)) = t.rsplit_once('|') {
-            let w = chord_width(over, &self.s.style).max(chord_width(under, &self.s.style)) * self.sp;
-            let (a, b) = (self.chord_box(over, x, y - 2.8 * ts * self.sp), self.chord_box(under, x, y));
+            let w = chord_width(over, &self.s.style, look).max(chord_width(under, &self.s.style, look)) * self.sp;
+            let (a, b) = (self.chord_box(over, look, x, y - 2.8 * ts * self.sp), self.chord_box(under, look, x, y));
             return [x - 0.2 * self.sp, a[1], x + w + 0.2 * self.sp, b[3]];
         }
-        let mut r = [x, y, x + chord_width(t, &self.s.style) * self.sp, y];
+        let mut r = [x, y, x + chord_width(t, &self.s.style, look) * self.sp, y];
         for (s, k, up) in chord_parts(t) {
-            let bb = Item::new(Shape::Text { font: text_font(self.font, true, false), s, size: 2.5 * k * self.sp * ts, x, y: y - up * self.sp }, None).bb;
+            let bb = Item::new(Shape::Text { font: set.font, s, size: set.size * k * self.sp, x, y: y - up * self.sp * set.k }, None).bb;
             (r[1], r[3]) = (r[1].min(bb[1]), r[3].max(bb[3]));
         }
         r
@@ -365,12 +367,12 @@ pub fn chord_parts(t: &str) -> Vec<(String, f32, f32)> {
     }
     out
 }
-pub fn chord_width(t: &str, st: &Style) -> f32 {
+pub fn chord_width(t: &str, st: &Style, look: &Look) -> f32 {
     if let Some((a, b)) = t.rsplit_once('|') {
-        return chord_width(a, st).max(chord_width(b, st));
+        return chord_width(a, st, look).max(chord_width(b, st, look));
     }
-    let f = text_font(&st.text_font, true, false);
-    chord_parts(t).iter().map(|(s, k, _)| text_width(f, s, 2.5 * k * st.text_scale)).sum()
+    let set = st.set(Kind::Chords, look);
+    chord_parts(t).iter().map(|(s, k, _)| text_width(set.font, s, set.size * k)).sum()
 }
 fn dyn_glyphs(t: &str) -> Option<String> {
     t.chars()
@@ -644,7 +646,8 @@ pub fn staff(s: &Score, v: &View, sys: &Sys, ix: usize, an: &[StaffBar], is_top:
         let (a, b, _, _) = ends(x);
         let e = Elem::Span { id: x.id };
         let y = d.above(a, b, 0.7, 1.0) + x.dy * sp;
-        let r = d.text(text_font(d.font, false, true), if x.kind == SpanKind::PalmMute { "P.M." } else { "let ring" }, 1.9 * sp, a, y, Some(e));
+        let set = s.style.plain_set(Kind::Guitar);
+        let r = d.text(set.font, if x.kind == SpanKind::PalmMute { "P.M." } else { "let ring" }, set.size * sp, a, y, Some(e));
         d.dashes(r[2] + 0.4 * sp, b, y - 0.5 * sp, 1.0, e);
     }
     if !linked {
@@ -660,8 +663,9 @@ pub fn staff(s: &Score, v: &View, sys: &Sys, ix: usize, an: &[StaffBar], is_top:
             let e = Elem::Span { id: x.id };
             let y = if up { d.above(a, b, 0.7, 1.4) } else { d.below(a, b, 0.7, 1.4) + 1.4 * sp } + x.dy * sp;
             let label = if starts { text.to_string() } else { format!("({text})") };
-            let r = d.text(text_font(d.font, true, true), &label, 2.0 * sp, a, y, Some(e));
-            let ly = if up { y - 1.2 * sp } else { y };
+            let set = s.style.plain_set(Kind::Octaves);
+            let r = d.text(set.font, &label, set.size * sp, a, y, Some(e));
+            let ly = if up { y - 1.2 * sp * set.k } else { y };
             d.dashes(r[2] + 0.4 * sp, b, ly, if !stops { 0.0 } else if up { 1.0 } else { -1.0 }, e);
         }
         rows(&mut d, ix, &bars, &ps, &mine, &ends);
@@ -1222,10 +1226,31 @@ fn tuplets(d: &mut D, ix: usize, ps: &[P], quiet: bool) {
 fn rows(d: &mut D, ix: usize, bars: &[&SysBar], ps: &[P], mine: &[&Span], ends: &dyn Fn(&Span) -> (f32, f32, bool, bool)) {
     let sp = d.sp;
     let s = d.s;
-    let ts = s.style.text_scale;
     let sung = ps.iter().any(|p| !p.c.ev.lyrics.is_empty());
     let marks: Vec<(usize, f32, &Mark)> = bars.iter().flat_map(|b| (b.bar..b.bar + 1).flat_map(move |i| s.cell(ix, i).marks.iter().map(move |m| (b.bar, b.x_at(m.tick), m)))).collect();
     let el = |b: usize, m: &Mark| Elem::Mark { staff: ix, bar: b, id: m.id };
+
+    // Figured bass comes first below the staff. Its top lines stand on one height.
+    let figs: Vec<_> = marks.iter().filter_map(|(b, x, m)| if let MarkKind::Figures(t) = &m.kind { Some((*b, x + 0.1 * sp, *m, t)) } else { None }).collect();
+    let spans: Vec<(f32, f32)> = figs.iter().map(|f| { let r = crate::figbass::reach(f.3); (f.1 - r.0 * sp, f.1 + r.1 * sp) }).collect();
+    for ((b, x, m, t), y) in figs.into_iter().zip(d.row(&spans, false, 0.7, 1.2)) {
+        let (x, y) = (x + m.dx * sp, y + m.dy * sp);
+        for (i, l) in t.split('/').enumerate() {
+            let y = y + (crate::figbass::HEIGHT + i as f32 * crate::figbass::LINE) * sp;
+            let (signs, lead, _) = crate::figbass::line(l);
+            for (at, sign) in signs {
+                let x = x + (at - lead) * sp;
+                match sign {
+                    crate::figbass::Sign::Glyph(c) => {
+                        d.g(c, x, y, crate::figbass::SCALE, Some(el(b, m)));
+                    }
+                    crate::figbass::Sign::Dash => {
+                        d.line([x, y - 0.5 * sp], [x + 0.8 * sp, y - 0.5 * sp], 0.14, Some(el(b, m)));
+                    }
+                }
+            }
+        }
+    }
 
     // Dynamics and hairpins share one row.
     enum R<'x> {
@@ -1245,7 +1270,7 @@ fn rows(d: &mut D, ix: usize, bars: &[&SysBar], ps: &[P], mine: &[&Span], ends: 
                 let a = x + 0.6 * sp - w / 2.0 + m.dx * sp;
                 row.push((a, a + w, R::Dyn(*b, m, gl.unwrap_or_default())));
             }
-            MarkKind::Text(t, TextStyle::Expression) => row.push((x + m.dx * sp, x + m.dx * sp + text_width(text_font(d.font, false, true), t, 2.3 * sp * ts), R::Words(*b, m, t))),
+            MarkKind::Text(t, TextStyle::Expression) => row.push((x + m.dx * sp, x + m.dx * sp + { let f = s.style.set(Kind::Expression, &m.look); text_width(f.font, t, f.size * sp) }, R::Words(*b, m, t))),
             _ => {}
         }
     }
@@ -1294,7 +1319,8 @@ fn rows(d: &mut D, ix: usize, bars: &[&SysBar], ps: &[P], mine: &[&Span], ends: 
                 }
             }
             R::Words(bar, m, t) => {
-                d.text(text_font(d.font, false, true), t, 2.3 * sp * ts, a, c + (0.55 + m.dy) * sp, Some(el(bar, m)));
+                let f = s.style.set(Kind::Expression, &m.look);
+                d.text(f.font, t, f.size * sp, a, c + (0.55 * f.k + m.dy) * sp, Some(el(bar, m)));
             }
             R::Hair(x, st, en) => {
                 let e = Some(Elem::Span { id: x.id });
@@ -1329,24 +1355,27 @@ fn rows(d: &mut D, ix: usize, bars: &[&SysBar], ps: &[P], mine: &[&Span], ends: 
 
     // Lyrics, one baseline per verse.
     if sung {
-        let f = text_font(d.font, false, false);
-        let size = 2.3 * sp * ts;
+        // Verses keep the distance that the largest lyrics need.
+        let mut k = s.style.plain_set(Kind::Lyrics).k;
         let mut words: Vec<(u8, f32, f32, &P, &Lyric)> = vec![];
         for p in ps {
             for l in &p.c.ev.lyrics {
-                let w = text_width(f, &l.text, size);
+                let f = s.style.set(Kind::Lyrics, &l.look);
+                let w = text_width(f.font, &l.text, f.size * sp);
+                k = k.max(f.k);
                 words.push((l.verse, p.mid() - w / 2.0, p.mid() + w / 2.0, p, l));
             }
         }
-        let low = words.iter().map(|w| d.below(w.1, w.2, 0.6, 1.4)).fold(0.0, f32::max);
+        let low = words.iter().map(|w| d.below(w.1, w.2, 0.6, 1.4 * k)).fold(0.0, f32::max);
         for v in 0..4u8 {
             let line: Vec<_> = words.iter().filter(|w| w.0 == v).collect();
-            let y = low + (1.6 + 2.5 * v as f32) * sp;
+            let y = low + (1.6 + 2.5 * v as f32) * k * sp;
             for (i, (_, a, b, p, l)) in line.iter().enumerate() {
                 let e = Elem::Lyric { staff: ix, bar: p.bar, voice: p.c.v, ev: p.c.ev.id, verse: v };
                 let by = d.by(&p.c.ev.moved, &format!("lyric{v}"));
                 let (b, y) = (b + by[0], y + by[1]);
-                d.text(f, &l.text, size, *a + by[0], y, Some(e));
+                let f = s.style.set(Kind::Lyrics, &l.look);
+                d.text(f.font, &l.text, f.size * sp, *a + by[0], y, Some(e));
                 let next = line.get(i + 1);
                 let to = next.map_or(bars.last().unwrap().x1, |n| n.1);
                 if l.hyphen {
@@ -1374,7 +1403,8 @@ fn rows(d: &mut D, ix: usize, bars: &[&SysBar], ps: &[P], mine: &[&Span], ends: 
     if s.staves[..ix].iter().all(|q| q.player != s.staves[ix].player) {
         for sb in bars.iter() {
             if let Some(i) = &s.cell(ix, sb.bar).instr {
-                let (f, size, t) = (text_font(d.font, true, false), 2.2 * sp * ts, pretty(&format!("To {}", i.name)));
+                let set = s.style.plain_set(Kind::Changes);
+                let (f, size, t) = (set.font, set.size * sp, pretty(&format!("To {}", i.name)));
                 let x = sb.start;
                 let y = d.above(x, x + text_width(f, &t, size), 0.6, 1.0);
                 let by = d.by(&s.cell(ix, sb.bar).moved, "change");
@@ -1384,9 +1414,9 @@ fn rows(d: &mut D, ix: usize, bars: &[&SysBar], ps: &[P], mine: &[&Span], ends: 
     }
     // Above the staff: words, then diagrams, then chord names, then words in a box on top.
     for (b, x, m) in &marks {
-        if let MarkKind::Text(t, TextStyle::Plain | TextStyle::Technique) = &m.kind {
-            let f = text_font(d.font, false, false);
-            let size = 2.2 * sp * ts;
+        if let MarkKind::Text(t, st @ (TextStyle::Plain | TextStyle::Technique)) = &m.kind {
+            let set = s.style.set(Kind::of(*st), &m.look);
+            let (f, size) = (set.font, set.size * sp);
             let x = x + m.dx * sp;
             let y = d.above(x, x + text_width(f, t, size), 0.6, 1.0) + m.dy * sp;
             d.text(f, t, size, x, y, Some(el(*b, m)));
@@ -1400,22 +1430,22 @@ fn rows(d: &mut D, ix: usize, bars: &[&SysBar], ps: &[P], mine: &[&Span], ends: 
         }
     }
     let ch: Vec<_> = marks.iter().filter_map(|(b, x, m)| if let MarkKind::Chord(t) = &m.kind { Some((*b, *x, *m, t)) } else { None }).collect();
-    let ys = d.row(&ch.iter().map(|c| (c.1, c.1 + chord_width(c.3, &s.style) * sp)).collect::<Vec<_>>(), true, 0.7, 1.6);
+    let ys = d.row(&ch.iter().map(|c| (c.1, c.1 + chord_width(c.3, &s.style, &c.2.look) * sp)).collect::<Vec<_>>(), true, 0.7, 1.6);
     let floor = d.b.top.clone();
     let mut boxes: Vec<[f32; 4]> = vec![];
     for (b, x, m) in &marks {
         let MarkKind::Text(t, st @ (TextStyle::Boxed | TextStyle::Capsule)) = &m.kind else { continue };
         let capsule = *st == TextStyle::Capsule;
-        let f = text_font(d.font, capsule, false);
-        let size = 2.2 * sp * ts;
+        let set = s.style.set(Kind::of(*st), &m.look);
+        let (f, size) = (set.font, set.size * sp);
         let w = text_width(f, t, size);
         let pad = if capsule { 0.6 } else { 0.9 };
         // It stands over the chord names at its own beat. That height stays while it is moved
         // sideways, so nothing hops up and down under the pointer.
         let mut y = d.above(x + m.dx * sp, x + m.dx * sp + w, pad, 1.0);
         if s.style.avoid_collisions {
-            for ((_, cx, _, name), cy) in ch.iter().zip(&ys) {
-                let r = d.chord_box(name, *cx, *cy);
+            for ((_, cx, cm, name), cy) in ch.iter().zip(&ys) {
+                let r = d.chord_box(name, &cm.look, *cx, *cy);
                 if r[0] < x + w + sp && r[2] > x - sp {
                     y = y.min(r[1] - (pad + 0.3) * sp);
                 }
@@ -1435,7 +1465,7 @@ fn rows(d: &mut D, ix: usize, bars: &[&SysBar], ps: &[P], mine: &[&Span], ends: 
         let mut r = draw(d, x, y);
         if s.style.avoid_collisions && (m.dx != 0.0 || m.dy != 0.0) {
             // Whatever was moved by hand gives way: here the box, to chord names left in their place.
-            let still: Vec<[f32; 4]> = ch.iter().zip(&ys).filter(|((_, _, m, _), _)| m.dx == 0.0 && m.dy == 0.0).map(|((_, x, _, t), y)| d.chord_box(t, *x, *y)).collect();
+            let still: Vec<[f32; 4]> = ch.iter().zip(&ys).filter(|((_, _, m, _), _)| m.dx == 0.0 && m.dy == 0.0).map(|((_, x, m, t), y)| d.chord_box(t, &m.look, *x, *y)).collect();
             let by = beside(r, &still, &[], r[3], true, sp);
             if by != [0.0; 2] {
                 d.b.items.truncate(from);
@@ -1445,7 +1475,7 @@ fn rows(d: &mut D, ix: usize, bars: &[&SysBar], ps: &[P], mine: &[&Span], ends: 
         }
         boxes.push(r);
     }
-    let all: Vec<[f32; 4]> = ch.iter().zip(&ys).map(|((_, x, m, t), y)| d.chord_box(t, x + m.dx * sp, y + m.dy * sp)).collect();
+    let all: Vec<[f32; 4]> = ch.iter().zip(&ys).map(|((_, x, m, t), y)| d.chord_box(t, &m.look, x + m.dx * sp, y + m.dy * sp)).collect();
     for (i, ((b, x, m, t), y)) in ch.into_iter().zip(ys).enumerate() {
         let by = if s.style.avoid_collisions {
             let near: Vec<[f32; 4]> = all.iter().enumerate().filter(|o| o.0 != i && !meets(o.1, &all[i])).map(|o| *o.1).collect();
@@ -1455,7 +1485,7 @@ fn rows(d: &mut D, ix: usize, bars: &[&SysBar], ps: &[P], mine: &[&Span], ends: 
         } else {
             [0.0; 2]
         };
-        d.chord_symbol(t, x + m.dx * sp + by[0], y + m.dy * sp + by[1], el(b, m));
+        d.chord_symbol(t, &m.look, x + m.dx * sp + by[0], y + m.dy * sp + by[1], el(b, m));
     }
 }
 fn meets(a: &[f32; 4], b: &[f32; 4]) -> bool {
@@ -1527,8 +1557,6 @@ fn frame(d: &mut D, r: [f32; 4], pad: f32, e: Elem) {
 fn system_marks(d: &mut D, sys: &Sys, bars: &[&SysBar], ends: &dyn Fn(&Span) -> (f32, f32, bool, bool)) {
     let sp = d.sp;
     let s = d.s;
-    let ts = s.style.text_scale;
-    let bold = text_font(d.font, true, false);
     for x in s.spans.iter().filter(|x| x.kind == SpanKind::Volta && x.b0 < sys.b1 && x.b1 >= sys.b0) {
         let e = Elem::Span { id: x.id };
         let find = |b: usize| bars.iter().find(|q| q.bar <= b && b < q.bar + q.n);
@@ -1538,7 +1566,8 @@ fn system_marks(d: &mut D, sys: &Sys, bars: &[&SysBar], ends: &dyn Fn(&Span) -> 
         d.line([a, y], [z, y], 0.16, Some(e));
         if x.b0 >= sys.b0 {
             d.line([a, y], [a, y + 2.0 * sp], 0.16, Some(e));
-            d.text(bold, &x.text, 2.1 * sp, a + 0.5 * sp, y + 1.8 * sp, Some(e));
+            let set = s.style.plain_set(Kind::Endings);
+            d.text(set.font, &x.text, set.size * sp, a + 0.5 * sp, y + (0.3 + 1.5 * set.k) * sp, Some(e));
         }
         if x.b1 < sys.b1 && s.bars[x.b1].repeat_end > 0 {
             d.line([z, y], [z, y + 2.0 * sp], 0.16, Some(e));
@@ -1549,7 +1578,8 @@ fn system_marks(d: &mut D, sys: &Sys, bars: &[&SysBar], ends: &dyn Fn(&Span) -> 
         let (a, b, st, _) = ends(x);
         let y = d.above(a, b, 0.8, 1.8) + x.dy * sp;
         let word = if x.kind == SpanKind::Rit { "rit." } else { "accel." };
-        let r = if st { d.text(text_font(d.font, true, true), word, 2.4 * sp * ts, a, y, Some(e))[2] } else { a };
+        let set = s.style.plain_set(Kind::Gradual);
+        let r = if st { d.text(set.font, word, set.size * sp, a, y, Some(e))[2] } else { a };
         d.dashes(r + 0.8 * sp, b, y - 0.4 * sp, 0.0, e);
     }
     for b in bars {
@@ -1564,9 +1594,10 @@ fn system_marks(d: &mut D, sys: &Sys, bars: &[&SysBar], ends: &dyn Fn(&Span) -> 
                     d.g(g, b.x0 + 0.2 * sp + by[0], y + by[1], 1.0, e);
                 }
                 _ => {
-                    let w = text_width(bold, j.text(), 2.2 * sp * ts);
+                    let set = s.style.plain_set(Kind::Jumps);
+                    let w = text_width(set.font, j.text(), set.size * sp);
                     let y = d.above(b.x1 - w, b.x1, 0.8, 1.4);
-                    d.text(bold, j.text(), 2.2 * sp * ts, b.x1 - w + by[0], y + by[1], e);
+                    d.text(set.font, j.text(), set.size * sp, b.x1 - w + by[0], y + by[1], e);
                 }
             }
         }
@@ -1575,10 +1606,10 @@ fn system_marks(d: &mut D, sys: &Sys, bars: &[&SysBar], ends: &dyn Fn(&Span) -> 
     for b in bars {
         for t in &s.bars[b.bar].tempos {
             let x = if t.tick == 0 { b.start - 0.4 * sp } else { b.x_at(t.tick) };
-            let size = 2.5 * sp * ts;
-            let mut w = text_width(bold, &t.text, size);
+            let set = s.style.set(Kind::Tempo, &t.look);
+            let mut w = text_width(set.font, &t.text, set.size * sp);
             if t.show_bpm {
-                w += 6.0 * sp;
+                w += 6.0 * sp * set.k;
             }
             if t.capsule {
                 w += 2.6 * sp;
@@ -1590,15 +1621,16 @@ fn system_marks(d: &mut D, sys: &Sys, bars: &[&SysBar], ends: &dyn Fn(&Span) -> 
     for ((bar, x, _, t), y) in row.into_iter().zip(ys) {
         let e = Some(Elem::Tempo { bar, id: t.id });
         let y = y + t.dy * sp;
-        let size = 2.5 * sp * ts;
+        let set = s.style.set(Kind::Tempo, &t.look);
+        let size = set.size * sp;
         let mut x = x;
         if !t.text.is_empty() {
-            let w = text_width(bold, &t.text, size);
+            let w = text_width(set.font, &t.text, size);
             if t.capsule {
                 x += 0.8 * sp;
                 bracket(d, [x, y, x + w], size, Elem::Tempo { bar, id: t.id });
             }
-            x = d.text(bold, &t.text, size, x, y, e)[2] + if t.capsule { 1.7 } else { 0.8 } * sp;
+            x = d.text(set.font, &t.text, size, x, y, e)[2] + if t.capsule { 1.7 } else { 0.8 } * sp;
         }
         if t.show_bpm {
             let g = match t.beat.base {
@@ -1608,22 +1640,25 @@ fn system_marks(d: &mut D, sys: &Sys, bars: &[&SysBar], ends: &dyn Fn(&Span) -> 
                 3 => '\u{ECA7}',
                 _ => '\u{ECA9}',
             };
-            x = d.g(g, x, y, 0.62, e)[2] + 0.25 * sp;
+            x = d.g(g, x, y, 0.62 * set.k, e)[2] + 0.25 * sp;
             if t.beat.dots > 0 {
-                x = d.g('\u{ECB7}', x, y, 0.62, e)[2] + 0.2 * sp;
+                x = d.g('\u{ECB7}', x, y, 0.62 * set.k, e)[2] + 0.2 * sp;
             }
             let n = if t.bpm.fract() == 0.0 { format!("{}", t.bpm as i32) } else { format!("{:.1}", t.bpm) };
-            d.text(text_font(d.font, false, false), &format!(" = {n}"), size * 0.92, x, y, e);
+            // The number stays light beside a heavy tempo word.
+            let light = s.style.set(Kind::Tempo, &Look { bold: Some(false), ..t.look.clone() });
+            d.text(light.font, &format!(" = {n}"), size * 0.92, x, y, e);
         }
     }
     for b in bars {
         if let Some(r) = &s.bars[b.bar].rehearsal {
-            let size = 3.0 * sp * ts;
-            let w = text_width(bold, &r.text, size);
+            let set = s.style.set(Kind::Rehearsal, &r.look);
+            let size = set.size * sp;
+            let w = text_width(set.font, &r.text, size);
             let x = b.x0 + (0.4 + r.dx) * sp;
             let y = d.above(x - 0.6 * sp, x + w + 0.6 * sp, 1.3, 2.0) + r.dy * sp;
             let e = Elem::Rehearsal { bar: b.bar };
-            let bb = d.text(bold, &r.text, size, x, y, Some(e));
+            let bb = d.text(set.font, &r.text, size, x, y, Some(e));
             frame(d, bb, 0.5, e);
         }
     }
@@ -1849,7 +1884,7 @@ pub fn system_frame(s: &Score, v: &View, sys: &Sys, sp: f32, first: bool, out: &
     }
     // Names.
     let mode = if first { v.setup.names_first } else { v.setup.names_next };
-    let nf = text_font(&s.style.text_font, false, false);
+    let nf = s.style.plain_set(Kind::Names);
     if mode != Names::None {
         let mut done: Vec<Id> = vec![];
         for &r in &main {
@@ -1861,21 +1896,22 @@ pub fn system_frame(s: &Score, v: &View, sys: &Sys, sp: f32, first: bool, out: &
             let of: Vec<usize> = main.iter().copied().filter(|&q| is(q).player == id).collect();
             let p = s.instr_at(st[r].ix, sys.b0);
             let t = pretty(if mode == Names::Full { &p.name } else { &p.abbr });
-            let size = 2.3 * sp;
+            let size = nf.size * sp;
             let (a, b) = (&st[of[0]], &st[*of.last().unwrap()]);
             let y = (a.y + b.y + b.height()) / 2.0 + size * 0.3;
-            let x = sys.x0 - 2.2 * sp - text_width(nf, &t, size);
+            let x = sys.x0 - 2.2 * sp - text_width(nf.font, &t, size);
             let by = moved(&s.meta.moved, &format!("name{}", is(r).id));
-            out.push(Item::new(Shape::Text { font: nf, s: t, size, x: x + by[0] * sp, y: y + by[1] * sp }, Some(Elem::Name { staff: st[r].ix })));
+            out.push(Item::new(Shape::Text { font: nf.font, s: t, size, x: x + by[0] * sp, y: y + by[1] * sp }, Some(Elem::Name { staff: st[r].ix })));
         }
     }
     if s.style.bar_numbers && sys.b0 > 0 && !st.is_empty() {
         let t = bar_number(s, sys.b0);
-        let f = text_font(&s.style.text_font, false, true);
+        let set = s.style.plain_set(Kind::Numbers);
+        let (f, size) = (set.font, set.size * sp);
         // A rehearsal mark takes the corner; the number moves out to its left.
-        let x = sys.x0 - if s.bars[sys.b0].rehearsal.is_some() { text_width(f, &t, 1.9 * sp) + 0.8 * sp } else { 0.0 };
+        let x = sys.x0 - if s.bars[sys.b0].rehearsal.is_some() { text_width(f, &t, size) + 0.8 * sp } else { 0.0 };
         let by = moved(&s.bars[sys.b0].moved, "number");
-        out.push(Item::new(Shape::Text { font: f, s: t, size: 1.9 * sp, x: x + by[0] * sp, y: st[main.first().copied().unwrap_or(0)].y + (by[1] - 1.9) * sp }, Some(Elem::Number { bar: sys.b0 })));
+        out.push(Item::new(Shape::Text { font: f, s: t, size, x: x + by[0] * sp, y: st[main.first().copied().unwrap_or(0)].y + (by[1] - 1.9) * sp }, Some(Elem::Number { bar: sys.b0 })));
     }
 }
 /// Printed bar number; a pickup bar is not counted.
@@ -1884,20 +1920,16 @@ pub fn bar_number(s: &Score, b: usize) -> String {
     (b + !pickup as usize).to_string()
 }
 
-const PT: f32 = 0.3528;
-pub fn title_height(s: &Score, v: &View) -> f32 {
+/// Heights of the title, the subtitle and the line with the names.
+fn title_rows(s: &Score) -> [f32; 3] {
     let t = s.style.title_pt * PT;
     let m = &s.meta;
-    let mut h = 0.0;
-    if !m.title.is_empty() {
-        h += t * 1.25;
-    }
-    if !m.subtitle.is_empty() {
-        h += t * 0.75;
-    }
-    if !m.composer.is_empty() || !m.lyricist.is_empty() {
-        h += t * 0.75;
-    }
+    let k = |k: Kind, text: &str| if text.is_empty() { 0.0 } else { s.style.plain_set(k).k };
+    [t * 1.25 * k(Kind::Title, &m.title), t * 0.75 * k(Kind::Subtitle, &m.subtitle), t * 0.75 * k(Kind::Composer, &m.composer).max(k(Kind::Lyricist, &m.lyricist))]
+}
+pub fn title_height(s: &Score, v: &View) -> f32 {
+    let t = s.style.title_pt * PT;
+    let mut h = title_rows(s).iter().sum();
     if h == 0.0 && !v.part.is_empty() {
         h = t * 0.6;
     }
@@ -1909,9 +1941,9 @@ pub fn page_furniture(s: &Score, v: &View, pg: &mut Page, n: usize) {
     let su = &v.setup;
     let (l, r) = (su.margins[3], pg.w - su.margins[1]);
     let mid = (l + r) / 2.0;
-    let fam = &s.style.text_font;
-    let t = s.style.title_pt * PT;
-    let (reg, bold, ital) = (text_font(fam, false, false), text_font(fam, true, false), text_font(fam, false, true));
+    let [h0, h1, h2] = title_rows(s);
+    let set = |k| s.style.plain_set(k);
+    let pages = set(Kind::Pages);
     let sp = su.staff_mm / 4.0;
     let mut put = |f: Font, s: &str, size: f32, ax: f32, x: f32, y: f32, e: Option<Elem>| {
         if !s.is_empty() {
@@ -1922,24 +1954,27 @@ pub fn page_furniture(s: &Score, v: &View, pg: &mut Page, n: usize) {
     };
     if n == 0 {
         let mut y = su.margins[0];
-        put(reg, &pretty(&v.part), 3.9, 0.0, l, y + 2.0, None);
+        put(pages.font, &pretty(&v.part), 3.9 * pages.k, 0.0, l, y + 2.0, None);
         if !m.title.is_empty() {
-            put(bold, &m.title, t, 0.5, mid, y + t * 0.85, Some(Elem::Meta(0)));
-            y += t * 1.25;
+            put(set(Kind::Title).font, &m.title, set(Kind::Title).size, 0.5, mid, y + h0 * 0.68, Some(Elem::Meta(0)));
+            y += h0;
         }
         if !m.subtitle.is_empty() {
-            put(ital, &m.subtitle, t * 0.55, 0.5, mid, y + t * 0.4, Some(Elem::Meta(1)));
-            y += t * 0.75;
+            put(set(Kind::Subtitle).font, &m.subtitle, set(Kind::Subtitle).size, 0.5, mid, y + h1 * 0.4 / 0.75, Some(Elem::Meta(1)));
+            y += h1;
         }
-        put(reg, &m.lyricist, t * 0.48, 0.0, l, y + t * 0.5, Some(Elem::Meta(3)));
-        put(bold, &m.composer, t * 0.48, 1.0, r, y + t * 0.5, Some(Elem::Meta(2)));
-        put(reg, &m.copyright, 2.8, 0.5, mid, pg.h - su.margins[2] + 1.0, Some(Elem::Meta(4)));
+        y += h2 * 0.5 / 0.75;
+        put(set(Kind::Lyricist).font, &m.lyricist, set(Kind::Lyricist).size, 0.0, l, y, Some(Elem::Meta(3)));
+        put(set(Kind::Composer).font, &m.composer, set(Kind::Composer).size, 1.0, r, y, Some(Elem::Meta(2)));
+        put(set(Kind::Copyright).font, &m.copyright, set(Kind::Copyright).size, 0.5, mid, pg.h - su.margins[2] + 1.0, Some(Elem::Meta(4)));
     } else {
         let num = (n + 1).to_string();
         // Outer corners, as in a bound copy.
         let even = (n + 1) % 2 == 0;
-        put(reg, &num, 3.6, if even { 0.0 } else { 1.0 }, if even { l } else { r }, su.margins[0] - 3.0, None);
+        put(pages.font, &num, pages.size, if even { 0.0 } else { 1.0 }, if even { l } else { r }, su.margins[0] - 3.0, None);
         let head = if v.part.is_empty() { m.title.clone() } else { format!("{} – {}", m.title, pretty(&v.part)) };
-        put(ital, &head, 3.0, 0.5, mid, su.margins[0] - 3.0, None);
+        // The heading is in italics unless something else was chosen.
+        let italic = s.style.fonts.get(Kind::Pages.about().key).and_then(|l| l.italic).unwrap_or(true);
+        put(s.style.set(Kind::Pages, &Look { italic: Some(italic), ..Default::default() }).font, &head, 3.0 * pages.k, 0.5, mid, su.margins[0] - 3.0, None);
     }
 }

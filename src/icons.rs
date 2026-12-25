@@ -98,6 +98,7 @@ const MUSIC: &[(char, &str)] = &[
     ('\u{E635}', include_str!("../assets/icons/bravura/arpeggiatoDown.svg")),
     ('\u{E63C}', include_str!("../assets/icons/bravura/arpeggiato.svg")),
     ('\u{E650}', include_str!("../assets/icons/musicglyphs/keyboardPedalPed.svg")),
+    ('\u{EA5B}', include_str!("../assets/icons/bravura/figbass65.svg")),
     ('\u{E856}', include_str!("../assets/icons/musicglyphs/fretboard6String.svg")),
     ('\u{E937}', include_str!("../assets/icons/bravura/mensuralNoteheadLongaWhite.svg")),
     ('♫', include_str!("../assets/icons/musicglyphs/beamed8thPair.svg")),

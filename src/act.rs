@@ -642,7 +642,6 @@ impl App {
         }
         // Tie, writing the second note if the space after the first is free.
         self.edit("Tie", |s| {
-            let mut end: Option<(usize, Tick)> = None;
             for x in &t {
                 let Some((tick, e)) = s.find_event(x.0, x.1, x.2, x.3).map(|e| (e.0, e.1.clone())) else { continue };
                 if e.is_rest() {
@@ -662,16 +661,12 @@ impl App {
                 }
                 if on && free {
                     let next = Event { id: new_id(), lyrics: vec![], grace: vec![], art: 0, tup: None, ..e.clone() };
-                    let r = s.put(x.0, b, tk, x.2, next).0;
-                    end = Some(r);
+                    s.put(x.0, b, tk, x.2, next);
                 }
                 if let Some(e) = s.event_mut(x.0, x.1, x.2, x.3) {
                     e.notes.iter_mut().for_each(|n| n.tie = on);
                 }
                 s.fix_ties(x.0);
-            }
-            if end.map_or(false, |e| e.0 >= s.bars.len()) {
-                s.insert_bars(s.bars.len(), 1);
             }
         });
     }
@@ -1183,7 +1178,7 @@ impl App {
     pub fn add_mark(&mut self, kind: MarkKind) {
         let Some((st, bar, tick)) = self.need_anchor() else { return };
         let id = new_id();
-        self.edit("Add mark", |s| put_mark(s, st, bar, Mark { id, tick, kind, dx: 0.0, dy: 0.0 }));
+        self.edit("Add mark", |s| put_mark(s, st, bar, Mark { id, tick, kind, dx: 0.0, dy: 0.0, look: Default::default() }));
         if self.caret.is_none() && self.targets().is_empty() && !matches!(self.sel, Sel::Range(_)) {
             self.select(Sel::Items(vec![Elem::Mark { staff: st, bar, id }]));
         }
@@ -1424,6 +1419,7 @@ impl App {
                 MarkKind::Dynamic(t) => ty(Words::Dynamic, staff, bar, m.tick, t.clone()),
                 MarkKind::Text(t, st) => ty(Words::Text(*st), staff, bar, m.tick, t.clone()),
                 MarkKind::Chord(t) => ty(Words::Chord, staff, bar, m.tick, t.clone()),
+                MarkKind::Figures(t) => ty(Words::Figures, staff, bar, m.tick, t.clone()),
                 MarkKind::Frets(f) => ty(Words::Diagram, staff, bar, m.tick, f.iter().map(|x| if *x < 0 { "x".into() } else { x.to_string() }).collect::<Vec<_>>().join(" ")),
             }),
             Elem::Tempo { bar, id } => s.bars[bar].tempos.iter().find(|t| t.id == id).and_then(|t| ty(Words::Tempo, top, bar, t.tick, tempo_text(t))),
@@ -1461,6 +1457,7 @@ impl App {
                     let v = &mut s.bar_mut(bar).tempos;
                     if let Some(old) = id.and_then(|id| v.iter().find(|x| x.id == id)) {
                         (new.id, new.dx, new.dy, new.capsule) = (old.id, old.dx, old.dy, old.capsule && !new.text.is_empty());
+                        new.look = old.look.clone();
                     }
                     v.retain(|x| Some(x.id) != id && x.tick != new.tick);
                     v.push(new);
@@ -1471,9 +1468,15 @@ impl App {
                 let old = self.s().bars[t.bar].rehearsal.clone().unwrap_or_default();
                 self.edit("Rehearsal mark", |s| s.bar_mut(t.bar).rehearsal = (!text.is_empty()).then(|| Rehearsal { text, ..old }));
             }
-            Words::Dynamic | Words::Text(_) | Words::Chord | Words::Poly | Words::Diagram => {
+            Words::Dynamic | Words::Text(_) | Words::Chord | Words::Poly | Words::Diagram | Words::Figures => {
+                let typed = !text.is_empty();
+                let text = if t.what == Words::Figures { crate::figbass::tidy(&text) } else { text };
+                if typed && text.is_empty() {
+                    return self.warn("Type figures such as 6, 642, b7 or 4-3.");
+                }
                 let kind = match t.what {
                     Words::Dynamic => MarkKind::Dynamic(text.clone()),
+                    Words::Figures => MarkKind::Figures(text.clone()),
                     Words::Text(TextStyle::Capsule) => MarkKind::Text(text.to_uppercase(), TextStyle::Capsule),
                     Words::Text(st) => MarkKind::Text(text.clone(), st),
                     Words::Poly => MarkKind::Chord(tidy_chord(&crate::jazz::stack(&text))),
@@ -1496,14 +1499,18 @@ impl App {
                             m.kind = kind;
                         }
                     }),
-                    _ if !text.is_empty() => self.edit("Add text", |s| put_mark(s, t.staff, t.bar, Mark { id: new_id(), tick: t.tick, kind, dx: 0.0, dy: 0.0 })),
+                    _ if !text.is_empty() => self.edit("Add text", |s| put_mark(s, t.staff, t.bar, Mark { id: new_id(), tick: t.tick, kind, dx: 0.0, dy: 0.0, look: Default::default() })),
                     _ => {}
                 }
-                if t.what == Words::Chord && next == Some(' ') {
-                    // Chord names walk along the beats.
+                if matches!(t.what, Words::Chord | Words::Figures) && next == Some(' ') {
+                    // Chord names walk along the beats. Figures also stop at notes between them.
                     let s = self.s();
                     let beat = s.time_at(t.bar).beat();
                     let mut p = (t.bar, (t.tick / beat + 1) * beat);
+                    if t.what == Words::Figures {
+                        let note = self.events(t.staff, t.bar, 0).iter().map(|e| e.0).find(|x| *x > t.tick);
+                        p.1 = note.map_or(p.1, |n| n.min(p.1));
+                    }
                     if p.1 >= s.bar_len(t.bar) {
                         p = (t.bar + 1, 0);
                     }
@@ -1519,7 +1526,7 @@ impl App {
         let Some(x) = self.targets().first().copied() else { return };
         let old = self.s().find_event(x.0, x.1, x.2, x.3).and_then(|e| e.1.lyrics.iter().find(|l| l.verse == v).cloned());
         let hyphen = next == Some('-') || (next.is_none() && old.as_ref().map_or(false, |o| o.hyphen));
-        let new = (!text.is_empty()).then(|| Lyric { text, hyphen, verse: v });
+        let new = (!text.is_empty()).then(|| Lyric { text, hyphen, verse: v, look: old.as_ref().map(|o| o.look.clone()).unwrap_or_default() });
         if new != old {
             self.edit("Lyrics", |s| {
                 if let Some(e) = s.event_mut(x.0, x.1, x.2, x.3) {
@@ -1751,7 +1758,7 @@ pub fn tempo_text(t: &Tempo) -> String {
 }
 /// "Allegro q = 132", "q. = 60", "Adagio".
 pub fn parse_tempo(t: &str, now: f32) -> Tempo {
-    let mut out = Tempo { id: new_id(), tick: 0, text: t.trim().into(), bpm: now, beat: Dur::new(2, 0), show_bpm: false, capsule: false, dx: 0.0, dy: 0.0 };
+    let mut out = Tempo { id: new_id(), tick: 0, text: t.trim().into(), bpm: now, beat: Dur::new(2, 0), show_bpm: false, capsule: false, dx: 0.0, dy: 0.0, look: Default::default() };
     if let Some((a, b)) = t.rsplit_once('=') {
         if let Ok(n) = b.trim().trim_end_matches(')').parse::<f32>() {
             let a = a.trim_end();

@@ -62,8 +62,15 @@ and `right` ends stand in from the margins.
 
 A tempo with `capsule` shows its text as a jazz style, under a rounded bracket.
 
+**Fonts.** `style.text_font` is the family for all text. `style.fonts` holds looks for whole kinds of text by name
+(`title`, `subtitle`, `composer`, `lyricist`, `copyright`, `pages`, `names`, `lyrics`, `chords`, `tempo`, `gradual`,
+`rehearsal`, `capsule`, `technique`, `expression`, `plain`, `boxed`, `changes`, `jumps`, `endings`, `octaves`, `guitar`,
+`numbers`). A mark, tempo, rehearsal mark or lyric can have a `look` of its own. A look has any of `family`,
+`size` (times the usual size), `bold` and `italic`; what is missing follows the kind, then the house style.
+
 **Mark kinds:** `Dynamic`, `Text` (with style; `Capsule` = under a rounded bracket),
-`Chord` (`C/G` = C with G in the bass, `F|C` = the polychord F over C), `Frets` (lowest string first, −1 = not played).
+`Chord` (`C/G` = C with G in the bass, `F|C` = the polychord F over C), `Frets` (lowest string first, −1 = not played), `Figures` (figured bass, lines from top to bottom with `/` between;
+`b`, `#`, `n`, `x` accidentals, `\` after a number = raised with a stroke, `-` = a line to the next number).
 
 ## Safety
 

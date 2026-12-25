@@ -316,6 +316,20 @@ pub mod art {
     ];
 }
 
+/// A chosen look of words. What isn't set follows their kind, then the house style.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub struct Look {
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub family: Option<String>,
+    /// Times the usual size.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub size: Option<f32>,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub bold: Option<bool>,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub italic: Option<bool>,
+}
+
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Lyric {
     pub text: String,
@@ -324,6 +338,8 @@ pub struct Lyric {
     pub hyphen: bool,
     #[serde(default, skip_serializing_if = "is_def")]
     pub verse: u8,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub look: Look,
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -471,6 +487,8 @@ pub enum MarkKind {
     Chord(String),
     /// Chord diagram: fret per string from the lowest string, -1 = not played.
     Frets(Vec<i8>),
+    /// Figured bass, one line of figures after the other: "6/4/2". See `figbass.rs`.
+    Figures(String),
 }
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Mark {
@@ -481,6 +499,8 @@ pub struct Mark {
     pub dx: f32,
     #[serde(default, skip_serializing_if = "is_def")]
     pub dy: f32,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub look: Look,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
@@ -626,6 +646,8 @@ pub struct Tempo {
     pub dx: f32,
     #[serde(default, skip_serializing_if = "is_def")]
     pub dy: f32,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub look: Look,
 }
 impl Tempo {
     pub fn quarter_bpm(&self) -> f64 {
@@ -640,6 +662,8 @@ pub struct Rehearsal {
     pub dx: f32,
     #[serde(default, skip_serializing_if = "is_def")]
     pub dy: f32,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub look: Look,
 }
 
 /// What every staff shares in one bar.
@@ -909,6 +933,9 @@ impl Default for PageSetup {
 #[serde(default)]
 pub struct Style {
     pub text_font: String,
+    /// Looks chosen for whole kinds of text, by the names in `texts.rs`.
+    #[serde(skip_serializing_if = "is_def")]
+    pub fonts: BTreeMap<String, Look>,
     pub spacing: f32,
     pub acc_gap: f32,
     pub acc_note_gap: f32,
@@ -931,6 +958,7 @@ impl Default for Style {
     fn default() -> Self {
         Style {
             text_font: "PT Serif".into(),
+            fonts: BTreeMap::new(),
             spacing: 1.0,
             acc_gap: 0.13,
             acc_note_gap: 0.28,

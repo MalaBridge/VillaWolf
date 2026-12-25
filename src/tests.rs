@@ -50,7 +50,7 @@ pub fn busy() -> Score {
     let e = &mut s.cell_mut(v, 1).voices[0][0];
     e.grace = vec![Grace { notes: vec![Note::new(Pitch::new(3, 1, 4))], dur: Dur::new(3, 0), slash: true }];
     e.finger = "3".into();
-    e.lyrics.push(Lyric { text: "Lu".into(), hyphen: true, verse: 1 });
+    e.lyrics.push(Lyric { text: "Lu".into(), hyphen: true, verse: 1, look: Default::default() });
     s.cell_mut(v, 1).voices[0][2].trem = 3;
     s.cell_mut(v, 4).voices[0].iter_mut().filter(|e| !e.is_rest()).for_each(|e| {
         (e.trem, e.arpeggio, e.arp_dir) = (6, true, -1);
@@ -66,8 +66,8 @@ pub fn busy() -> Score {
     s.bar_mut(0).jumps.push(Jump::Segno);
     s.bar_mut(13).jumps.push(Jump::DalSegnoFine);
     s.bar_mut(6).jumps.push(Jump::Fine);
-    s.cell_mut(v, 3).marks.push(Mark { id: new_id(), tick: 0, kind: MarkKind::Frets(vec![-1, 0, 2, 2, 1, 0]), dx: 0.0, dy: 0.0 });
-    s.cell_mut(v, 3).marks.push(Mark { id: new_id(), tick: 0, kind: MarkKind::Text("Café & <co>".into(), TextStyle::Boxed), dx: 1.0, dy: -0.5 });
+    s.cell_mut(v, 3).marks.push(Mark { id: new_id(), tick: 0, kind: MarkKind::Frets(vec![-1, 0, 2, 2, 1, 0]), dx: 0.0, dy: 0.0, look: Default::default() });
+    s.cell_mut(v, 3).marks.push(Mark { id: new_id(), tick: 0, kind: MarkKind::Text("Café & <co>".into(), TextStyle::Boxed), dx: 1.0, dy: -0.5, look: Default::default() });
     for (i, (k, _)) in SpanKind::ALL.iter().enumerate() {
         let st = s.staves[if i % 2 == 0 { v } else { 0 }].id;
         s.spans.push(Span { id: new_id(), kind: *k, staff: st, b0: 4 + i % 8, t0: 0, b1: 5 + i % 8, t1: 0, voice: 0, text: if *k == SpanKind::Volta { "1.".into() } else { String::new() }, side: 0, dx: 0.0, dy: 0.0, bend: Bend::default() });
@@ -206,8 +206,8 @@ fn chord_names_keep_clear_of_boxed_text() {
     let (c, t) = (new_id(), new_id());
     a.edit("marks", |s| {
         let m = &mut s.cell_mut(0, 1).marks;
-        m.push(Mark { id: c, tick: 0, kind: MarkKind::Chord("Dm7".into()), dx: 0.0, dy: 0.0 });
-        m.push(Mark { id: t, tick: 2 * Q, kind: MarkKind::Text("Verse".into(), TextStyle::Boxed), dx: 0.0, dy: 0.0 });
+        m.push(Mark { id: c, tick: 0, kind: MarkKind::Chord("Dm7".into()), dx: 0.0, dy: 0.0, look: Default::default() });
+        m.push(Mark { id: t, tick: 2 * Q, kind: MarkKind::Text("Verse".into(), TextStyle::Boxed), dx: 0.0, dy: 0.0, look: Default::default() });
     });
     let at = |a: &mut App, id: Id| {
         a.ensure_layout();
