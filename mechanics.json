@@ -10,7 +10,7 @@
 {"name": "Left margin", "group": "Page", "value": 15, "unit": "mm", "estimated": true},
 {"name": "Clear room between neighbouring staves' symbols", "group": "Page", "value": 1.0, "unit": "staff spaces", "estimated": true},
 {"name": "Largest stretch between staves when filling a page", "group": "Page", "value": 6.0, "unit": "staff spaces", "estimated": true},
-{"name": "Last line spreads to the margin when filled to", "group": "Page", "value": 0.72, "unit": "of the line", "estimated": true},
+{"name": "Last line spreads to the margin when filled to", "group": "Page", "value": 0.5, "unit": "of the line", "source": "Sibelius Auto Breaks window"},
 {"name": "Title size", "group": "Page", "value": 22, "unit": "pt", "estimated": true},
 {"name": "Gap between accidentals", "group": "Notes and lines", "value": 0.13, "unit": "staff spaces", "source": "reference/picture-12.png"},
 {"name": "Gap between accidental and note", "group": "Notes and lines", "value": 0.28, "unit": "staff spaces", "source": "reference/picture-12.png"},

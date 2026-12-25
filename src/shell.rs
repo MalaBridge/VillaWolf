@@ -76,7 +76,7 @@ const ON_BARS: Groups = &[
     ("Passage", &["edit.copy", "edit.paste", "edit.repeat", "edit.delete", "pitch.transpose", "play.loop"]),
     ("Bars", &["bars.insert", "bars.delete", "bar.time", "bar.key"]),
     ("Barlines", &["line.0", "line.1", "line.2", "rep.start", "rep.end", "rep.simile", "volta.1", "volta.2"]),
-    ("Layout", &["page.system", "page.page", "page.wider", "page.narrower"]),
+    ("Layout", &["page.makesystem", "page.makepage", "page.four", "page.system", "page.page", "page.wider", "page.narrower"]),
     ("Arrange", &["arr.explode", "arr.reduce", "arr.double", "arr.halve", "arr.retro", "arr.invert"]),
     ("More staves", &["players.ossia", "players.change"]),
 ];
@@ -91,10 +91,21 @@ const ON_CARET: Groups = &[
     ("Done", &["write.toggle"]),
 ];
 
+/// The spelling of a pressed key. Shift, Alt and AltGr turn a digit into another sign, a
+/// different one in every country, so digits go by their place on the keyboard.
+fn key_name(key: Key, physical: Option<Key>, m: Modifiers) -> String {
+    let row = physical.filter(|k| (m.shift || m.alt) && k.name().len() == 1 && k.name().parse::<u8>().is_ok());
+    commands::spell(m, row.unwrap_or(key))
+}
+/// Cut, copy and paste arrive under their own names, whatever else was held down.
+fn clip_name(m: Modifiers, key: Key) -> String {
+    commands::spell(if m.ctrl || m.command { m } else { Modifiers::CTRL }, key)
+}
+
 const TOUR: [(&str, &str); 5] = [
     ("This is a real score", "“Night March” is yours to take apart. Click any note, then try the up and down keys. Undo is Ctrl+Z."),
     ("Write something", "Press N. Pick a value on the number pad, 4 for a quarter note, then type letters: C D E F. Escape stops."),
-    ("Find any command", "Ctrl+Space opens the command search. Type what you want in plain words, such as “triplet” or “pdf”."),
+    ("Find any command", "The comma key opens the command search. Type what you want in plain words, such as “triplet” or “pdf”."),
     ("Listen", "Space plays from where you are. The Sound workspace has the mixer, loop and metronome."),
     ("Start your own", "File, New score has starting points from piano to orchestra. Help is on F1. That's all you need."),
 ];
@@ -169,16 +180,16 @@ impl Shell {
             self.keymap = commands::keymap(&self.app.prefs);
             self.keymap_for = Some(self.app.prefs.keys.clone());
         }
-        let events = ctx.input(|i| i.events.clone());
+        let (events, held) = ctx.input(|i| (i.events.clone(), i.modifiers));
         if self.form.catching.is_some() && self.app.dialog.is_some() {
             for e in &events {
                 match e {
                     // Stand-ins for number-pad keys can't be shortcuts.
                     Event::Key { key: Key::F25 | Key::F31, .. } => continue,
-                    Event::Key { key, pressed: true, modifiers, .. } => dialogs::caught(&mut self.app, &mut self.form, (*key != Key::Escape).then(|| commands::spell(*modifiers, *key))),
-                    Event::Copy => dialogs::caught(&mut self.app, &mut self.form, Some("Ctrl+C".into())),
-                    Event::Cut => dialogs::caught(&mut self.app, &mut self.form, Some("Ctrl+X".into())),
-                    Event::Paste(_) => dialogs::caught(&mut self.app, &mut self.form, Some("Ctrl+V".into())),
+                    Event::Key { key, physical_key, pressed: true, modifiers, .. } => dialogs::caught(&mut self.app, &mut self.form, (*key != Key::Escape).then(|| key_name(*key, *physical_key, *modifiers))),
+                    Event::Copy => dialogs::caught(&mut self.app, &mut self.form, Some(clip_name(held, Key::C))),
+                    Event::Cut => dialogs::caught(&mut self.app, &mut self.form, Some(clip_name(held, Key::X))),
+                    Event::Paste(_) => dialogs::caught(&mut self.app, &mut self.form, Some(clip_name(held, Key::V))),
                     _ => continue,
                 }
                 break;
@@ -206,9 +217,6 @@ impl Shell {
                         done = true;
                         continue;
                     }
-                    // Shift, or Ctrl and Alt together, turn a digit into another sign, a different one in every country.
-                    let row = physical_key.filter(|k| (modifiers.shift_only() || modifiers.ctrl && modifiers.alt) && k.name().len() == 1 && k.name().parse::<u8>().is_ok());
-                    let key = &row.unwrap_or(*key);
                     // Digits are frets while the caret stands on tablature.
                     let tab = self.app.caret.map_or(false, |c| self.app.s().staves[c.staff].kind == StaffKind::Tab);
                     let digit = key.name().parse::<u8>().ok().filter(|_| key.name().len() == 1);
@@ -216,13 +224,6 @@ impl Shell {
                         self.app.fret(d);
                         done = true;
                         continue;
-                    }
-                    if let (Some(d), true) = (digit, modifiers.alt && !modifiers.ctrl) {
-                        if d >= 1 && d as usize <= TABS.len() {
-                            self.app.tab = d as usize - 1;
-                            done = true;
-                            continue;
-                        }
                     }
                     if *key == Key::Tab {
                         continue;
@@ -238,11 +239,11 @@ impl Shell {
                             continue;
                         }
                     }
-                    commands::spell(*modifiers, *key)
+                    key_name(*key, *physical_key, *modifiers)
                 }
-                Event::Copy => "Ctrl+C".into(),
-                Event::Cut => "Ctrl+X".into(),
-                Event::Paste(_) => if ctx.input(|i| i.modifiers.shift) { "Ctrl+Shift+V" } else { "Ctrl+V" }.into(),
+                Event::Copy => clip_name(held, Key::C),
+                Event::Cut => clip_name(held, Key::X),
+                Event::Paste(_) => clip_name(held, Key::V),
                 _ => continue,
             };
             if let Some(id) = self.keymap.get(&name).copied() {
@@ -275,7 +276,7 @@ impl Shell {
                 ui.add_space(6.0);
                 ui.menu_button(RichText::new("File").font(bold(15.0)), |ui| {
                     ui.set_min_width(230.0);
-                    for id in ["file.new", "file.open", "file.sample", "file.save", "file.saveas", "file.export", "file.backups", "app.prefs", "file.close", "file.quit"] {
+                    for id in ["file.new", "file.open", "file.sample", "file.save", "file.saveas", "file.export", "file.backups", "app.prefs", "app.keys", "file.close", "file.quit"] {
                         let c = commands::get(id).unwrap();
                         let key = commands::keys_of(&self.app.prefs, c).into_iter().next().unwrap_or_default();
                         if ui.add_enabled(self.app.can(id), Button::new(c.name).shortcut_text(key).frame(false)).clicked() {
@@ -334,7 +335,8 @@ impl Shell {
                         self.app.tab = i;
                     }
                     if !extra {
-                        resp.on_hover_text(format!("{n}   [Alt+{}]", i + 1));
+                        let c = commands::get(&format!("tab.{}", i + 1)).unwrap();
+                        resp.on_hover_text(format!("{n}   [{}]", commands::keys_of(&self.app.prefs, c).join(" or ")));
                     }
                 }
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
@@ -352,7 +354,8 @@ impl Shell {
                         let p = ui.painter_at(r);
                         p.text(pos2(r.left() + 28.0, r.center().y), Align2::LEFT_CENTER, "Find a command", narrow(14.0), t.dim);
                         if w > 182.0 {
-                            p.text(pos2(r.right() - 7.0, r.center().y), Align2::RIGHT_CENTER, "Ctrl Space", mono(10.0), t.dim);
+                            let key = commands::keys_of(&self.app.prefs, commands::get("app.palette").unwrap()).into_iter().next().unwrap_or_default();
+                            p.text(pos2(r.right() - 7.0, r.center().y), Align2::RIGHT_CENTER, key, mono(12.0), t.dim);
                         }
                         if resp.clicked() {
                             self.run(ctx, "app.palette");

@@ -5,7 +5,7 @@ use crate::app::*;
 use crate::commands::beam_mode;
 use crate::draw::Elem;
 use crate::edit::*;
-use crate::engrave::analyse;
+use crate::engrave::{analyse, grouped};
 use crate::model::*;
 use crate::sound::Msg;
 use std::collections::BTreeMap;
@@ -185,6 +185,8 @@ impl App {
         }
         self.pen.tie = None;
         self.pen.acc = None;
+        // A dot counts for one note, like an accidental.
+        self.pen.dur.dots = 0;
         self.pen.more.acc = AccMode::Auto;
         self.reveal = true;
     }
@@ -323,10 +325,13 @@ impl App {
     pub fn fret(&mut self, digit: u8) {
         let Some(c) = self.caret else { return };
         let mut f = digit;
+        let mut dots = self.pen.dur.dots;
         if let Some((t, last)) = self.fret_typed {
             // Two digits in quick succession make one fret.
             if t.elapsed().as_millis() < 900 && last > 0 && last * 10 + digit <= 24 {
                 f = last * 10 + digit;
+                // The first digit used up the dot; the whole number gets it back.
+                dots = self.events(c.staff, c.bar, self.pen.voice).iter().find(|e| e.0 == c.tick).map_or(dots, |e| e.1.dur.dots);
                 self.never_mind();
                 self.caret = Some(c);
             }
@@ -337,7 +342,10 @@ impl App {
         let p = Pitch::from_midi((*open + f) as i32, self.s().key_at(c.bar));
         let note = Note { string: Some(c.string), ..Note::new(p) };
         let have = self.events(c.staff, c.bar, self.pen.voice).into_iter().find(|e| e.0 == c.tick && !e.1.is_rest());
-        let Some((_, e)) = have else { return self.write_notes(vec![note], false) };
+        let Some((_, e)) = have else {
+            self.pen.dur.dots = dots;
+            return self.write_notes(vec![note], false);
+        };
         // Other strings already sounding here stay in the chord.
         self.hear(c.staff, c.bar, std::slice::from_ref(&note));
         let v = self.pen.voice;
@@ -813,6 +821,49 @@ impl App {
             _ => {}
         }
     }
+    /// Enter: what it means depends on what is selected.
+    pub fn enter(&mut self) {
+        if let Some(c) = self.caret {
+            // The note just written gets its other name.
+            let Some(p) = self.prev_event() else { return };
+            let el = self.s().find_event(p.0, p.1, p.2, p.3).map(|e| self.elem_at(p.0, p.1, p.2, e.1));
+            let was = std::mem::replace(&mut self.sel, Sel::Items(el.into_iter().collect()));
+            self.caret = None;
+            self.note_opt("respell");
+            self.caret = Some(c);
+            self.sel = was;
+            self.last_pitch = self.near_pitch(c.staff, c.bar, c.tick);
+            return;
+        }
+        match &self.sel {
+            Sel::Items(v) => match v.first().copied() {
+                Some(Elem::Note { .. }) => self.note_opt("respell"),
+                Some(Elem::Barline { .. } | Elem::BarRest { .. } | Elem::Rest { .. }) => self.toggle_break(Break::System),
+                Some(e) if v.len() == 1 => self.retype(e),
+                _ => {}
+            },
+            Sel::Range(_) => self.toggle_break(Break::System),
+            Sel::None => {}
+        }
+    }
+    /// Voices 1 and 2 change places in the selected bars, in every selected staff.
+    pub fn swap_voices(&mut self) {
+        let (Some((a, b)), Some(r)) = (self.bar_range(), self.as_range()) else { return self.warn("Select the bars whose voices should change places.") };
+        self.edit("Swap voices 1 and 2", |s| {
+            // Linked staves share their music: once is enough.
+            let staves: std::collections::BTreeSet<usize> = (r.s0..=r.s1).map(|i| s.source(i)).collect();
+            for st in staves {
+                for i in a..=b {
+                    s.cell_mut(st, i).voices.swap(0, 1);
+                }
+                s.fix_ties(st);
+            }
+        });
+        if !matches!(self.sel, Sel::Range(_)) {
+            let end = (b, self.s().bar_len(b));
+            self.select(Sel::Range(Range { s0: r.s0, s1: r.s1, a: (a, 0), b: end }));
+        }
+    }
     pub fn tremolo(&mut self, n: u8) {
         if self.caret.is_some() {
             self.pen.more.trem = if self.pen.more.trem == n { 0 } else { n };
@@ -1198,6 +1249,23 @@ impl App {
         let Some(b) = bar else { return self.warn("Select a bar or a barline first.") };
         self.edit(label, |s| f(s.bar_mut(b)));
     }
+    /// Repeat barlines. A selected passage gets one at each end, or loses both when it has them.
+    pub fn repeat_line(&mut self, last: bool) {
+        let around = self.bar_range().filter(|r| self.caret.is_none() && (matches!(self.sel, Sel::Range(_)) || r.0 < r.1));
+        let Some((a, b)) = around else {
+            return if last {
+                self.bar_edit("End repeat", true, |b| b.repeat_end = if b.repeat_end > 0 { 0 } else { 2 })
+            } else {
+                self.bar_edit("Start repeat", false, |b| b.repeat_start = !b.repeat_start)
+            };
+        };
+        let both = self.s().bars[a].repeat_start && self.s().bars[b].repeat_end > 0;
+        self.edit(if both { "Remove repeat" } else { "Repeat the selection" }, |s| {
+            s.bar_mut(a).repeat_start = !both;
+            let z = s.bar_mut(b);
+            z.repeat_end = if both { 0 } else { z.repeat_end.max(2) };
+        });
+    }
     pub fn insert_bars(&mut self, n: usize, end: bool) {
         let len = self.s().bars.len();
         let at = if end { len } else { self.bar_range().map_or(len, |r| r.0) };
@@ -1217,14 +1285,65 @@ impl App {
         self.say(&format!("Deleted {what} in every staff. Undo brings them back."));
     }
     pub fn toggle_break(&mut self, k: Break) {
-        let Some((_, b)) = self.bar_range() else { return self.warn("Select the bar that should end the line.") };
+        let line = match &self.sel {
+            Sel::Items(v) if self.caret.is_none() => v.iter().find_map(|e| if let Elem::Barline { bar } = e { Some(*bar) } else { None }),
+            _ => None,
+        };
+        let Some(b) = line.or(self.bar_range().map(|r| r.1)) else { return self.warn("Select the bar that should end the line.") };
         self.edit_setup(if k == Break::Page { "Page break" } else { "System break" }, |p| {
+            p.whole.remove(&b);
             if p.breaks.get(&b) == Some(&k) {
                 p.breaks.remove(&b);
             } else {
                 p.breaks.insert(b, k);
             }
         });
+    }
+    /// The selected bars, and only they, become one system or one page.
+    pub fn make_into(&mut self, k: Break) {
+        let Some((a, b)) = self.bar_range() else { return self.warn("Select the bars that belong together first.") };
+        let last = self.s().bars.len() - 1;
+        let page = k == Break::Page;
+        self.edit_setup(if page { "Make into a page" } else { "Make into a system" }, |p| {
+            // Lines chosen earlier stay inside a page.
+            p.breaks.retain(|i, x| *i < a || *i >= b || (page && *x == Break::System));
+            p.whole.retain(|i, x| *i < a || *i > b || (page && *x == Break::System));
+            for i in a.checked_sub(1).into_iter().chain((b < last).then_some(b)) {
+                if page || !p.breaks.contains_key(&i) {
+                    p.breaks.insert(i, k);
+                }
+            }
+            p.whole.insert(b, k);
+        });
+        self.reveal = true;
+        if self.strip {
+            return self.say("Done. You will see it in page view.");
+        }
+        self.ensure_layout();
+        let l = self.layout.clone();
+        let (Some(x), Some(y)) = (l.find(a), l.find(b)) else { return };
+        if x.0 != y.0 || (!page && x.1.b0 != y.1.b0) {
+            self.warn(if page { "These bars don't fit on one page, so they take more. Smaller staves or fewer bars would do it." } else { "These bars don't fit on one line, so they take more. Smaller staves or fewer bars would do it." });
+        }
+    }
+    /// Every line gets four bars, or the nearest number that fits.
+    pub fn group_bars(&mut self, n: usize) {
+        let ends = grouped(self.s(), &self.view(), n);
+        self.edit_setup(&format!("Bars in groups of {n}"), |p| {
+            p.breaks.retain(|_, x| *x == Break::Page);
+            p.whole.retain(|_, x| *x == Break::Page);
+            p.breaks.extend(ends.iter().map(|b| (*b, Break::System)));
+        });
+        self.reveal = true;
+        if self.strip {
+            return self.say("Done. You will see it in page view.");
+        }
+        self.ensure_layout();
+        let br = &self.setup().breaks;
+        let split = self.layout.pages.iter().flat_map(|p| &p.systems).filter(|y| y.b1 < self.s().bars.len() && !br.contains_key(&(y.b1 - 1))).count();
+        if split > 0 {
+            self.say(&format!("Some bars are too wide for {n} on a line, so {split} of the groups went onto two lines or more."));
+        }
     }
     /// Freeze the line breaks that are on the page now.
     pub fn lock_breaks(&mut self) {
@@ -1725,6 +1844,75 @@ mod tests {
         let c = a.caret.unwrap();
         assert_eq!((c.bar, c.tick), (1, 0));
         assert!(a.s().cell(c.staff, 0).voices[0].is_empty());
+    }
+    #[test]
+    fn a_dot_counts_for_one_note() {
+        let mut a = writing();
+        let st = a.caret.unwrap().staff;
+        a.pad(Pad::Decimal);
+        a.run("note.0");
+        assert!(!a.is_on("dur.dot"));
+        a.run("note.1");
+        assert_eq!(a.events(st, 0, 0).iter().take(2).map(|e| e.1.dur).collect::<Vec<_>>(), [Dur::new(2, 1), Dur::new(2, 0)]);
+        // Rests use it up too, and starting on a dotted note doesn't bring one along.
+        a.pad(Pad::Decimal);
+        a.pad(Pad::K0);
+        assert!(!a.is_on("dur.dot"));
+        a.run("edit.escape");
+        let e = first_in(&a, st);
+        a.select(Sel::Items(vec![Elem::Note { staff: st, bar: 0, voice: 0, ev: e.id, n: 0 }]));
+        a.start_input();
+        assert_eq!(a.pen.dur, Dur::new(2, 0));
+    }
+    #[test]
+    fn a_two_digit_fret_keeps_its_dot() {
+        let mut a = App::new(Prefs::default(), true);
+        a.open_score(crate::edit::blank("t", "", &["guitar-tab"], 4, TimeSig::new(4, 4), 0, 100.0), None, true);
+        let st = a.s().staves.iter().position(|s| s.kind == StaffKind::Tab).unwrap();
+        a.select(Sel::Items(vec![Elem::BarRest { staff: st, bar: 0 }]));
+        a.start_input();
+        a.run("dur.2");
+        a.run("dur.dot");
+        a.fret(1);
+        a.fret(2);
+        let e = first_in(&a, st);
+        assert_eq!((e.dur, e.notes.len(), a.pen.dur.dots), (Dur::new(2, 1), 1, 0));
+    }
+    #[test]
+    fn ctrl_and_an_arrow_leave_writing_with_a_selection() {
+        for (id, bar) in [("go.bar.right", 1), ("go.bar.left", 0)] {
+            let mut a = writing();
+            a.run("note.0");
+            a.run("note.1");
+            a.run(id);
+            assert!(a.caret.is_none() && matches!(a.sel, Sel::Items(_)), "{id}");
+            assert_eq!(a.anchor().map(|x| (x.1, x.2)), Some((bar, 0)), "{id}");
+        }
+        for id in ["extend.right", "extend.bar.right", "extend.bar.left"] {
+            let mut a = writing();
+            a.run("note.0");
+            a.run("note.1");
+            a.run(id);
+            assert!(a.caret.is_none() && a.sel != Sel::None, "{id}");
+        }
+    }
+    #[test]
+    fn repeats_go_round_the_selection() {
+        let mut a = writing();
+        a.stop_input();
+        for id in ["rep.start", "rep.end"] {
+            a.select(Sel::Range(Range { s0: 0, s1: 0, a: (2, 0), b: (4, Q) }));
+            let n = a.undo.len();
+            a.run(id);
+            let on = |a: &App| (0..a.s().bars.len()).filter(|&i| a.s().bars[i].repeat_start || a.s().bars[i].repeat_end > 0).collect::<Vec<_>>();
+            assert_eq!((on(&a), a.undo.len()), (vec![2, 4], n + 1));
+            assert!(a.s().bars[2].repeat_start && a.s().bars[4].repeat_end == 2 && a.s().bars[2].repeat_end == 0);
+            a.run(id);
+            assert!(on(&a).is_empty(), "a second press takes both away");
+        }
+        a.select(Sel::Items(vec![Elem::Barline { bar: 5 }]));
+        a.run("rep.end");
+        assert!(a.s().bars[5].repeat_end == 2 && a.s().bars.iter().all(|b| !b.repeat_start), "a single barline stays single");
     }
     #[test]
     fn dots_switch_on_and_off() {

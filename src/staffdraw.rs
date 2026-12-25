@@ -251,6 +251,21 @@ impl<'s> D<'s> {
         }
         p
     }
+    /// The ink a chord symbol would cover: left, top, right, bottom.
+    fn chord_box(&self, t: &str, x: f32, y: f32) -> [f32; 4] {
+        let ts = self.s.style.text_scale;
+        if let Some((over, under)) = t.rsplit_once('|') {
+            let w = chord_width(over, &self.s.style).max(chord_width(under, &self.s.style)) * self.sp;
+            let (a, b) = (self.chord_box(over, x, y - 2.8 * ts * self.sp), self.chord_box(under, x, y));
+            return [x - 0.2 * self.sp, a[1], x + w + 0.2 * self.sp, b[3]];
+        }
+        let mut r = [x, y, x + chord_width(t, &self.s.style) * self.sp, y];
+        for (s, k, up) in chord_parts(t) {
+            let bb = Item::new(Shape::Text { font: text_font(self.font, true, false), s, size: 2.5 * k * self.sp * ts, x, y: y - up * self.sp }, None).bb;
+            (r[1], r[3]) = (r[1].min(bb[1]), r[3].max(bb[3]));
+        }
+        r
+    }
     fn frets(&mut self, fr: &[i8], x: f32, bottom: f32, e: Elem) {
         let sp = self.sp;
         let n = fr.len().max(2);
@@ -1295,26 +1310,14 @@ fn rows(d: &mut D, ix: usize, bars: &[&SysBar], ps: &[P], mine: &[&Span], ends: 
             }
         }
     }
-    // Above the staff: words, then diagrams, then chord names on top.
+    // Above the staff: words, then diagrams, then chord names, then words in a box on top.
     for (b, x, m) in &marks {
-        if let MarkKind::Text(t, st) = &m.kind {
-            if *st == TextStyle::Expression {
-                continue;
-            }
-            let capsule = *st == TextStyle::Capsule;
-            let f = text_font(d.font, capsule, false);
+        if let MarkKind::Text(t, TextStyle::Plain | TextStyle::Technique) = &m.kind {
+            let f = text_font(d.font, false, false);
             let size = 2.2 * sp * ts;
             let x = x + m.dx * sp;
-            let w = text_width(f, t, size);
-            let pad = if *st == TextStyle::Boxed { 0.9 } else { 0.6 };
-            let y = d.above(x, x + w, pad, 1.0) + m.dy * sp;
-            let r = d.text(f, t, size, x, y, Some(el(*b, m)));
-            if *st == TextStyle::Boxed {
-                frame(d, r, 0.4, el(*b, m));
-            }
-            if capsule {
-                bracket(d, [x, y, x + w], size, el(*b, m));
-            }
+            let y = d.above(x, x + text_width(f, t, size), 0.6, 1.0) + m.dy * sp;
+            d.text(f, t, size, x, y, Some(el(*b, m)));
         }
     }
     let gr: Vec<_> = marks.iter().filter(|m| matches!(m.2.kind, MarkKind::Frets(_))).collect();
@@ -1326,9 +1329,89 @@ fn rows(d: &mut D, ix: usize, bars: &[&SysBar], ps: &[P], mine: &[&Span], ends: 
     }
     let ch: Vec<_> = marks.iter().filter_map(|(b, x, m)| if let MarkKind::Chord(t) = &m.kind { Some((*b, *x, *m, t)) } else { None }).collect();
     let ys = d.row(&ch.iter().map(|c| (c.1, c.1 + chord_width(c.3, &s.style) * sp)).collect::<Vec<_>>(), true, 0.7, 1.6);
-    for ((b, x, m, t), y) in ch.into_iter().zip(ys) {
-        d.chord_symbol(t, x + m.dx * sp, y + m.dy * sp, el(b, m));
+    let floor = d.b.top.clone();
+    let mut boxes: Vec<[f32; 4]> = vec![];
+    for (b, x, m) in &marks {
+        let MarkKind::Text(t, st @ (TextStyle::Boxed | TextStyle::Capsule)) = &m.kind else { continue };
+        let capsule = *st == TextStyle::Capsule;
+        let f = text_font(d.font, capsule, false);
+        let size = 2.2 * sp * ts;
+        let w = text_width(f, t, size);
+        let pad = if capsule { 0.6 } else { 0.9 };
+        // It stands over the chord names at its own beat. That height stays while it is moved
+        // sideways, so nothing hops up and down under the pointer.
+        let mut y = d.above(x + m.dx * sp, x + m.dx * sp + w, pad, 1.0);
+        if s.style.avoid_collisions {
+            for ((_, cx, _, name), cy) in ch.iter().zip(&ys) {
+                let r = d.chord_box(name, *cx, *cy);
+                if r[0] < x + w + sp && r[2] > x - sp {
+                    y = y.min(r[1] - (pad + 0.3) * sp);
+                }
+            }
+        }
+        let (x, y) = (x + m.dx * sp, y + m.dy * sp);
+        let (from, clear) = (d.b.items.len(), (d.b.top.clone(), d.b.bot.clone(), d.b.ext));
+        let draw = |d: &mut D, x: f32, y: f32| {
+            let r = d.text(f, t, size, x, y, Some(el(*b, m)));
+            if capsule {
+                bracket(d, [x, y, x + w], size, el(*b, m));
+            } else {
+                frame(d, r, 0.4, el(*b, m));
+            }
+            d.b.items[from..].iter().fold(r, |a, i| [a[0].min(i.bb[0]), a[1].min(i.bb[1]), a[2].max(i.bb[2]), a[3].max(i.bb[3])])
+        };
+        let mut r = draw(d, x, y);
+        if s.style.avoid_collisions && (m.dx != 0.0 || m.dy != 0.0) {
+            // Whatever was moved by hand gives way: here the box, to chord names left in their place.
+            let still: Vec<[f32; 4]> = ch.iter().zip(&ys).filter(|((_, _, m, _), _)| m.dx == 0.0 && m.dy == 0.0).map(|((_, x, _, t), y)| d.chord_box(t, *x, *y)).collect();
+            let by = beside(r, &still, &[], r[3], true, sp);
+            if by != [0.0; 2] {
+                d.b.items.truncate(from);
+                (d.b.top, d.b.bot, d.b.ext) = clear;
+                r = draw(d, x + by[0], y + by[1]);
+            }
+        }
+        boxes.push(r);
     }
+    let all: Vec<[f32; 4]> = ch.iter().zip(&ys).map(|((_, x, m, t), y)| d.chord_box(t, x + m.dx * sp, y + m.dy * sp)).collect();
+    for (i, ((b, x, m, t), y)) in ch.into_iter().zip(ys).enumerate() {
+        let by = if s.style.avoid_collisions {
+            let near: Vec<[f32; 4]> = all.iter().enumerate().filter(|o| o.0 != i && !meets(o.1, &all[i])).map(|o| *o.1).collect();
+            let (a, z) = d.b.range(all[i][0], all[i][2]);
+            let ground = floor[a..=z].iter().copied().fold(-0.6 * sp, f32::min) - 0.4 * sp;
+            beside(all[i], &boxes, &near, ground, m.dx != 0.0 || m.dy != 0.0, sp)
+        } else {
+            [0.0; 2]
+        };
+        d.chord_symbol(t, x + m.dx * sp + by[0], y + m.dy * sp + by[1], el(b, m));
+    }
+}
+fn meets(a: &[f32; 4], b: &[f32; 4]) -> bool {
+    a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]
+}
+/// How far a chord name has to move so that it doesn't touch a box. Next to a box it stops at
+/// the side it came from; it only goes over or under one when it was put there. `near` are the
+/// other chord names, `ground` is the lowest its foot may go, `moved` says it was placed by hand.
+fn beside(r: [f32; 4], boxes: &[[f32; 4]], near: &[[f32; 4]], ground: f32, moved: bool, sp: f32) -> [f32; 2] {
+    let gap = 0.4 * sp;
+    let wide: Vec<[f32; 4]> = boxes.iter().map(|b| [b[0] - gap, b[1] - gap, b[2] + gap, b[3] + gap]).collect();
+    let hit: Vec<&[f32; 4]> = wide.iter().filter(|b| meets(&r, b)).collect();
+    if hit.is_empty() {
+        return [0.0; 2];
+    }
+    let at = |by: [f32; 2]| [r[0] + by[0], r[1] + by[1], r[2] + by[0], r[3] + by[1]];
+    let free = |by: &[f32; 2]| wide.iter().chain(near).all(|o| !meets(&at(*by), o));
+    let size = |by: &[f32; 2]| by[0].abs() + by[1].abs();
+    let e = 0.01 * sp;
+    let least = |v: Vec<[f32; 2]>| v.into_iter().filter(|by| free(by)).min_by(|a, b| size(a).total_cmp(&size(b)));
+    let side = least(wide.iter().flat_map(|b| [[b[0] - r[2] - e, 0.0], [b[2] - r[0] + e, 0.0]]).collect());
+    let over = least(wide.iter().map(|b| [0.0, b[1] - r[3] - e]).filter(|by| by[1] < 0.0).collect());
+    let under = least(wide.iter().map(|b| [0.0, b[3] - r[1] + e]).filter(|by| by[1] > 0.0 && r[3] + by[1] <= ground.max(r[3])).collect());
+    let above = hit.iter().all(|b| r[3] < (b[1] + b[3]) / 2.0);
+    let below = hit.iter().all(|b| r[1] > (b[1] + b[3]) / 2.0);
+    let first = if above { over } else if below { under } else { None };
+    let side = side.filter(|by| moved || by[0].abs() < 3.0 * sp);
+    first.or(side).or(under).or(over).unwrap_or([0.0; 2])
 }
 /// The rounded bracket over a jazz style: a heavy bar whose ends curve down beside the words.
 /// `r` is the left edge, baseline and right edge of the text.

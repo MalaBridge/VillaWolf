@@ -679,6 +679,36 @@ pub fn parallel<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
     all.into_iter().map(|x| x.1).collect()
 }
 
+/// Where lines end when every one gets `n` bars. Page breaks made by hand stay and start the
+/// count afresh, a pickup doesn't count, and one or two bars too many are shared out, so none
+/// is left dangling at the end.
+pub fn grouped(s: &Score, v: &View, n: usize) -> Vec<usize> {
+    let mut v = View { staves: v.staves.clone(), setup: v.setup.clone(), strip: false, part: String::new() };
+    v.setup.breaks.retain(|_, b| *b == Break::Page);
+    let an = parallel(v.staves.len(), |i| analyse(s, v.staves[i]));
+    let ends: Vec<usize> = units(s, &v, &an).iter().map(|u| u.b + u.n - 1).collect();
+    let mut out = vec![];
+    let mut a = 0;
+    while a < ends.len() {
+        let z = (a..ends.len()).find(|&i| v.setup.breaks.contains_key(&ends[i])).map_or(ends.len(), |i| i + 1);
+        let pickup = a == 0 && s.bars[0].len.map_or(false, |l| l < s.time_at(0).ticks());
+        let mut at = a + pickup as usize;
+        while z > at + n {
+            let left = z - at;
+            at += match left - n {
+                1 => left,
+                2 if n > 3 => left / 2,
+                _ => n,
+            };
+            if at < z {
+                out.push(ends[at - 1]);
+            }
+        }
+        a = z;
+    }
+    out
+}
+
 struct Drawn {
     sys: Sys,
     bufs: Vec<Buf>,
@@ -735,6 +765,8 @@ pub fn layout(s: &Score, v: &View) -> Layout {
 
     // Best set of system breaks: least squared slack over the whole score.
     let n = un.len();
+    let ends = |j: usize| j + 1 == n || su.breaks.contains_key(&(un[j].b + un[j].n - 1));
+    let opens = |i: usize| i == 0 || ends(i - 1);
     let breaks: Vec<(usize, usize)> = if v.strip {
         vec![(0, n)]
     } else {
@@ -745,6 +777,20 @@ pub fn layout(s: &Score, v: &View) -> Layout {
                 continue;
             }
             let room = avail - indent(i == 0) - prefix(un[i].b);
+            if opens(i) {
+                // A line with a break on both sides stays one line if a little squeezing does it,
+                // and with a lot of squeezing when it was asked for as one system.
+                let z = (i..n).find(|&j| ends(j)).unwrap();
+                let end = un[z].b + un[z].n;
+                let w: f32 = un[i..=z].iter().enumerate().map(|(q, u)| (u.nat + u.tail + if q == 0 { 0.0 } else { u.head }) * sp).sum();
+                let most = if su.whole.get(&(end - 1)) == Some(&Break::System) { 1.6 } else if i > 0 || z + 1 < n { 1.12 } else { 1.0 };
+                if w <= (room - courtesy(end)) * most {
+                    if best[i].0 + 0.002 < best[z + 1].0 {
+                        best[z + 1] = (best[i].0 + 0.002, i);
+                    }
+                    continue;
+                }
+            }
             let mut w = 0.0;
             for j in i..n {
                 let u = &un[j];
@@ -755,9 +801,10 @@ pub fn layout(s: &Score, v: &View) -> Layout {
                     break;
                 }
                 let slack = ((r - w) / r.max(1.0)).max(-1.0) as f64;
-                let last = j + 1 == n;
                 let forced = su.breaks.contains_key(&(end - 1));
-                let cost = best[i].0 + if last { slack * slack * 0.3 } else if forced { 0.0 } else { slack * slack } + 0.002;
+                // A bar pushed onto a line of its own looks lost; sooner loosen the lines before it.
+                let lone = j == i && un[i].n == 1 && !opens(i) && ends(j) && slack > 0.5;
+                let cost = best[i].0 + slack * slack * if forced { 0.1 } else { 1.0 } + if lone { 0.5 } else { 0.0 } + 0.002;
                 if cost < best[j + 1].0 {
                     best[j + 1] = (cost, i);
                 }
@@ -790,7 +837,7 @@ pub fn layout(s: &Score, v: &View) -> Layout {
         let room = left + avail - x0 - pre - tail_w;
         let springs: f32 = us.iter().map(|u| u.spring).sum::<f32>().max(0.1);
         let last = k + 1 == count;
-        let extra = if v.strip || (last && nat < room * 0.72) { 0.0 } else { room - nat };
+        let extra = if v.strip || (last && nat < room * 0.5) { 0.0 } else { room - nat };
         // Text-heavy bars can be a touch too wide; squeeze evenly rather than run off the page.
         let (extra, squeeze) = if extra < 0.0 { (0.0, room / nat) } else { (extra, 1.0) };
         let mut x = x0;
@@ -852,36 +899,68 @@ pub fn layout(s: &Score, v: &View) -> Layout {
         pg.hash = hash(&pg.items);
         return Layout { pages: vec![pg], sp };
     }
-    let mut i = 0;
-    let mut group = drawn.into_iter().peekable();
-    while group.peek().is_some() {
-        let first_page = pages.is_empty();
-        let top = su.margins[0] + if first_page { title_h } else { 0.0 };
-        let bottom = su.h - su.margins[2] - if first_page && !s.meta.copyright.is_empty() { 4.0 } else { 0.0 };
-        let mut on: Vec<(Drawn, f32)> = vec![];
-        let mut y = top;
-        let mut end = top;
-        let mut forced = false;
-        while let Some(d) = group.peek() {
+    let limits = |first: bool| (su.margins[0] + if first { title_h } else { 0.0 }, su.h - su.margins[2] - if first && !s.meta.copyright.is_empty() { 4.0 } else { 0.0 });
+    // How many systems from `a` on go on one page, where their first staves begin and where the
+    // last one ends. `k` narrows the room between systems.
+    let fill = |a: usize, z: usize, k: f32, first: bool| -> (usize, Vec<f32>, f32) {
+        let (top, bottom) = limits(first);
+        let (mut y, mut end) = (top, top);
+        let mut at = vec![];
+        for (q, d) in drawn.iter().enumerate().take(z).skip(a) {
             let h = d.offs.last().unwrap() + d.bufs.last().unwrap().height;
-            let line = if let Some((p, _)) = on.last() {
+            let line = if q > a {
                 // From the last staff of one system to the first of the next.
-                y + (su.system_gap * sp).max(p.below + d.above + 1.5 * sp)
+                y + (su.system_gap * sp * k).max(drawn[q - 1].below + d.above + 1.5 * sp)
             } else {
-                y + d.above.max(if first_page { 0.0 } else { 2.0 * sp })
+                y + d.above.max(if first { 0.0 } else { 2.0 * sp })
             };
-            if !on.is_empty() && line + h + d.below > bottom {
+            if q > a && line + h + d.below > bottom {
                 break;
             }
             end = line + h + d.below;
             y = line + h;
-            forced = su.breaks.get(&(d.sys.b1 - 1)) == Some(&Break::Page);
-            on.push((group.next().unwrap(), line));
-            i += 1;
-            if forced {
-                break;
-            }
+            at.push(line);
         }
+        (a + at.len(), at, end)
+    };
+    let page_ends = |q: usize| su.breaks.get(&(drawn[q].sys.b1 - 1)) == Some(&Break::Page);
+    // First and last system of every page, and how much the gaps are narrowed.
+    let mut plan: Vec<(usize, usize, f32)> = vec![];
+    let mut a = 0;
+    while a < count {
+        let z = (a..count).find(|&q| page_ends(q)).map_or(count, |q| q + 1);
+        let from = plan.len();
+        while a < z {
+            let b = fill(a, z, 1.0, plan.is_empty()).0;
+            plan.push((a, b, 1.0));
+            a = b;
+        }
+        // The last system isn't pushed alone onto a new page: the others move together for it,
+        // or keep it company.
+        let n = plan.len();
+        if n - from < 2 {
+            continue;
+        }
+        let (p, l) = (plan[n - 2], plan[n - 1]);
+        let lone = l.1 - l.0 == 1;
+        let whole = n - from == 2 && su.whole.get(&(drawn[z - 1].sys.b1 - 1)) == Some(&Break::Page);
+        if !lone && !whole {
+            continue;
+        }
+        if let Some(k) = [0.9, 0.8, 0.7, 0.6].into_iter().find(|&k| fill(p.0, l.1, k, n == 2).0 == l.1) {
+            plan.truncate(n - 2);
+            plan.push((p.0, l.1, k));
+        } else if lone && p.1 - p.0 >= 3 && fill(l.0 - 1, l.1, 1.0, false).0 == l.1 {
+            plan[n - 2].1 -= 1;
+            plan[n - 1].0 -= 1;
+        }
+    }
+    let plan: Vec<_> = plan.into_iter().enumerate().map(|(i, (a, b, k))| (fill(a, b, k, i == 0), page_ends(b - 1))).collect();
+    let mut group = drawn.into_iter();
+    for ((i, lines, end), forced) in plan {
+        let first_page = pages.is_empty();
+        let (top, bottom) = limits(first_page);
+        let on: Vec<(Drawn, f32)> = lines.into_iter().map(|y| (group.next().unwrap(), y)).collect();
         // Spread what is left over, unless the page is mostly empty.
         let spare = bottom - end;
         let last_page = i == count;

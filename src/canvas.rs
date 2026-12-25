@@ -438,7 +438,16 @@ impl Canvas {
             }
             return;
         }
-        if resp.double_clicked() {
+        let all_staves = app.view().staves;
+        // Ctrl takes in every staff.
+        let tall = |st: usize| if mods.command || mods.ctrl { (*all_staves.iter().min().unwrap_or(&st), *all_staves.iter().max().unwrap_or(&st)) } else { (st, st) };
+        if resp.triple_clicked() {
+            if let Some(s) = self.spot(app, l, at, pos).filter(|_| find(self, pos).is_none()) {
+                let b = app.s().bars.len() - 1;
+                let (s0, s1) = tall(s.staff);
+                app.select(Sel::Range(Range { s0, s1, a: (0, 0), b: (b, app.s().bar_len(b)) }));
+            }
+        } else if resp.double_clicked() {
             if let Some(e) = find(self, pos) {
                 return app.retype(e);
             }
@@ -447,7 +456,8 @@ impl Canvas {
                 if let Some((_, sys, _)) = l.find(s.bar) {
                     let b = sys.b1 - 1;
                     let len = app.s().bar_len(b);
-                    app.select(Sel::Range(Range { s0: s.staff, s1: s.staff, a: (sys.b0, 0), b: (b, len) }));
+                    let (s0, s1) = tall(s.staff);
+                    app.select(Sel::Range(Range { s0, s1, a: (sys.b0, 0), b: (b, len) }));
                 }
             }
         } else if resp.clicked() || resp.secondary_clicked() {
@@ -469,7 +479,8 @@ impl Canvas {
                         return;
                     };
                     let end = (s.bar, app.s().bar_len(s.bar));
-                    let new = Range { s0: s.staff, s1: s.staff, a: (s.bar, 0), b: end };
+                    let (s0, s1) = tall(s.staff);
+                    let new = Range { s0, s1, a: (s.bar, 0), b: end };
                     let inside = matches!(&app.sel, Sel::Range(r) if r.s0 <= s.staff && s.staff <= r.s1 && r.a <= (s.bar, s.tick) && (s.bar, s.tick) < r.b);
                     if resp.secondary_clicked() && inside {
                         return;

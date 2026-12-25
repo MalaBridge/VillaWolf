@@ -825,6 +825,9 @@ pub struct PageSetup {
     pub justify: bool,
     /// Breaks after a bar.
     pub breaks: BTreeMap<usize, Break>,
+    /// Last bar of a passage made into one system or one page: it is squeezed rather than split.
+    #[serde(skip_serializing_if = "is_def")]
+    pub whole: BTreeMap<usize, Break>,
 }
 impl Default for PageSetup {
     fn default() -> Self {
@@ -841,6 +844,7 @@ impl Default for PageSetup {
             multirest: false,
             justify: true,
             breaks: BTreeMap::new(),
+            whole: BTreeMap::new(),
         }
     }
 }

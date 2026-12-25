@@ -189,7 +189,7 @@ impl SelfTest {
                 }
             }
             5 => match at {
-                1 => press(Key::Space, CTRL),
+                1 => press(Key::Comma, Modifiers::NONE),
                 4 => raw.events.push(Event::Text("triplet".into())),
                 8 => {
                     let ok = sh.seen.found.first() == Some(&"tup.3");
@@ -212,7 +212,7 @@ impl SelfTest {
                     let e = a.elem_at(st, 0, 0, &e);
                     a.select(Sel::Items(vec![e]));
                 }
-                3 => press(Key::L, Modifiers::SHIFT),
+                3 => press(Key::L, Modifiers { alt: true, ..CTRL }),
                 7 => raw.events.push(Event::Text("Wolf".into())),
                 9 => raw.events.push(Event::Text(" ".into())),
                 12 => raw.events.push(Event::Text("song".into())),

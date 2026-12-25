@@ -17,7 +17,7 @@ isn't known. VillaWolf is an original design, so its look, words and layout were
 | Margins (top, right, bottom, left) | 15, 13, 15, 15 mm | estimated |
 | Clear room kept between neighbouring staves' symbols | 1 space | estimated |
 | Largest stretch between staves when filling a page | 6 spaces | estimated |
-| Last line is spread to the margin when filled to | 72 % | estimated |
+| Last line is spread to the margin when filled to | 50 % | Sibelius Auto Breaks picture |
 | Title size | 22 pt | estimated |
 
 ## Notes and lines (staff spaces)

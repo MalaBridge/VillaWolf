@@ -7,7 +7,7 @@ pub const ARTICLES: &[(&str, &str)] = &[
     ),
     (
         "Writing notes",
-        "Press N to start or stop. The caret appears at the selected note or bar.\nOn the number pad 6 is a whole note, 5 a half, 4 a quarter, 3 an eighth, 2 a 16th and 1 a 32nd. The full stop adds a dot.\nThe digits above the letters add an interval to the note you just wrote, or to the selected ones: 3 adds a third above, 8 an octave. With Shift the new note goes below.\nLetters pick the nearest octave to the last note. Ctrl+Up and Ctrl+Down move the note you just wrote by an octave.\n[ writes a flat, ] a sharp and \\ a natural on the next note. T, or Enter on the number pad, ties the last note to the next: press it, then type the same letter.\nBackspace takes back the last note. R repeats what is selected.\nWith the mouse: click on the staff to write, click above or below a note to build a chord. Hold Alt to replace instead.",
+        "Press N to start or stop. The caret appears at the selected note or bar.\nOn the number pad 6 is a whole note, 5 a half, 4 a quarter, 3 an eighth, 2 a 16th and 1 a 32nd. The full stop adds a dot to the next note only.\nThe digits above the letters add an interval to the note you just wrote, or to the selected ones: 3 adds a third above, 8 an octave. With Shift the new note goes below.\nLetters pick the nearest octave to the last note. Ctrl+Up and Ctrl+Down move the note you just wrote by an octave.\n[ writes a flat, ] a sharp and \\ a natural on the next note. Enter on the number pad, or Alt+T, ties the last note to the next: press it, then type the same letter.\nBackspace takes back the last note. R repeats what is selected. Enter gives the last note its other name, such as G flat for F sharp.\nCtrl with the left or right arrow stops writing at once and selects, and so does Shift with any arrow.\nWith the mouse: click on the staff to write, click above or below a note to build a chord. Hold Alt to replace instead.",
     ),
     (
         "The keypad",
@@ -15,7 +15,7 @@ pub const ARTICLES: &[(&str, &str)] = &[
     ),
     (
         "Chords, voices and grace notes",
-        "Hold Shift and type a letter to add a note on top of the last one.\nV switches to the next of four voices. Voice 1 usually has stems up and voice 2 stems down when both are present.\nJ turns on grace notes with a slash, Shift+J without. Move the caret onto the main note, then type the letters. Press J again to return to normal notes.",
+        "Hold Shift and type a letter to add a note on top of the last one.\nAlt+1 to Alt+4 choose the voice, V goes to the next one and Shift+V swaps voices 1 and 2. Voice 1 usually has stems up and voice 2 stems down when both are present.\nAlt+J turns on grace notes with a slash, Alt+Shift+J without. Move the caret onto the main note, then type the letters. Press Alt+J again to return to normal notes.",
     ),
     (
         "Tuplets",
@@ -23,19 +23,19 @@ pub const ARTICLES: &[(&str, &str)] = &[
     ),
     (
         "Selecting and changing",
-        "Click a note to select it, Ctrl+click to add more. Click an empty part of a bar to select the bar; click twice for the whole line. Shift+click stretches the selection.\nShift with the arrow keys grows or shrinks a passage in time or over more staves.\nEverything in the ribbon and keypad works on the selection: note values, articulations, dynamics, slurs, transposition.\nDrag a note up or down to change its pitch. Drag a dynamic or a slur to place it by hand; “Put moved objects back” undoes that.",
+        "Click a note to select it, Ctrl+click to add more. Click an empty part of a bar to select the bar; click twice for the whole line and three times for the whole staff. With Ctrl held, every staff is included. Shift+click stretches the selection.\nShift with the arrow keys grows or shrinks a passage in time or over more staves.\nEverything in the ribbon and keypad works on the selection: note values, articulations, dynamics, slurs, transposition.\nDrag a note up or down to change its pitch. Drag a dynamic or a slur to place it by hand; The left and right arrows move a selected mark too. “Put moved objects back” undoes all that.\nWith a passage selected, either repeat bar line puts one at each end of it; press it again to take both away.",
     ),
     (
         "Words, lyrics and chords",
-        "Select the first note and press L for lyrics. Space goes to the next note, a hyphen joins syllables, Enter finishes. Shift+L is verse 2.\nK writes a chord symbol above; Space goes to the next beat. Type them as you would say them: Dm7, F#m7b5, C/E, Bb13.\nCtrl+E or the Words workspace has technique and expression text, tempo marks and rehearsal letters.\nClick any text twice to change it.",
+        "Select the first note and press Ctrl+L for lyrics. Space goes to the next note, a hyphen joins syllables, Enter finishes. Ctrl+Alt+L is verse 2.\nCtrl+K writes a chord symbol above; Space goes to the next beat. Type them as you would say them: Dm7, F#m7b5, C/E, Bb13.\nCtrl+E writes expression, Ctrl+T technique, Ctrl+Alt+T a tempo and Ctrl+R a rehearsal mark. The Words workspace has them all.\nClick any text twice, or select it and press Enter, to change it.\nA chord symbol never lands on text in a box: it stops beside the box, or goes over it when you drag it there.",
     ),
     (
         "Listening",
-        "Space plays from the selection and stops again. The view follows the music.\nSet the speed in the status line, switch on the metronome with Alt+M, or loop the selection with Alt+L.\nThe mixer changes the sound, loudness and place of every player, also while playing. Edits are heard at once.\nThe instruments are made inside VillaWolf by a small synthesizer. They show you the notes, not a concert hall.",
+        "Space plays from the selection and stops again. P starts again from the selection, Ctrl+Space from the place where it last began. The view follows the music.\nSet the speed in the status line, switch on the metronome with Alt+M, or loop the selection with Alt+L.\nThe mixer changes the sound, loudness and place of every player, also while playing. Edits are heard at once.\nThe instruments are made inside VillaWolf by a small synthesizer. They show you the notes, not a concert hall.",
     ),
     (
         "Pages and layout",
-        "VillaWolf spaces the music, breaks the lines and keeps marks from colliding on its own.\nTo steer it: Ctrl+Enter ends a line after the selected bar, Ctrl+Shift+Enter ends a page. “Lock” freezes the lines as they are now.\n“Wider” and “Tighter” change the room given to the selected bars.\nThe House workspace sets the style of the whole score: thickness of lines, spacing, fonts.\nCtrl+Shift+P switches to one endless line, handy for writing.",
+        "VillaWolf spaces the music, breaks the lines and keeps marks from colliding on its own.\nTo steer it: Enter ends a line after the selected bar, Ctrl+Enter ends a page. “Lock” freezes the lines as they are now.\n“Groups of 4” puts four bars on every line. Where four don't fit it takes two, and it never leaves one bar alone at the end.\n“Into system” makes one line of the selected bars, “Into page” one page.\n“Wider” and “Tighter” change the room given to the selected bars.\nThe House workspace sets the style of the whole score: thickness of lines, spacing, fonts.\nShift+P switches to one endless line, handy for writing.",
     ),
     (
         "Parts",
@@ -47,7 +47,7 @@ pub const ARTICLES: &[(&str, &str)] = &[
     ),
     (
         "Guitar and tablature",
-        "Choose a guitar with tablature and both staves show the same music. Write in either.\nOn the tablature staff, up and down choose the string, the digits above the letters write the fret, and the number pad sets the note value.\nAlt+Shift with up or down moves a note to another string at the same pitch.\nShift+K draws a chord diagram: type a name such as Am7, or frets such as x02210.\nBends, slides, palm mute and let ring are in the Sound workspace and under “Guitar and extras” below the keypad.",
+        "Choose a guitar with tablature and both staves show the same music. Write in either.\nOn the tablature staff, up and down choose the string, the digits above the letters write the fret, and the number pad sets the note value.\nWith a tablature note selected, Ctrl with up or down moves it to another string at the same pitch.\nShift+K draws a chord diagram: type a name such as Am7, or frets such as x02210.\nBends, slides, palm mute and let ring are in the Sound workspace and under “Guitar and extras” below the keypad.",
     ),
     (
         "Drums",
@@ -67,7 +67,7 @@ pub const ARTICLES: &[(&str, &str)] = &[
     ),
     (
         "Working without a mouse",
-        "F6 moves between the score, the ribbon and the panes; Tab moves inside them; Space or Enter presses a button. A red outline shows where you are.\nCtrl+Space finds any command by name and shows its shortcut.\nAlt+1 to Alt+9 switch workspaces.\nScreen readers hear the name of every control and a description of the selected note. Navigation by note is spoken; the page itself is a picture.\nPreferences change every shortcut, the colours and the size of the interface.",
+        "F6 moves between the score, the ribbon and the panes; Tab moves inside them; Space or Enter presses a button. A red outline shows where you are.\nThe comma key finds any command by name and shows its shortcut. L, Q and Z open the lines, clefs and symbols; K and T the key and time signatures.\nCtrl+Shift+1 to Ctrl+Shift+9 switch workspaces. Ctrl+Alt+G goes to a bar, Ctrl+Shift+G to a page.\nScreen readers hear the name of every control and a description of the selected note. Navigation by note is spoken; the page itself is a picture.\nThe shortcuts follow Sibelius. “Customise keyboard shortcuts” in the File menu shows them all and changes any of them.\nPreferences change the colours and the size of the interface.",
     ),
     (
         "Checking the score",
@@ -81,10 +81,11 @@ pub const STATUS: &[(&str, &str, &str)] = &[
     ("Works", "Marks", "Articulations, ornaments, dynamics, hairpins, slurs, pedal, octave lines, tempo, rehearsal marks, repeats, endings and jumps."),
     ("Works", "Words", "Lyrics in several verses, chord symbols, chord diagrams, technique and expression text, fingering."),
     ("Works", "Jazz notation", "Polychords, stemless slashes, stop time, kicks over time and styles in a rounded bracket. Kicks work in whole bars and follow one voice."),
-    ("Works", "Automatic engraving", "Spacing, line and page breaks, stems, beams, accidentals, collision avoidance, multi-bar rests, page and staff settings, house style."),
+    ("Works", "Automatic engraving", "Spacing, line and page breaks, stems, beams, accidentals, collision avoidance, multi-bar rests, bars in groups of four, page and staff settings, house style."),
     ("Works", "Linked parts", "Parts follow the score and have their own page set-up and breaks. Extraction to a separate score."),
     ("Works", "Players", "Sixty-eight instruments with transposition and ranges, instrument changes, ossia staves, hiding empty staves."),
     ("Works", "Guitar tablature", "Linked or on its own, string choice, bends, slides, palm mute, let ring."),
+    ("Works", "Shortcuts", "The Sibelius keys for everything VillaWolf can do, and a window to change them. Not here, because the feature isn't: moving the playback line with Y and the brackets, real-time recording, colouring notes, and Space or Tab on the ends of lines."),
     ("Works", "Filters", "Select a passage and keep only one kind of thing in it, such as lyrics, dynamics or the top note of each chord, then copy, cut or delete just that. Comments, page numbers and instrument changes can't be filtered."),
     ("Works", "Project files", "Documented plain-text format, safe saving, recovery copies, fifteen backups per score."),
     ("Works", "PDF, PNG and SVG", "Exact page sizes and vector outlines."),

@@ -178,7 +178,9 @@ impl Session {
     pub fn start() -> Session {
         let dir = data_dir().join("autosave");
         let _ = fs::create_dir_all(&dir);
-        let id = format!("{}-{}", now(), std::process::id());
+        // The count tells apart sessions begun by one program within a second.
+        static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let id = format!("{}-{}-{}", now(), std::process::id(), COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
         let lock = fs::File::create(dir.join(format!("{id}.lock"))).ok();
         if let Some(f) = &lock {
             let _ = f.try_lock();

@@ -389,7 +389,9 @@ impl Score {
             }
         }
         for p in self.setups() {
-            p.breaks = std::mem::take(&mut p.breaks).into_iter().map(|(k, v)| (if k >= at { k + n } else { k }, v)).collect();
+            for m in [&mut p.breaks, &mut p.whole] {
+                *m = std::mem::take(m).into_iter().map(|(k, v)| (if k >= at { k + n } else { k }, v)).collect();
+            }
         }
     }
 
@@ -454,7 +456,9 @@ impl Score {
         let count = self.bars.len();
         self.spans.retain(|s| s.b0 < count && s.b1 < count);
         for p in self.setups() {
-            p.breaks = std::mem::take(&mut p.breaks).into_iter().filter(|(k, _)| *k < a || *k >= b).map(|(k, v)| (if k >= b { k - n } else { k }, v)).collect();
+            for m in [&mut p.breaks, &mut p.whole] {
+                *m = std::mem::take(m).into_iter().filter(|(k, _)| *k < a || *k >= b).map(|(k, v)| (if k >= b { k - n } else { k }, v)).collect();
+            }
         }
         for s in 0..self.staves.len() {
             self.fix_ties(s);

@@ -123,6 +123,121 @@ fn every_template_fits_its_paper() {
         }
     }
 }
+/// A flute with `n` bars of quarter notes, or of sixteenths.
+fn plain(n: usize, dense: bool) -> App {
+    let mut s = blank("t", "", &["flute"], n, TimeSig::new(4, 4), 0, 100.0);
+    let bar = if dense { "c5:s ".repeat(16) } else { "c5:q ".repeat(4) };
+    (0..n).for_each(|b| sample::put_bars(&mut s, 0, b, 0, bar.trim()));
+    let mut a = App::new(Prefs::default(), true);
+    a.open_score(s, None, true);
+    a.ensure_layout();
+    a
+}
+/// Bars on each line, page by page.
+fn lines(a: &App) -> Vec<Vec<usize>> {
+    a.layout.pages.iter().map(|p| p.systems.iter().map(|y| y.b1 - y.b0).collect()).collect()
+}
+fn choose(a: &mut App, b0: usize, b1: usize) {
+    let end = (b1, a.s().bar_len(b1));
+    a.select(Sel::Range(Range { s0: 0, s1: 0, a: (b0, 0), b: end }));
+}
+#[test]
+fn bars_go_in_groups_of_four() {
+    for (n, want) in [(16, vec![4; 4]), (17, vec![4, 4, 4, 5]), (18, vec![4, 4, 4, 3, 3]), (19, vec![4, 4, 4, 4, 3]), (5, vec![5]), (3, vec![3])] {
+        let mut a = plain(n, false);
+        a.run("page.four");
+        a.ensure_layout();
+        assert_eq!(lines(&a).concat(), want, "{n} bars");
+        a.undo();
+        assert!(a.setup().breaks.is_empty(), "one step to undo");
+    }
+    // Bars too wide for four go two and two, never three and one.
+    let mut a = plain(17, true);
+    a.run("page.four");
+    a.ensure_layout();
+    let l = lines(&a).concat();
+    assert!(l.iter().all(|x| *x >= 2) && l[..2] == [2, 2], "{l:?}");
+    // A pickup isn't counted.
+    let mut a = plain(9, false);
+    a.edit("pickup", |s| { s.bar_mut(0).len = Some(Q); s.cell_mut(0, 0).voices[0].truncate(1) });
+    a.run("page.four");
+    a.ensure_layout();
+    assert_eq!(lines(&a).concat(), [5, 4]);
+}
+#[test]
+fn a_selection_becomes_a_system_or_a_page() {
+    for (b0, b1) in [(2, 3), (3, 9), (0, 5), (18, 23), (7, 7)] {
+        let mut a = plain(24, false);
+        choose(&mut a, b0, b1);
+        a.run("page.makesystem");
+        a.ensure_layout();
+        let y = a.layout.find(b0).unwrap().1;
+        assert_eq!((y.b0, y.b1), (b0, b1 + 1), "{:?}", lines(&a));
+        let r = a.layout.pages[0].w - a.setup().margins[1];
+        assert!(a.layout.pages.iter().flat_map(|p| &p.systems).all(|y| y.x1 <= r + 0.5), "nothing runs into the margin");
+    }
+    let mut a = plain(120, false);
+    choose(&mut a, 30, 49);
+    a.run("page.makepage");
+    a.ensure_layout();
+    let p = &a.layout.pages[a.layout.find(30).unwrap().0];
+    assert_eq!((p.systems[0].b0, p.systems.last().unwrap().b1), (30, 50));
+    assert!(p.systems.len() > 1, "a page isn't one line");
+    // Too much for one line: it says so.
+    choose(&mut a, 60, 90);
+    a.run("page.makesystem");
+    assert!(a.toasts.iter().any(|t| t.bad));
+}
+#[test]
+fn the_last_bars_are_not_left_alone() {
+    for dense in [false, true] {
+        for n in 2..90 {
+            let l = lines(&plain(n, dense));
+            let all = l.concat();
+            assert_eq!(all.iter().sum::<usize>(), n);
+            assert!(all.len() == 1 || all[all.len() - 1] > 1 || all[0] == 1, "{n} bars: {l:?}");
+            assert!(l.len() == 1 || l[l.len() - 1].len() > 1, "{n} bars: {l:?}");
+        }
+    }
+}
+#[test]
+fn chord_names_keep_clear_of_boxed_text() {
+    let mut a = plain(4, false);
+    let (c, t) = (new_id(), new_id());
+    a.edit("marks", |s| {
+        let m = &mut s.cell_mut(0, 1).marks;
+        m.push(Mark { id: c, tick: 0, kind: MarkKind::Chord("Dm7".into()), dx: 0.0, dy: 0.0 });
+        m.push(Mark { id: t, tick: 2 * Q, kind: MarkKind::Text("Verse".into(), TextStyle::Boxed), dx: 0.0, dy: 0.0 });
+    });
+    let at = |a: &mut App, id: Id| {
+        a.ensure_layout();
+        let none = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+        let y = a.layout.pages[0].systems[0].staves[0].y;
+        a.layout.pages[0].items.iter().filter(|i| matches!(i.elem, Some(Elem::Mark { id: x, .. }) if x == id)).fold(none, |r, i| [r[0].min(i.bb[0]), r[1].min(i.bb[1] - y), r[2].max(i.bb[2]), r[3].max(i.bb[3] - y)])
+    };
+    let apart = |p: [f32; 4], q: [f32; 4]| p[2] <= q[0] || q[2] <= p[0] || p[3] <= q[1] || q[3] <= p[1];
+    let home = at(&mut a, c);
+    // Drag the chord right through the box, then the box over the chord.
+    for (who, step) in [(c, 0.5f32), (t, -0.5)] {
+        a.select(Sel::Items(vec![Elem::Mark { staff: 0, bar: 1, id: who }]));
+        for i in 0..60 {
+            a.shift_items(step, 0.0);
+            let (p, q) = (at(&mut a, c), at(&mut a, t));
+            assert!(apart(p, q), "{who} step {i}: {p:?} {q:?}");
+            assert!((p[1] - home[1]).abs() < 0.01, "the chord stays at its height, step {i}: {home:?} {p:?}");
+        }
+        a.undo();
+    }
+    // On the same beat the box stands over the chord name.
+    a.edit("same beat", |s| s.cell_mut(0, 1).marks.iter_mut().for_each(|m| (m.tick, m.dx, m.dy) = (0, 0.0, 0.0)));
+    let (p, q) = (at(&mut a, c), at(&mut a, t));
+    assert!(q[3] <= p[1] && (p[1] - home[1]).abs() < 0.01, "{p:?} {q:?}");
+    // Put above the box by hand, it stays above.
+    a.select(Sel::Items(vec![Elem::Mark { staff: 0, bar: 1, id: c }]));
+    a.shift_items(0.0, -6.0);
+    let (p, q) = (at(&mut a, c), at(&mut a, t));
+    assert!(apart(p, q) && p[3] <= q[1], "{p:?} {q:?}");
+}
 #[test]
 fn project_file_round_trip() {
     let s = busy();

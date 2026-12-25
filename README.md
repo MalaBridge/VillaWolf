@@ -23,7 +23,7 @@ To build without ALSA, add `--no-default-features`: everything works except live
 
 ## First steps
 
-- `Ctrl+K` finds any command by name.
+- The comma key finds any command by name. The shortcuts follow Sibelius; **Customise keyboard shortcuts** in the File menu changes any of them.
 - Click a bar, press `N`, choose a length on the number pad (`4` is a quarter note), then type letters A to G.
 - The digits above the letters add intervals: `3` a third above, `Shift+3` a third below.
 - The keypad has the six Sibelius pages on `F7` to `F12`, in the places of the number pad.

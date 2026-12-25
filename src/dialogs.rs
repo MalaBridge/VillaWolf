@@ -42,6 +42,12 @@ pub struct Form {
     page: usize,
     /// Command waiting for a new shortcut.
     pub catching: Option<&'static str>,
+    /// The shortcut the new one takes the place of; none when it joins the others.
+    instead: Option<String>,
+    /// Show only the shortcuts that were changed.
+    changed: bool,
+    /// What the last change did to other commands.
+    notice: String,
 }
 impl Default for Form {
     fn default() -> Self {
@@ -72,6 +78,9 @@ impl Default for Form {
             dpi: 300.0,
             page: 0,
             catching: None,
+            instead: None,
+            changed: false,
+            notice: String::new(),
         }
     }
 }
@@ -212,6 +221,9 @@ pub fn show(ctx: &Context, app: &mut App, f: &mut Form, t: &Theme) {
         Dialog::ChangeInstrument => ("Change instrument", 460.0),
         Dialog::Status => ("What works today", 640.0),
         Dialog::Recover(_) => ("Recovered work", 540.0),
+        Dialog::Keys => ("Keyboard shortcuts", 720.0),
+        Dialog::Pick(what) => (*what, 640.0),
+        Dialog::GoTo(page) => (if *page { "Go to page" } else { "Go to bar" }, 320.0),
     };
     let w = w.min(ctx.screen_rect().width() - 40.0);
     let mut close = false;
@@ -233,6 +245,12 @@ pub fn show(ctx: &Context, app: &mut App, f: &mut Form, t: &Theme) {
             Dialog::Players => players(ui, app, f, t),
             Dialog::PageSetup => page(ui, app, t),
             Dialog::Style => style(ui, app, t),
+            Dialog::Keys => {
+                shortcuts(ui, app, f, t);
+                false
+            }
+            Dialog::Pick(what) => pick(ui, app, t, what),
+            Dialog::GoTo(page) => go_to(ui, app, f, t, *page),
             Dialog::Meta => meta(ui, app, t),
             Dialog::Export => export(ui, app, f, t),
             Dialog::Prefs => prefs(ui, app, f, t),
@@ -392,6 +410,83 @@ pub fn show(ctx: &Context, app: &mut App, f: &mut Form, t: &Theme) {
         }
         app.dialog = None;
     }
+}
+
+/// A gallery of buttons. The arrow keys move between them, Enter presses one.
+fn pick(ui: &mut Ui, app: &mut App, t: &Theme, what: &str) -> bool {
+    let ids: &[&str] = match what {
+        "Lines" => &["span.0", "span.1", "span.2", "span.3", "span.4", "span.5", "span.6", "span.7", "span.8", "span.9", "span.10", "span.11", "span.12", "span.13", "span.14", "volta.1", "volta.2"],
+        "Clefs" => &["clef.0", "clef.1", "clef.2", "clef.3", "clef.4", "clef.5", "clef.6", "clef.7", "clef.8"],
+        _ => &["art.10", "art.11", "art.12", "art.13", "art.14", "art.5", "art.15", "art.16", "art.6", "art.7", "art.8", "art.9", "art.17", "mark.arpeggio", "mark.arpup", "mark.arpdown", "trem.1", "trem.2", "trem.3", "trem.6", "jump.0", "jump.1", "rep.simile"],
+    };
+    let mut run = None;
+    let w = (ui.available_width() - 12.0) / 3.0;
+    let (mut first, mut focused) = (None, false);
+    for row in ids.chunks(3) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            for id in row {
+                let c = commands::get(id).unwrap();
+                let key = keys_of(&app.prefs, c).join(" or ");
+                let tip = if key.is_empty() { c.name.to_string() } else { format!("{}   [{key}]", c.name) };
+                let (area, resp) = ui.allocate_exact_size(vec2(w, 34.0), Sense::click());
+                resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, c.name));
+                ui.painter().rect_filled(area, 0.0, if resp.hovered() { t.hover } else { t.raised });
+                // Signs written as words already say it all.
+                if !matches!(c.icon, Icon::Word(_)) {
+                    look::paint_icon(ui, c.icon, Rect::from_center_size(pos2(area.left() + 20.0, area.center().y), Vec2::splat(22.0)), t.text);
+                }
+                ui.painter_at(area).text(pos2(area.left() + 40.0, area.center().y), Align2::LEFT_CENTER, c.name, narrow(14.5), t.text);
+                if resp.has_focus() {
+                    ui.painter().rect_stroke(area, 0.0, Stroke::new(2.0_f32, t.red), StrokeKind::Inside);
+                }
+                focused |= resp.has_focus();
+                first.get_or_insert(resp.id);
+                if resp.clicked() {
+                    run = Some(c.id);
+                }
+                resp.on_hover_text(tip);
+            }
+        });
+        ui.add_space(3.0);
+    }
+    // The keyboard starts at the first one.
+    let elsewhere = ui.memory(|m| m.focused()).is_some_and(|f| f != crate::canvas::canvas_id());
+    if let (Some(id), false, false) = (first, focused, elsewhere) {
+        ui.memory_mut(|m| m.request_focus(id));
+    }
+    if let Some(id) = run {
+        app.dialog = None;
+        app.run(id);
+    }
+    false
+}
+fn go_to(ui: &mut Ui, app: &mut App, f: &mut Form, t: &Theme, page: bool) -> bool {
+    app.ensure_layout();
+    let last = if page { app.layout.pages.len() } else { app.s().bars.len() };
+    let r = ui.add(TextEdit::singleline(&mut f.query).hint_text(if page { "Page number" } else { "Bar number" }).desired_width(120.0));
+    r.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, if page { "Page number" } else { "Bar number" }));
+    if !r.lost_focus() {
+        r.request_focus();
+    }
+    ui.add_space(8.0);
+    let n = f.query.trim().parse::<i64>().ok();
+    let bar = n.and_then(|n| {
+        if page {
+            app.layout.pages.get((n - 1).try_into().unwrap_or(usize::MAX)).and_then(|p| p.systems.first()).map(|s| s.b0)
+        } else {
+            (0..last).find(|&b| crate::staffdraw::bar_number(app.s(), b).to_string() == n.to_string())
+        }
+    });
+    let go = main_button(ui, t, "Go", bar.is_some()) || ui.input(|i| i.key_pressed(Key::Enter));
+    if let (true, Some(b)) = (go, bar) {
+        let staff = app.anchor().map_or(app.view().staves[0], |a| a.0);
+        app.leave_writing();
+        app.pick_edge(staff, b, 0, true);
+        app.reveal = true;
+        return true;
+    }
+    false
 }
 
 fn new(ui: &mut Ui, app: &mut App, f: &mut Form, t: &Theme) -> bool {
@@ -935,59 +1030,202 @@ fn prefs(ui: &mut Ui, app: &mut App, f: &mut Form, t: &Theme) -> bool {
             }
             note(ui, t, "Press N to start writing, choose a note value, and play. Keys struck together become a chord.");
         }
-        _ => {
-            ui.horizontal(|ui| {
-                let r = ui.add(TextEdit::singleline(&mut f.query).hint_text("Find a command").desired_width(260.0));
-                r.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, "Find a command"));
-                if ui.button("Restore all").clicked() {
-                    app.prefs.keys.clear();
-                }
-                if let Some(c) = f.catching {
-                    ui.label(RichText::new(format!("Press the new keys for “{}”, or Escape", commands::get(c).unwrap().name)).color(t.red));
-                }
-            });
-            ScrollArea::vertical().max_height(360.0).auto_shrink([false, false]).show(ui, |ui| {
-                Grid::new("keys").num_columns(4).striped(true).show(ui, |ui| {
-                    for c in commands::search(&f.query) {
-                        ui.label(c.group);
-                        ui.label(c.name);
-                        let now = keys_of(&app.prefs, c).join("  ");
-                        let r = ui.push_id(c.id, |ui| ui.button(RichText::new(if now.is_empty() { "—" } else { &now }).font(mono(12.5)))).inner;
-                        r.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, format!("Shortcut for {}: {now}", c.name)));
+        _ => shortcuts(ui, app, f, t),
+    }
+    false
+}
+/// All shortcuts: find one by its name or its keys, change it, add another, take it away.
+fn shortcuts(ui: &mut Ui, app: &mut App, f: &mut Form, t: &Theme) {
+    note(ui, t, "The shortcuts follow Sibelius. Click one and press the keys you want instead, + adds another, × takes one away. The number pad always follows the keypad.");
+    ui.horizontal(|ui| {
+        let r = ui.add(TextEdit::singleline(&mut f.query).hint_text("Find a command or a key, such as Ctrl+K").desired_width(280.0));
+        r.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, "Find a command or a key"));
+        ui.selectable_value(&mut f.changed, false, "All");
+        ui.selectable_value(&mut f.changed, true, format!("Changed ({})", app.prefs.keys.len()));
+        if ui.add_enabled(!app.prefs.keys.is_empty(), Button::new("Restore all")).clicked() {
+            app.prefs.keys.clear();
+            app.prefs.save();
+            f.notice = "Every shortcut is back to the way it came.".into();
+        }
+    });
+    match f.catching {
+        Some(c) => ui.label(RichText::new(format!("Press the new keys for “{}”, or Escape to leave it.", commands::get(c).unwrap().name)).color(t.red)),
+        None => ui.label(RichText::new(if f.notice.is_empty() { " " } else { &f.notice }).color(t.ochre)),
+    };
+    // Typed keys are looked up as keys, in any order of Ctrl, Alt and Shift.
+    let q = f.query.trim().to_lowercase();
+    let mut list = commands::search(&f.query);
+    let by_key: Vec<_> = commands::all().iter().filter(|c| !q.is_empty() && keys_of(&app.prefs, c).iter().any(|k| k.to_lowercase() == q)).collect();
+    list.retain(|c| !by_key.iter().any(|x| x.id == c.id));
+    list.splice(0..0, by_key);
+    if q.is_empty() {
+        // Kinds of command stay together.
+        let mut seen: Vec<&str> = vec![];
+        commands::all().iter().for_each(|c| if !seen.contains(&c.group) { seen.push(c.group) });
+        list.sort_by_key(|c| seen.iter().position(|g| *g == c.group));
+    }
+    let own = |app: &App, id: &str| app.prefs.keys.contains_key(id);
+    list.retain(|c| !f.changed || own(app, c.id));
+    let h = (ui.ctx().screen_rect().height() - 260.0).clamp(160.0, 460.0);
+    ScrollArea::vertical().max_height(h).auto_shrink([false, false]).show(ui, |ui| {
+        if list.is_empty() {
+            note(ui, t, if f.changed { "Nothing has been changed yet." } else { "No command matches." });
+        }
+        let names = (ui.available_width() * 0.46).min(330.0);
+        let mut group = "";
+        for c in list {
+            if q.is_empty() && group != c.group {
+                group = c.group;
+                ui.add_space(6.0);
+                look::caption(ui, t, group);
+            }
+            ui.push_id(c.id, |ui| {
+                ui.horizontal_top(|ui| {
+                    // Every row has the same two columns, however narrow the window.
+                    ui.allocate_ui_with_layout(vec2(names, 24.0), egui::Layout::left_to_right(Align::Center), |ui| {
+                        ui.set_min_size(vec2(names, 24.0));
+                        ui.add(egui::Label::new(c.name).truncate())
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 3.0;
+                    let now = keys_of(&app.prefs, c);
+                    let wait = f.catching == Some(c.id);
+                    for k in &now {
+                        let r = ui.button(RichText::new(k).font(mono(12.5)));
+                        r.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, format!("{}: {k}. Change it", c.name)));
                         if r.clicked() {
-                            f.catching = Some(c.id);
+                            (f.catching, f.instead, f.notice) = (Some(c.id), Some(k.clone()), String::new());
                         }
-                        if app.prefs.keys.contains_key(c.id) {
-                            if ui.push_id((c.id, 1), |ui| ui.small_button("Restore")).inner.clicked() {
-                                app.prefs.keys.remove(c.id);
-                            }
-                        } else if !now.is_empty() && ui.push_id((c.id, 2), |ui| ui.small_button("None")).inner.clicked() {
-                            app.prefs.keys.insert(c.id.into(), String::new());
-                        } else {
-                            ui.label("");
+                        let r = ui.small_button("×").on_hover_text(format!("Take {k} away"));
+                        r.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, format!("{}: take {k} away", c.name)));
+                        if r.clicked() {
+                            let rest: Vec<String> = now.iter().filter(|x| *x != k).cloned().collect();
+                            set_keys(app, c, &rest);
                         }
-                        ui.end_row();
                     }
+                    let r = ui.small_button(if wait { "press keys…" } else { "+" }).on_hover_text("Add a shortcut");
+                    r.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, format!("{}: add a shortcut", c.name)));
+                    if r.clicked() {
+                        (f.catching, f.instead, f.notice) = (Some(c.id), None, String::new());
+                    }
+                    if own(app, c.id) && ui.small_button("Restore").clicked() {
+                        // Its first keys may have gone to another command meanwhile.
+                        app.prefs.keys.remove(c.id);
+                        let back = keys_of(&app.prefs, c);
+                        f.notice = take_from_others(app, c.id, &back);
+                        app.prefs.save();
+                    }
+                    });
                 });
             });
         }
+    });
+}
+/// Keep the keys of a command; the ones it came with need no note.
+fn set_keys(app: &mut App, c: &commands::Command, keys: &[String]) {
+    app.prefs.keys.insert(c.id.into(), keys.join(" "));
+    if keys_of(&Prefs::default(), c) == keys {
+        app.prefs.keys.remove(c.id);
     }
-    false
+    app.prefs.save();
+}
+/// One key, one command: whoever else has one of these gives it up. Says who did.
+fn take_from_others(app: &mut App, id: &str, keys: &[String]) -> String {
+    let mut said = vec![];
+    for c in commands::all().iter().filter(|c| c.id != id) {
+        let v = keys_of(&app.prefs, c);
+        let rest: Vec<String> = v.iter().filter(|x| !keys.contains(x)).cloned().collect();
+        if rest.len() < v.len() {
+            set_keys(app, c, &rest);
+            said.push(format!("“{}” gave up {}.", c.name, v.into_iter().filter(|x| keys.contains(x)).collect::<Vec<_>>().join(" and ")));
+        }
+    }
+    said.join(" ")
 }
 /// A key was pressed while a shortcut waits for one.
 pub fn caught(app: &mut App, f: &mut Form, key: Option<String>) {
     let Some(id) = f.catching.take() else { return };
     let Some(k) = key else { return };
-    // One key, one command: whoever had it gives it up.
-    for c in commands::all() {
-        let v = keys_of(&app.prefs, c);
-        if c.id != id && v.contains(&k) {
-            app.prefs.keys.insert(c.id.into(), v.into_iter().filter(|x| *x != k).collect::<Vec<_>>().join(" "));
-            app.warn(&format!("{k} was taken from “{}”.", c.name));
-        }
+    let c = commands::get(id).unwrap();
+    if k.ends_with("Tab") || commands::normal(&k).as_ref() != Some(&k) {
+        f.notice = format!("{k} can't be a shortcut. Tab moves between the buttons of a window.");
+        return;
     }
-    app.prefs.keys.insert(id.into(), k);
-    app.prefs.save();
+    let mut keys = keys_of(&app.prefs, c);
+    keys.retain(|x| *x != k);
+    match keys.iter().position(|x| Some(x) == f.instead.as_ref()) {
+        Some(i) => keys[i] = k.clone(),
+        None => keys.push(k.clone()),
+    }
+    f.notice = take_from_others(app, id, &[k]);
+    set_keys(app, c, &keys);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Galleries and “Go to bar” work from the keyboard alone.
+    #[test]
+    fn small_windows_answer_the_keyboard() {
+        let mut a = App::new(Prefs::default(), true);
+        a.open_score(crate::sample::sample(), None, true);
+        let mut f = Form::default();
+        let ctx = Context::default();
+        look::install_fonts(&ctx);
+        let mut frame = |a: &mut App, events: Vec<egui::Event>| {
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 700.0))), events, ..Default::default() };
+            let _ = ctx.run(raw, |ctx| show(ctx, a, &mut f, &Theme::NIGHT));
+        };
+        let key = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        a.run("go.tobar");
+        (0..3).for_each(|_| frame(&mut a, vec![]));
+        frame(&mut a, vec![egui::Event::Text("6".into())]);
+        frame(&mut a, vec![key(Key::Enter)]);
+        assert!(a.dialog.is_none());
+        assert_eq!(a.anchor().map(|x| x.1), Some(5));
+        // The second gallery button is the crescendo.
+        a.select(Sel::Range(Range { s0: 0, s1: 0, a: (4, 0), b: (5, a.s().bar_len(5)) }));
+        let n = a.s().spans.len();
+        a.run("pick.line");
+        (0..3).for_each(|_| frame(&mut a, vec![]));
+        frame(&mut a, vec![key(Key::ArrowRight)]);
+        frame(&mut a, vec![]);
+        frame(&mut a, vec![key(Key::Enter)]);
+        assert!(a.dialog.is_none());
+        assert_eq!((a.s().spans.len(), a.s().spans.last().map(|x| x.kind)), (n + 1, Some(SpanKind::Cresc)));
+        a.run("pick.clef");
+        (0..3).for_each(|_| frame(&mut a, vec![]));
+        frame(&mut a, vec![key(Key::Escape)]);
+        assert!(a.dialog.is_none());
+    }
+    #[test]
+    fn shortcuts_can_be_changed_added_and_restored() {
+        let mut a = App::new(Prefs::default(), true);
+        let mut f = Form::default();
+        let of = |a: &App, id: &str| keys_of(&a.prefs, commands::get(id).unwrap());
+        let map = |a: &App, k: &str| commands::keymap(&a.prefs).get(k).copied();
+        // Change one of two, with a key that belongs to somebody else.
+        (f.catching, f.instead) = (Some("pane.mixer"), Some("M".into()));
+        caught(&mut a, &mut f, Some("K".into()));
+        assert_eq!(of(&a, "pane.mixer"), ["K", "Ctrl+Alt+M"]);
+        assert!(of(&a, "bar.key").is_empty() && f.notice.contains("Key signature"), "{}", f.notice);
+        assert_eq!((map(&a, "K"), map(&a, "M")), (Some("pane.mixer"), None));
+        // Add one; Escape leaves things alone; Tab is refused.
+        (f.catching, f.instead) = (Some("bar.key"), None);
+        caught(&mut a, &mut f, Some("Ctrl+Alt+Shift+K".into()));
+        f.catching = Some("bar.key");
+        caught(&mut a, &mut f, None);
+        f.catching = Some("bar.key");
+        caught(&mut a, &mut f, Some("Tab".into()));
+        assert_eq!(of(&a, "bar.key"), ["Ctrl+Alt+Shift+K"]);
+        // Back to the key it came with: no longer a change, and the other one gives it up.
+        a.prefs.keys.remove("bar.key");
+        let back = of(&a, "bar.key");
+        take_from_others(&mut a, "bar.key", &back);
+        assert_eq!((map(&a, "K"), of(&a, "pane.mixer")), (Some("bar.key"), vec!["Ctrl+Alt+M".to_string()]));
+        set_keys(&mut a, commands::get("pane.mixer").unwrap(), &["M".into(), "Ctrl+Alt+M".into()]);
+        assert!(a.prefs.keys.is_empty(), "{:?}", a.prefs.keys);
+    }
 }
 
 fn help(ui: &mut Ui, app: &mut App, f: &mut Form, t: &Theme) -> bool {

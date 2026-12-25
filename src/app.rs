@@ -261,6 +261,12 @@ pub enum Dialog {
     ChangeInstrument,
     Status,
     Recover(Vec<PathBuf>),
+    /// Every shortcut, to look at and change.
+    Keys,
+    /// A window of buttons: lines, clefs or symbols.
+    Pick(&'static str),
+    /// Go to a page, or else to a bar.
+    GoTo(bool),
 }
 
 pub struct Toast {
@@ -318,6 +324,8 @@ pub struct App {
     pub perf: Arc<Performance>,
     perf_for: usize,
     pub speed: f32,
+    /// Where playback last began, in seconds.
+    pub began: f64,
     pub looping: bool,
     pub metro: bool,
     pub midi_in: crate::midi_in::MidiIn,
@@ -373,6 +381,7 @@ impl App {
             perf: Default::default(),
             perf_for: 0,
             speed: 1.0,
+            began: 0.0,
             looping: false,
             metro: false,
             midi_in: crate::midi_in::MidiIn::new(&prefs.midi_port, quiet),
@@ -856,7 +865,7 @@ impl App {
         if let Some(t) = self.targets().first() {
             self.pen.voice = t.2;
             if let Some((_, e)) = self.s().find_event(t.0, t.1, t.2, t.3) {
-                self.pen.dur = e.dur;
+                self.pen.dur = Dur { dots: 0, ..e.dur };
             }
         }
         self.caret = Some(Caret { staff, bar, tick, string: 0 });
@@ -870,6 +879,14 @@ impl App {
         self.pen.art = 0;
         self.pen.tie = None;
         self.pen.more = Extras::default();
+    }
+    /// Stop writing with the last written note selected, or the bar the caret stood in.
+    pub fn leave_writing(&mut self) {
+        let Some(c) = self.caret else { return };
+        let p = self.prev_event();
+        self.stop_input();
+        let el = p.and_then(|(st, b, v, i, _)| self.s().find_event(st, b, v, i).map(|e| self.elem_at(st, b, v, e.1)));
+        self.select(Sel::Items(vec![el.unwrap_or(Elem::BarRest { staff: c.staff, bar: c.bar })]));
     }
     /// Written pitch to start guessing octaves from.
     pub fn near_pitch(&self, staff: usize, bar: usize, tick: Tick) -> Pitch {
@@ -891,18 +908,22 @@ impl App {
         }
         let nb = self.s().bars.len();
         self.reveal = true;
+        if far {
+            // Going by bars is for finding a place, not for writing.
+            self.leave_writing();
+        }
+        if let Sel::Items(v) = &self.sel {
+            // Marks and lines move under the arrows, as they do with the mouse.
+            if !v.is_empty() && v.iter().all(|e| matches!(e, Elem::Mark { .. } | Elem::Span { .. } | Elem::Tempo { .. } | Elem::Rehearsal { .. })) {
+                let by = if far { 2.0 } else { 0.5 };
+                return self.shift_items(if right { by } else { -by }, 0.0);
+            }
+        }
         if let Some(mut c) = self.caret {
             let evs = self.events(c.staff, c.bar, self.pen.voice);
             let len = self.s().bar_len(c.bar);
             let step = self.pen.dur.ticks();
-            if far && right {
-                (c.bar, c.tick) = ((c.bar + 1).min(nb - 1), 0);
-            } else if far {
-                if c.tick == 0 {
-                    c.bar = c.bar.saturating_sub(1);
-                }
-                c.tick = 0;
-            } else if right {
+            if right {
                 c.tick = evs.iter().find(|e| e.0 > c.tick).map_or(if evs.is_empty() { (c.tick / step + 1) * step } else { len }, |e| e.0);
                 if c.tick >= len {
                     if c.bar + 1 >= nb {
@@ -946,7 +967,7 @@ impl App {
             self.pick_edge(staff, bar - 1, voice, false);
         }
     }
-    fn pick_edge(&mut self, staff: usize, bar: usize, voice: usize, first: bool) {
+    pub fn pick_edge(&mut self, staff: usize, bar: usize, voice: usize, first: bool) {
         for v in [voice, 0, 1, 2, 3] {
             let evs = self.events(staff, bar, v);
             if let Some((_, e)) = if first { evs.first() } else { evs.last() } {
@@ -981,6 +1002,7 @@ impl App {
     }
     /// Shift and arrows: grow or shrink a passage. dx in notes or bars, dy in staves.
     pub fn extend(&mut self, dx: i32, dy: i32, far: bool) {
+        self.leave_writing();
         let Some(mut r) = self.as_range() else { return };
         let s = self.s();
         let (nb, ns) = (s.bars.len(), s.staves.len());
@@ -1072,12 +1094,17 @@ impl App {
             self.speaker.stop();
             return;
         }
+        self.refresh_sound();
+        let at = if from_start { 0.0 } else { self.anchor().map_or(0.0, |a| self.perf.time_of(a.1, a.2)) };
+        self.play_at(at);
+    }
+    pub fn play_at(&mut self, at: f64) {
         if let Some(p) = self.speaker.problem.clone() {
             self.warn(&p);
             return;
         }
         self.refresh_sound();
-        let at = if from_start { 0.0 } else { self.anchor().map_or(0.0, |a| self.perf.time_of(a.1, a.2)) };
+        self.began = at;
         self.play_changed();
         self.speaker.play(at);
     }
