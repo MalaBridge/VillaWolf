@@ -467,6 +467,7 @@ impl App {
         let r = match ext.as_str() {
             "musicxml" | "xml" | "mxl" => read(&p).and_then(|d| crate::musicxml::import(&d)).map(|r| (r, None)),
             "mus" | "musx" => read(&p).and_then(|d| crate::finale::import(&d, &ext)).map(|r| (r, None)),
+            "gp" | "gpx" | "gp5" | "gp4" | "gp3" | "gtp" => read(&p).and_then(|d| crate::guitarpro::import(&d)).map(|r| (r, None)),
             "mid" | "midi" => read(&p).and_then(|d| files::midi_import(&d, &name)).map(|r| (r, None)),
             _ => files::load(&p).map(|s| ((s, vec![]), Some(p.clone()))),
         };

@@ -527,10 +527,10 @@ fn note_out(s: &Score, lines: &HashMap<Id, u8>, staff: usize, k: usize, bar: usi
         } else if let Some(x) = n.string {
             tech += &format!("<string>{}</string>", x + 1);
         }
-        if n.bend > 0 {
-            tech += &format!("<bend><bend-alter>{}</bend-alter></bend>", n.bend);
+        if !n.bend.is_empty() {
+            tech += &format!("<bend><bend-alter>{}</bend-alter></bend>", n.bend.peak());
         }
-        if n.slide {
+        if n.slide != Slide::No {
             nt += "<slide type=\"start\" number=\"6\"/>";
         }
         let mut waves: Vec<(bool, String)> = vec![];
@@ -1531,11 +1531,15 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
                             for (j, n) in e.notes.iter().enumerate() {
                                 let auto = tab_frets(&e.notes.iter().map(|n| Note { string: None, ..n.clone() }).collect::<Vec<_>>(), &s.staves[base + k].open());
                                 let chosen = n.string.filter(|x| !auto.iter().any(|a| a.0 == j && a.1 == *x));
-                                if chosen.is_some() || n.bend > 0 || n.slide {
+                                if chosen.is_some() || !n.bend.is_empty() || n.slide != Slide::No {
                                     if let Some(t) = s.cell_mut(base + k - 1, b).voices[v].get_mut(q).and_then(|e| e.notes.get_mut(j)) {
                                         t.string = chosen;
-                                        t.bend = t.bend.max(n.bend);
-                                        t.slide |= n.slide;
+                                        if t.bend.is_empty() {
+                                            t.bend = n.bend.clone();
+                                        }
+                                        if t.slide == Slide::No {
+                                            t.slide = n.slide;
+                                        }
                                     }
                                 }
                             }
@@ -1693,9 +1697,11 @@ fn read_note(n: Node, shift: (i32, i32), perc: bool, tab: bool, said: &mut BTree
     for nt in n.children().filter(|c| c.has_tag_name("notations")) {
         if let Some(t) = kid(nt, "technical") {
             note.string = num::<u8>(t, "string").map(|s| s.saturating_sub(1)).filter(|_| tab || kid(t, "fret").is_none());
-            note.bend = kid(t, "bend").and_then(|b| num::<f32>(b, "bend-alter")).unwrap_or(0.0).abs() as u8;
+            note.bend = Curve::up(kid(t, "bend").and_then(|b| num::<f32>(b, "bend-alter")).unwrap_or(0.0).abs());
         }
-        note.slide |= nt.children().any(|c| c.has_tag_name("slide") && c.attribute("type") == Some("start") && c.attribute("number") == Some("6"));
+        if nt.children().any(|c| c.has_tag_name("slide") && c.attribute("type") == Some("start") && c.attribute("number") == Some("6")) {
+            note.slide = Slide::Shift;
+        }
     }
     Some(note)
 }

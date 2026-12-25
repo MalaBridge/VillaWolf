@@ -846,7 +846,7 @@ impl App {
             "hide" => self.each("Hide or show", |e, _| e.hidden = !e.hidden),
             "acc.paren" => self.heads("Bracketed accidental", |n| n.acc = if n.acc == AccMode::Paren { AccMode::Auto } else { AccMode::Paren }),
             "acc.hide" => self.heads("Hide accidental", |n| n.acc = if n.acc == AccMode::Hide { AccMode::Auto } else { AccMode::Hide }),
-            "slide" => self.heads("Slide", |n| n.slide = !n.slide),
+            "slide" => self.heads("Slide", |n| n.slide = if n.slide == Slide::No { Slide::Shift } else { Slide::No }),
             "respell" => self.heads("Respell", |n| {
                 let (m, d) = (n.pitch.midi(), n.pitch.diatonic());
                 // Prefer the direction the accidental already leans.
@@ -913,7 +913,7 @@ impl App {
         self.each("Tremolo", |e, _| e.trem = if e.trem == n || e.is_rest() { 0 } else { n });
     }
     pub fn bend(&mut self, n: u8) {
-        self.heads("Bend", |x| x.bend = if x.bend == n { 0 } else { n });
+        self.heads("Bend", |x| x.bend = if x.bend.peak() == n as f32 { Curve::default() } else { Curve::up(n as f32) });
     }
     pub fn head(&mut self, h: Head) {
         if self.caret.is_some() {

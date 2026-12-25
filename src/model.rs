@@ -8,6 +8,8 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+pub use crate::technique::*;
+
 /// Ticks per quarter note: divisible by 3, 5, 7, 9, 11 and 13 so those tuplets are exact.
 pub const Q: i64 = 1_441_440;
 pub type Tick = i64;
@@ -247,19 +249,41 @@ pub struct Note {
     /// Tablature string, 0 = highest. None lets VillaWolf choose.
     #[serde(default, skip_serializing_if = "is_def")]
     pub string: Option<u8>,
-    /// Guitar bend, in semitones.
+    /// The string is bent while it sounds.
     #[serde(default, skip_serializing_if = "is_def")]
-    pub bend: u8,
-    /// Slide into the next note.
+    pub bend: Curve,
     #[serde(default, skip_serializing_if = "is_def")]
-    pub slide: bool,
+    pub slide: Slide,
+    /// Slides in from nowhere: 1 from below, -1 from above.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub slide_in: i8,
+    /// Slides away at the end: 1 up, -1 down.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub slide_out: i8,
+    /// The left hand alone sounds the next note of this string: hammer-on or pull-off.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub hopo: bool,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub harm: Harm,
+    /// 1 narrow, 2 wide.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub vib: u8,
+    /// Left-hand finger, 0 for an open string to 4; 5 is the thumb.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub lh: Option<u8>,
+    /// Right-hand finger: 0 p, 1 i, 2 m, 3 a, 4 c.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub rh: Option<u8>,
+    /// Its string number stands with the note.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub circled: bool,
     /// The notehead stands in brackets.
     #[serde(default, skip_serializing_if = "is_def")]
     pub paren: bool,
 }
 impl Note {
     pub fn new(pitch: Pitch) -> Self {
-        Note { pitch, tie: false, acc: AccMode::Auto, head: Head::Normal, string: None, bend: 0, slide: false, paren: false }
+        Note { pitch, tie: false, acc: AccMode::Auto, head: Head::Normal, string: None, bend: Curve::default(), slide: Slide::No, slide_in: 0, slide_out: 0, hopo: false, harm: Harm::default(), vib: 0, lh: None, rh: None, circled: false, paren: false }
     }
 }
 
@@ -398,6 +422,9 @@ pub struct Event {
     pub lyrics: Vec<Lyric>,
     #[serde(default, skip_serializing_if = "is_def")]
     pub finger: String,
+    /// What a guitarist does with the whole chord.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub play: Play,
     #[serde(default, skip_serializing_if = "is_def")]
     pub cue: bool,
     #[serde(default, skip_serializing_if = "is_def")]
@@ -444,6 +471,7 @@ impl Event {
             sub: false,
             lyrics: vec![],
             finger: String::new(),
+            play: Play::default(),
             cue: false,
             slash: Slash::No,
             hidden: false,

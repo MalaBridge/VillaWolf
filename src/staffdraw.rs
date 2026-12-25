@@ -1813,16 +1813,16 @@ fn tab_notes(d: &mut D, ix: usize, ps: &[P], tuning: &[u8], linked: bool) {
                 let up = if from[1] > 0.0 { 0.35 } else { -0.35 } * sp;
                 d.line([from[0], y + up], [x - 0.25 * sp, y - up], 0.12, e);
             }
-            if note.slide {
+            if note.slide != Slide::No {
                 let next = ps.iter().find(|q| q.c.v == c.v && (q.bar, q.c.t) > (p.bar, c.t) && !q.c.ev.is_rest());
                 let rises = next.map_or(true, |q| q.c.ev.notes.iter().map(|n| n.pitch.midi()).max() > Some(note.pitch.midi()));
                 now.push((c.v, string, [x + w + 0.25 * sp, if rises { 1.0 } else { -1.0 }]));
             }
-            if note.bend > 0 {
+            if !note.bend.is_empty() {
                 let (bx, top) = (x + w + 1.2 * sp, -1.3 * sp);
                 d.push(Shape::Curve([[x + w + 0.1 * sp, y], [bx, y], [bx, y - 0.3 * sp], [bx, top]], 0.13 * sp), e, true);
                 d.push(Shape::Poly(vec![[bx, top - 0.5 * sp], [bx + 0.35 * sp, top + 0.3 * sp], [bx - 0.35 * sp, top + 0.3 * sp]]), e, true);
-                let t = match note.bend {
+                let t = match note.bend.peak().round() as i32 {
                     1 => "½".into(),
                     2 => "full".into(),
                     n if n % 2 == 0 => format!("{}", n / 2),

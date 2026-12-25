@@ -797,8 +797,8 @@ impl App {
             "mark.arpdown" => e.arpeggio && e.arp_dir < 0,
             "beam.sub" => e.sub,
             _ if id.starts_with("beam.") => beam_mode(id) == Some(e.beam),
-            "gtr.slide" => n.map_or(false, |n| n.slide),
-            _ if id.starts_with("gtr.bend.") => n.map_or(false, |n| Some(n.bend) == tail(id)),
+            "gtr.slide" => n.map_or(false, |n| n.slide != Slide::No),
+            _ if id.starts_with("gtr.bend.") => n.map_or(false, |n| tail::<u8>(id).is_some_and(|t| n.bend.peak() == t as f32)),
             _ if id.starts_with("dur.") => tail(id) == Some(e.dur.base),
             _ if id.starts_with("voice.") => tail(id) == Some(t.2),
             _ if id.starts_with("trem.") => tail(id) == Some(e.trem),
@@ -1339,7 +1339,7 @@ impl App {
         match id {
             "file.new" => self.dialog = Some(Dialog::New),
             "file.open" => {
-                if let Some(p) = rfd::FileDialog::new().add_filter("Music", &[files::EXT, "musicxml", "xml", "mxl", "mus", "musx", "mid", "midi"]).add_filter("VillaWolf score", &[files::EXT]).add_filter("MusicXML", &["musicxml", "xml", "mxl"]).add_filter("Finale", &["mus", "musx"]).add_filter("MIDI", &["mid", "midi"]).pick_file() {
+                if let Some(p) = rfd::FileDialog::new().add_filter("Music", &[files::EXT, "musicxml", "xml", "mxl", "mus", "musx", "gp", "gpx", "gp5", "gp4", "gp3", "gtp", "mid", "midi"]).add_filter("VillaWolf score", &[files::EXT]).add_filter("MusicXML", &["musicxml", "xml", "mxl"]).add_filter("Finale", &["mus", "musx"]).add_filter("Guitar Pro", &["gp", "gpx", "gp5", "gp4", "gp3", "gtp"]).add_filter("MIDI", &["mid", "midi"]).pick_file() {
                     self.open_path(p);
                 }
             }

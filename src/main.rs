@@ -22,6 +22,7 @@ mod fretpad;
 mod guitar;
 #[cfg(test)]
 mod handtests;
+mod guitarpro;
 mod help;
 mod icons;
 mod jazz;
@@ -41,6 +42,7 @@ mod sound;
 mod staffdraw;
 #[cfg(test)]
 mod tests;
+mod technique;
 mod texts;
 mod tunings;
 
@@ -115,10 +117,10 @@ fn convert(out: PathBuf, file: Option<PathBuf>) -> i32 {
         return 1;
     }
     let ext = out.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
-    let r = match ["pdf", "png", "svg", "musicxml", "mid", "wav"].iter().position(|x| *x == ext) {
+    let r = match ["pdf", "png", "svg", "musicxml", "mid", "wav", "gp"].iter().position(|x| *x == ext) {
         Some(i) => dialogs::run_export(&mut a, i, &out, false, 200.0),
         None if ext == files::EXT => files::write_safely(&out, files::to_text(a.s()).as_bytes()).map(|_| vec![]),
-        None => Err("Choose pdf, png, svg, musicxml, mid, wav or vwolf as the ending.".into()),
+        None => Err("Choose pdf, png, svg, musicxml, mid, wav, gp or vwolf as the ending.".into()),
     };
     match r {
         Ok(l) => {

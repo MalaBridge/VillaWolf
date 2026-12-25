@@ -794,13 +794,14 @@ fn meta(ui: &mut Ui, app: &mut App, t: &Theme) -> bool {
     main_button(ui, t, "Done", true)
 }
 
-const EXPORTS: [(&str, &str, &str); 6] = [
+const EXPORTS: [(&str, &str, &str); 7] = [
     ("PDF", "pdf", "For printing and sharing. Exact page size, sharp at any zoom. Text in the file can't be searched."),
     ("PNG pictures", "png", "One picture per page, for slides, web pages and messages."),
     ("SVG drawings", "svg", "One vector drawing per page, for design programs."),
     ("MusicXML", "musicxml", "For other notation programs. Notes, words, most marks and the page layout travel; ossia staves and linked parts don't. A list of what was left out appears afterwards."),
     ("MIDI", "mid", "For sequencers. Holds the performance, not the notation."),
     ("Sound (WAV)", "wav", "The built-in instruments as a sound file, with your mixer settings."),
+    ("Guitar Pro", "gp", "For Guitar Pro 7 and 8. Frets, tunings and techniques travel; the page layout doesn't. A list of what was left out appears afterwards."),
 ];
 fn export(ui: &mut Ui, app: &mut App, f: &mut Form, t: &Theme) -> bool {
     for (i, (name, _, about)) in EXPORTS.iter().enumerate() {
@@ -886,6 +887,11 @@ pub fn run_export(app: &mut App, what: usize, path: &std::path::Path, all_parts:
         4 => {
             files::write_safely(path, &files::midi(&s))?;
             Ok(files::midi_limits())
+        }
+        6 => {
+            let (x, notes) = crate::guitarpro::export(&s);
+            files::write_safely(path, &x)?;
+            Ok(std::iter::once("The file is ready. These things have no place in Guitar Pro or were simplified:".to_string()).chain(notes).collect())
         }
         _ => {
             let p = std::sync::Arc::new(crate::perform::perform(&s));
