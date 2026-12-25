@@ -6,6 +6,7 @@ use crate::draw::*;
 use crate::engrave::*;
 use crate::model::*;
 use crate::texts::*;
+use crate::tunings::Piece;
 use std::collections::BTreeMap;
 
 pub struct Buf {
@@ -539,7 +540,7 @@ pub fn staff(s: &Score, v: &View, sys: &Sys, ix: usize, an: &[StaffBar], is_top:
             ps.push(P { c, bar: b, x, w, top, bot, stem: None, grip: c.ev.id });
         }
     }
-    let tuning = &st.tuning;
+    let tuning = &st.open();
     if tab {
         tab_notes(&mut d, ix, &ps, tuning, linked);
     } else {
@@ -1423,6 +1424,35 @@ fn rows(d: &mut D, ix: usize, bars: &[&SysBar], ps: &[P], mine: &[&Span], ends: 
             d.text(f, t, size, x, y, Some(el(*b, m)));
         }
     }
+    // How a fretted instrument is tuned, over its first staff.
+    let st = &s.staves[ix];
+    if let Some(first) = bars.first().filter(|b| b.bar == 0 && s.staves[..ix].iter().all(|q| q.hidden || q.player != st.player)) {
+        if let Some(line) = s.tab_of(ix).map(|t| s.tuning_line(t)).filter(|l| !l.is_empty()) {
+            let set = s.style.plain_set(Kind::Technique);
+            let (f, size, k) = (set.font, set.size * sp, 0.85);
+            let ring = |n: u8| char::from_u32(0xE833 + n.min(9) as u32).unwrap();
+            let wide = |p: &Piece| match p {
+                Piece::Word(w) => text_width(f, w, size),
+                Piece::Circle(n) => glyph(Font::Music, ring(*n)).adv * 4.0 * sp * k,
+            };
+            let e = Some(Elem::Tuning { staff: ix });
+            let by = moved(&s.meta.moved, &format!("tuning{}", st.id));
+            let x0 = first.start;
+            let y = d.above(x0, x0 + line.iter().map(wide).sum::<f32>(), 0.9, 1.6) + by[1] * sp;
+            let mut x = x0 + by[0] * sp;
+            for p in &line {
+                match p {
+                    Piece::Word(w) => d.text(f, w, size, x, y, e),
+                    Piece::Circle(n) => {
+                        let bb = glyph(Font::Music, ring(*n)).bb;
+                        // Centred on the small letters beside it.
+                        d.g(ring(*n), x, y - 0.35 * size - (bb[1] + bb[3]) * 2.0 * sp * k, k, e)
+                    }
+                };
+                x += wide(p);
+            }
+        }
+    }
     let gr: Vec<_> = marks.iter().filter(|m| matches!(m.2.kind, MarkKind::Frets(_))).collect();
     let ys = d.row(&gr.iter().map(|g| (g.1 - 1.4 * sp, g.1 + 3.5 * sp)).collect::<Vec<_>>(), true, 0.7, 1.2);
     for ((b, x, m), y) in gr.into_iter().zip(ys) {
@@ -1783,16 +1813,16 @@ fn tab_notes(d: &mut D, ix: usize, ps: &[P], tuning: &[u8], linked: bool) {
                 let up = if from[1] > 0.0 { 0.35 } else { -0.35 } * sp;
                 d.line([from[0], y + up], [x - 0.25 * sp, y - up], 0.12, e);
             }
-            if note.slide {
+            if note.slide != Slide::No {
                 let next = ps.iter().find(|q| q.c.v == c.v && (q.bar, q.c.t) > (p.bar, c.t) && !q.c.ev.is_rest());
                 let rises = next.map_or(true, |q| q.c.ev.notes.iter().map(|n| n.pitch.midi()).max() > Some(note.pitch.midi()));
                 now.push((c.v, string, [x + w + 0.25 * sp, if rises { 1.0 } else { -1.0 }]));
             }
-            if note.bend > 0 {
+            if !note.bend.is_empty() {
                 let (bx, top) = (x + w + 1.2 * sp, -1.3 * sp);
                 d.push(Shape::Curve([[x + w + 0.1 * sp, y], [bx, y], [bx, y - 0.3 * sp], [bx, top]], 0.13 * sp), e, true);
                 d.push(Shape::Poly(vec![[bx, top - 0.5 * sp], [bx + 0.35 * sp, top + 0.3 * sp], [bx - 0.35 * sp, top + 0.3 * sp]]), e, true);
-                let t = match note.bend {
+                let t = match note.bend.peak().round() as i32 {
                     1 => "½".into(),
                     2 => "full".into(),
                     n if n % 2 == 0 => format!("{}", n / 2),

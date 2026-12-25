@@ -233,7 +233,7 @@ impl Score {
 
     /// Write an event at a position, tying over barlines and adding bars at the end if needed.
     /// Returns where it ends and the ids written as (bar, id).
-    pub fn put(&mut self, staff: usize, bar: usize, tick: Tick, voice: usize, e: Event) -> ((usize, Tick), Vec<(usize, Id)>) {
+    pub fn put(&mut self, staff: usize, bar: usize, tick: Tick, voice: usize, mut e: Event) -> ((usize, Tick), Vec<(usize, Id)>) {
         // Writing after the last bar adds one.
         if bar >= self.bars.len() {
             self.insert_bars(self.bars.len(), 1);
@@ -241,6 +241,11 @@ impl Score {
         let ts = self.time_at(bar);
         let len = self.bar_len(bar);
         if let Some(t) = e.tup {
+            // The very shortest values have no exact length in some tuplets, as two 128ths in the
+            // time of three. The next longer one that has takes their place.
+            while e.dur.ticks() * t.m as i64 % t.n as i64 != 0 && e.dur.base > 0 {
+                e.dur = Dur::new(e.dur.base - (e.dur.dots == 0) as i8, 0);
+            }
             if let Some((_, gs, ge)) = self.tup_at(staff, bar, voice, tick).filter(|x| x.0.id == t.id) {
                 let end = (tick + e.ticks()).min(ge);
                 let f = |x: Tick| (x - gs) * t.n as i64 / t.m as i64;
@@ -729,7 +734,7 @@ impl Score {
                 _ => 5,
             };
             let mirror = if kind == StaffKind::Tab { first } else { None };
-            let st = Staff { id: sid, player: id, kind, lines, clef: *c, tuning, mirror, size: 1.0, ossia: None, hidden: false, extra_gap: 0.0, cells: vec![blank.clone(); self.bars.len()] };
+            let st = Staff { id: sid, player: id, kind, lines, clef: *c, tuning, cents: vec![], capo: 0, tune_text: Default::default(), mirror, size: 1.0, ossia: None, hidden: false, extra_gap: 0.0, cells: vec![blank.clone(); self.bars.len()] };
             first = first.or(Some(sid));
             self.staves.insert(staff_at + i, st);
         }

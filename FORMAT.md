@@ -30,7 +30,8 @@ A reader refuses a `version` above the one it knows.
 
 **Instrument:** `key`, `name`, `abbr`, `program` (General MIDI, from 0; 128 = drum kit), `trans`, `lo`, `hi`.
 
-**Staff:** `player`, `kind` (`Standard`, `Percussion`, `Tab`), `lines`, `clef`, `tuning` (highest string first),
+**Staff:** `player`, `kind` (`Standard`, `Percussion`, `Tab`), `lines`, `clef`, `tuning` (highest string first), `cents`
+(fine tuning of each string), `capo` (its fret; not counted in `tuning`), `tune_text` (`Auto`, `Changed`, `All`, `Hidden`),
 `mirror` (id of the staff a linked tablature shows), `size`, `ossia` (first bar, end bar), `hidden`, `extra_gap`.
 
 **Cell** (one staff, one bar): `voices` (four lists of events), `marks`, `clefs`, and `instr` when the player changes
@@ -40,6 +41,15 @@ instrument. A voice is empty or fills its bar exactly.
 `tup` (`n` notes in the time of `m`, of length `base`), `notes`, `art` (bit set), `trem` (6 = buzz roll), `arpeggio`,
 `arp_dir` (1 up, −1 down), `grace`, `stem`, `beam`, `sub` (inner beams split here), `lyrics`, `finger`, `cue`,
 `slash` (`Time` = stemless slash, `Rhythm` = slash with a stem, `Kick` = small note above the staff; drawn at a fixed height), `hidden`, `dx`, `dy`, `color`.
+
+An event's `play` says how the hands sound it: `strike` (`Tap`, `Slap`, `Pop`), `whammy` (a curve, see below), `brush` and
+`rasg` (strums), `fade`, `wah`, `scrape`.
+
+**Note**, what a player of a fretted instrument does to it: `string` (0 = highest), `bend` (a curve: a list of
+`[part of the length, half steps]`), `slide` (`Legato`: the next note isn't struck again, `Shift`: it is), `slide_in` and
+`slide_out` (from or to nowhere in particular: 1 from below or upwards, −1 the other way), `hopo` (hammer-on or pull-off to
+the next note), `harm` (`kind` and `node`, the frets from the end of the string to where it is touched), `vib` (1 narrow,
+2 wide), `lh` (0 to 4, 5 = thumb), `rh` (0 to 4 = p i m a c), `circled` (show the string number).
 
 `art` bits, from 1 upwards: staccato, tenuto, accent, marcato, staccatissimo, fermata, up-bow, down-bow, harmonic,
 left-hand pizzicato, trill, mordent, short trill, turn, inverted turn, breath mark, caesura, snap pizzicato, scoop,

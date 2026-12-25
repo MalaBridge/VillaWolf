@@ -198,7 +198,7 @@ fn details(ui: &mut Ui, app: &mut App, t: &Theme) {
     match one {
         Some(Elem::Note { .. } | Elem::Rest { .. }) => note_details(ui, app, t),
         Some(e @ (Elem::Mark { .. } | Elem::Span { .. } | Elem::Tempo { .. } | Elem::Rehearsal { .. })) => mark_details(ui, app, t, e),
-        Some(e @ (Elem::Lyric { .. } | Elem::Meta(_) | Elem::Key { .. } | Elem::Time { .. } | Elem::Name { .. })) => {
+        Some(e @ (Elem::Lyric { .. } | Elem::Meta(_) | Elem::Key { .. } | Elem::Time { .. } | Elem::Name { .. } | Elem::Tuning { .. })) => {
             if ui.button("Change…").clicked() {
                 return app.retype(e);
             }
@@ -426,7 +426,7 @@ fn mixer(ui: &mut Ui, app: &mut App, t: &Theme) {
                 for (g, name) in SOUNDS.iter().filter(|x| (x.0 == 128) == (p.instr.program == 128)) {
                     if ui.selectable_label(*g == p.instr.program, *name).clicked() {
                         change(app, p.id, "Sound", |q| q.instr.program = *g);
-                        app.speaker.send(Msg::Tap(crate::perform::Hit { at: 0.0, dur: 0.6, tick: 0, ticks: Q, key: ((p.instr.lo as u16 + p.instr.hi as u16) / 2) as u8, vel: 0.7, player: 0, program: *g }));
+                        app.speaker.send(Msg::Tap(crate::perform::Hit { at: 0.0, dur: 0.6, tick: 0, ticks: Q, key: ((p.instr.lo as u16 + p.instr.hi as u16) / 2) as u8, vel: 0.7, player: 0, program: *g, curve: vec![] }));
                     }
                 }
             });

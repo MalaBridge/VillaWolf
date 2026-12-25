@@ -125,7 +125,11 @@ impl Score {
                 }
             }
             _ => {
-                let key = if let Elem::Name { staff } = e { Some(format!("name{}", self.staves[staff].id)) } else { key_of(e) };
+                let key = match e {
+                    Elem::Name { staff } => Some(format!("name{}", self.staves[staff].id)),
+                    Elem::Tuning { staff } => Some(format!("tuning{}", self.staves[staff].id)),
+                    _ => key_of(e),
+                };
                 let Some(key) = key else { return };
                 let map = match e {
                     Elem::Extra { staff, bar, voice, ev, .. } | Elem::Grace { staff, bar, voice, ev } | Elem::Lyric { staff, bar, voice, ev, .. } => match self.event_mut(staff, bar, voice, ev) {
@@ -179,6 +183,7 @@ impl Score {
             Elem::Key { bar } | Elem::Time { bar } | Elem::Number { bar } | Elem::Jump { bar, .. } => small(&self.bars[bar].moved),
             Elem::Meta(_) => small(&self.meta.moved),
             Elem::Name { staff } => Some(moved(&self.meta.moved, &format!("name{}", self.staves[staff].id))),
+            Elem::Tuning { staff } => Some(moved(&self.meta.moved, &format!("tuning{}", self.staves[staff].id))),
             Elem::Barline { .. } => None,
         }
     }

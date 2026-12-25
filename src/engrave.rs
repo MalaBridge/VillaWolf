@@ -388,7 +388,7 @@ pub fn analyse<'a>(s: &'a Score, staff: usize) -> Vec<StaffBar<'a>> {
         } else if s.concert && instr.trans.0 % 7 != 0 {
             (0, 0, key)
         } else {
-            Score::written_shift(instr, key)
+            Score::written_shift(&s.read_as(src, instr), key)
         };
         if let Some(x) = cell.clefs.iter().find(|x| x.tick == 0) {
             if !tab {

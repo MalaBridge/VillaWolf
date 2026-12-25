@@ -24,7 +24,7 @@ pub const PAGES: [Page; 3] = [
     ] },
     Page { name: "Staves", icon: Icon::Word("TAB"), cells: [
         Do("gtr.view.both"), Do("gtr.view.tab"), Do("gtr.view.notation"),
-        Blank, Blank, Blank,
+        Do("gtr.tuning"), Blank, Blank,
         Blank, Blank, Blank,
         Blank, Blank, Blank,
         Blank, Blank, Blank,

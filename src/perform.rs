@@ -17,6 +17,8 @@ pub struct Hit {
     pub vel: f32,
     pub player: usize,
     pub program: u8,
+    /// Pitch over time: (part of the length, half steps away from `key`). Empty stays on the key.
+    pub curve: Vec<(f32, f32)>,
 }
 /// One bar as it is played; a repeated bar appears several times.
 #[derive(Clone, Debug)]
@@ -284,6 +286,8 @@ pub fn perform(s: &Score) -> Performance {
         let glisses: Vec<&Span> = s.spans.iter().filter(|x| matches!(x.kind, SpanKind::GlissLine | SpanKind::GlissWavy) && x.staff == st.id).collect();
         let trills: Vec<(Tick, Tick)> = s.spans.iter().filter(|x| x.kind == SpanKind::Trill && x.staff == st.id).map(|x| (starts[x.b0] + x.t0, starts[x.b1] + x.t1)).collect();
         let mutes: Vec<(Tick, Tick)> = s.spans.iter().filter(|x| x.kind == SpanKind::PalmMute && x.staff == st.id).map(|x| (starts[x.b0] + x.t0, starts[x.b1] + x.t1)).collect();
+        // Strings tuned between the keys of a piano.
+        let fine = s.tab_of(si).map(|t| &s.staves[t]).filter(|t| t.cents.len() == t.tuning.len() && !t.cents.is_empty()).map(|t| (t.open(), t.cents.clone()));
         for v in 0..4 {
             // Notes still ringing because of a tie: key → index of the hit.
             let mut open: HashMap<u8, usize> = HashMap::new();
@@ -345,7 +349,7 @@ pub fn perform(s: &Score) -> Performance {
                     let ring = within(&pedals).map(|x| (x.1 - starts[b]).max(end)).map(|t| sec(t.min(pass.len)));
                     let keys: Vec<(u8, bool, &Note)> = e.notes.iter().map(|n| (if e.slash != Slash::No && st.kind == StaffKind::Percussion { 38 } else if st.kind == StaffKind::Percussion { drum_midi(&n.pitch, n.head) } else { n.pitch.midi().clamp(0, 127) as u8 }, n.tie, n)).collect();
                     let push = |p: &mut Performance, at: f64, dur: f64, key: u8, vel: f32, tk: Tick, tks: Tick| {
-                        p.hits.push(Hit { at: at.max(0.0), dur: dur.max(0.02), tick: pass.tick + tk, ticks: tks.max(Q / 64), key, vel, player: pi, program });
+                        p.hits.push(Hit { at: at.max(0.0), dur: dur.max(0.02), tick: pass.tick + tk, ticks: tks.max(Q / 64), key, vel, player: pi, program, curve: vec![] });
                         p.hits.len() - 1
                     };
                     // Grace notes steal a little time before the beat.
@@ -391,6 +395,12 @@ pub fn perform(s: &Score) -> Performance {
                             continue;
                         }
                         let h = push(&mut p, a + roll * ord as f64, stop - a, key, vel, t, tks);
+                        if let Some((open, cents)) = &fine {
+                            let off = crate::staffdraw::tab_frets(&e.notes, open).iter().find(|f| f.0 == i).map_or(0, |f| cents[f.1 as usize]);
+                            if off != 0 {
+                                p.hits[h].curve = vec![(0.0, off as f32 / 100.0)];
+                            }
+                        }
                         if tied {
                             open.insert(key, h);
                         }

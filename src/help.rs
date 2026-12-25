@@ -67,7 +67,7 @@ pub const ARTICLES: &[(&str, &str)] = &[
     ),
     (
         "Opening and exporting files",
-        "Open reads VillaWolf scores, Finale scores (.mus, .musx), MusicXML (.musicxml, .xml, .mxl) and MIDI files. Finale itself isn't needed. From Sibelius, export MusicXML and open that. After an import you see what couldn't be read.\nExport writes PDF, PNG, SVG, MusicXML, MIDI and WAV.\nMusicXML carries the notes and most marks to other programs, with the page layout, but not ossia staves or linked parts.\nMIDI carries only the performance. Imported MIDI is fitted to sixteenths and triplets, so expect to tidy it.\nVillaWolf's own files are plain text and their format is documented, so your music is never locked in.",
+        "Open reads VillaWolf scores, Finale scores (.mus, .musx), MusicXML (.musicxml, .xml, .mxl), Guitar Pro files of every version (.gp, .gpx, .gp5, .gp4, .gp3, .gtp) and MIDI files. Finale itself isn't needed. From Sibelius, export MusicXML and open that. After an import you see what couldn't be read.\nExport writes PDF, PNG, SVG, MusicXML, Guitar Pro (.gp), MIDI and WAV.\nMusicXML carries the notes and most marks to other programs, with the page layout, but not ossia staves or linked parts.\nMIDI carries only the performance. Imported MIDI is fitted to sixteenths and triplets, so expect to tidy it.\nVillaWolf's own files are plain text and their format is documented, so your music is never locked in.",
     ),
     (
         "Jazz charts",
@@ -98,6 +98,7 @@ pub const STATUS: &[(&str, &str, &str)] = &[
     ("Works", "Linked parts", "Parts follow the score and have their own page set-up and breaks. Extraction to a separate score."),
     ("Works", "Players", "Sixty-eight instruments with transposition and ranges, instrument changes, ossia staves, hiding empty staves."),
     ("Works", "Guitar tablature", "Linked or on its own, string choice, bends, slides, palm mute, let ring."),
+    ("Works", "Tunings and capo", "Ready-made and own tunings from three to ten strings, fine tuning in cents that is also heard, capo, and the line over the first staff. Changing them keeps the notes or keeps the frets."),
     ("Works", "Shortcuts", "The Sibelius keys for everything VillaWolf can do, and a window to change them. Not here, because the feature isn't: moving the playback line with Y and the brackets, real-time recording, colouring notes, and Space or Tab on the ends of lines."),
     ("Works", "Filters", "Select a passage and keep only one kind of thing in it, such as lyrics, dynamics or the top note of each chord, then copy, cut or delete just that. Comments, page numbers and instrument changes can't be filtered."),
     ("Works", "Project files", "Documented plain-text format, safe saving, recovery copies, fifteen backups per score."),
@@ -106,6 +107,7 @@ pub const STATUS: &[(&str, &str, &str)] = &[
     ("Basic", "Figured bass", "Typed under the bass and read from MusicXML and from Finale files written with the font Eisenach. It isn't played yet, and it doesn't change when you transpose."),
     ("Basic", "Playback", "Built-in synthesized instruments with mixer, loop, metronome, speed, repeats, dynamics and gradual tempo changes. No sampled sounds or plug-ins."),
     ("Basic", "Finale files", "Reads .mus and .musx through the open-source converter denigma. Fretboard diagrams, guitar bends, slash notation and playback channels don't come across yet."),
+    ("Works", "Guitar Pro files", "Reads versions 1 to 8 with tunings, capo, fingerings, techniques, chord diagrams, lyrics and repeats, and writes .gp for versions 7 and 8. Sounds, effects and page layout are not read. Written files were checked by reading them back here, not yet in Guitar Pro itself."),
     ("Basic", "MusicXML", "Reads and writes the common elements and lists what it skips. Page size, staff distances, line thickness, breaks, colours and moved words come along. Files in the rarer “timewise” form are refused with an explanation."),
     ("Basic", "MIDI files", "Export of the full performance. Import fits rhythms to sixteenths and triplets."),
     ("Basic", "MIDI keyboard", "Step entry with chords. Checked with simulated keys only, not yet with real keyboards."),
