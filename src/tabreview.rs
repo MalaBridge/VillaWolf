@@ -235,7 +235,8 @@ fn check(ui: &mut Ui, r: &mut Review, t: &Theme, open: &mut bool) -> bool {
         ui.checkbox(&mut r.all, "Show what was read").on_hover_text("Writes every number over the page as it was understood");
     });
     // The window has the keyboard: digits write, Delete removes, Tab goes on, Enter agrees.
-    let free = ui.memory(|m| m.focused().is_none_or(|id| text_edit::TextEditState::load(ui.ctx(), id).is_none()));
+    let focus = ui.memory(|m| m.focused());
+    let free = focus.is_none_or(|id| text_edit::TextEditState::load(ui.ctx(), id).is_none());
     if free && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
         r.pick = None;
     }

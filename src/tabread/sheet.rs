@@ -295,13 +295,25 @@ impl<'a> Device<'a> for Pen {
             self.fill(&p, c, r);
             if dark(c) {
                 let parts = subs(&p);
-                let whole = bb(&p);
-                // Several outlines in each other are one sign; apart from each other they are strokes.
-                let nested = parts.len() > 1 && parts.iter().any(|s| { let b = bb(s); (b[2] - b[0]) > 0.9 * (whole[2] - whole[0]) && (b[3] - b[1]) > 0.9 * (whole[3] - whole[1]) });
-                if nested && whole[2] - whole[0] < 40.0 {
-                    self.sheet.signs.push(Sign { text: String::new(), bb: whole, em: whole[3] - whole[1], sure: 0.0, look: skia(&p).and_then(|p| Look::from_path(&p)) });
-                } else {
-                    parts.iter().for_each(|s| self.filled(s));
+                // An outline within another one is a hole in the same sign, such as in a "0".
+                let boxes: Vec<[f32; 4]> = parts.iter().map(bb).collect();
+                let small = |b: &[f32; 4]| b[2] - b[0] < 40.0;
+                let area = |b: &[f32; 4]| (b[2] - b[0]) * (b[3] - b[1]);
+                let mut around: Vec<usize> = (0..parts.len()).collect();
+                if parts.len() < 5000 {
+                    for (i, b) in boxes.iter().enumerate() {
+                        let outer = boxes.iter().enumerate().filter(|(j, o)| *j != i && small(o) && o[0] <= b[0] && o[1] <= b[1] && o[2] >= b[2] && o[3] >= b[3] && area(o) > area(b)).max_by(|x, y| area(x.1).total_cmp(&area(y.1)));
+                        around[i] = outer.map_or(i, |o| o.0);
+                    }
+                }
+                for (i, s) in parts.iter().enumerate().filter(|(i, _)| around[*i] == *i) {
+                    if around.iter().filter(|a| **a == i).count() == 1 {
+                        self.filled(s);
+                        continue;
+                    }
+                    let sign: BezPath = parts.iter().zip(&around).filter(|x| *x.1 == i).flat_map(|x| x.0.elements().iter().copied()).collect();
+                    let b = boxes[i];
+                    self.sheet.signs.push(Sign { text: String::new(), bb: b, em: b[3] - b[1], sure: 0.0, look: skia(&sign).and_then(|p| Look::from_path(&p)) });
                 }
             }
         }
