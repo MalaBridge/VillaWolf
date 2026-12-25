@@ -166,6 +166,8 @@ pub fn open(mut files: Vec<PathBuf>, p: &Progress) -> Result<Found, String> {
     if f.count() == 0 {
         return Err("No tablature was found on these pages. VillaWolf looks for staves of four to eight lines with fret numbers on them. Handwritten tablature can't be read, and a small or blurred picture may need a better scan, at 200 dots per inch or more.".into());
     }
+    f.split();
+    f.others.iter_mut().for_each(finish);
     finish(&mut f);
     Ok(f)
 }

@@ -465,6 +465,24 @@ fn side(ui: &mut Ui, r: &mut Review, t: &Theme) {
             ui.add(Label::new(RichText::new("Click a number to change or delete it, or type the fret. Click an empty place on a string to add a number that was missed.").font(narrow(13.5)).color(t.dim)).wrap());
         }
     }
+    if !f.others.is_empty() {
+        ui.add_space(12.0);
+        head(ui, "Instrument on the page");
+        let label = |f: &Found, i: usize| format!("{}{}: {} strings, {} notes", if i == 0 { "This one" } else { "Other " }, if i == 0 { String::new() } else { i.to_string() }, f.tuning.len(), f.count());
+        let mut to = None;
+        ComboBox::from_id_salt("tab part").selected_text(label(f, 0)).width(190.0).show_ui(ui, |ui| {
+            for (i, o) in f.others.iter().enumerate() {
+                if ui.selectable_label(false, label(o, i + 1)).clicked() {
+                    to = Some(i);
+                }
+            }
+        });
+        ui.add(Label::new(RichText::new("Several instruments play together here. The score gets the one you choose.").font(narrow(13.5)).color(t.dim)).wrap());
+        if let Some(i) = to {
+            f.swap(i);
+            r.pick = None;
+        }
+    }
     ui.add_space(12.0);
     head(ui, "Title");
     let e = ui.add(TextEdit::singleline(&mut f.title).desired_width(190.0));

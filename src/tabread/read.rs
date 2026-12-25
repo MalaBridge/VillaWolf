@@ -395,10 +395,20 @@ pub fn page(s: &Sheet, ix: usize, f: &mut Found) {
     any.sort_by(|a, b| a.0.total_cmp(&b.0));
     let joined = |i: usize| { let (a, b) = (any[i], any[i + 1]); s.segs.iter().any(|l| l.upright() && (l.x() - a.2).abs() < 14.0 && l.a[1].min(l.b[1]) < a.1 + 2.0 && l.a[1].max(l.b[1]) > b.0 - 2.0) };
     let mut i = 0;
+    // Which instrument of its system every tablature is.
+    let mut part = vec![(0u8, 0u8); tabs.len()];
     while i < any.len() {
         let mut j = i;
         while j + 1 < any.len() && joined(j) {
             j += 1;
+        }
+        let mut seen: Vec<u8> = vec![];
+        for a in any[i..=j].iter().filter(|a| a.3) {
+            if let Some(k) = tabs.iter().position(|t| t.0.top() == a.0) {
+                let n = tabs[k].0.y.len() as u8;
+                part[k] = (n, seen.iter().filter(|x| **x == n).count() as u8);
+                seen.push(n);
+            }
         }
         if !any[i..=j].iter().any(|a| a.3) {
             if let Some(p) = plain.iter().position(|p| p.top() == any[i].0) {
@@ -422,16 +432,14 @@ pub fn page(s: &Sheet, ix: usize, f: &mut Found) {
             continue;
         }
         let (st, nums) = &tabs[k];
-        if strings.is_some_and(|n| n != st.y.len()) {
-            f.notes.push(format!("Page {} has another instrument with {} strings. Only the first one was read; save that part as its own PDF to read it.", ix + 1, st.y.len()));
-            continue;
-        }
         // The notation staff that belongs to it is the nearest one above.
+        let from = f.measures.len();
         let above = if k > 0 { tabs[k - 1].0.foot() } else { 0.0 };
         let notes = plain.iter().filter(|p| p.foot() < st.top() && p.top() > above && st.top() - p.foot() < 16.0 * st.gap && (p.x0 - st.x0).abs() < 3.0 * st.gap).max_by(|a, b| a.top().total_cmp(&b.top()));
         let ceiling = above.max(notes.map_or(0.0, |n| plain.iter().filter(|p| p.foot() < n.top()).map(|p| p.foot()).fold(0.0, f32::max)));
         let floor = plain.iter().map(|p| p.top()).chain(tops.iter().copied()).filter(|t| *t > st.foot()).fold(s.h, f32::min);
         System { s, st, nums, notes, ceiling, floor, single: &single, text: &text, page: ix }.read(f);
+        f.measures[from..].iter_mut().for_each(|m| m.part = part[k]);
     }
 }
 
