@@ -558,10 +558,15 @@ pub fn page(p: &Picture) -> Sheet {
         if s.w > 0.32 * big || near(x, y).is_none_or(|n| n.1 > 9.0) {
             continue;
         }
-        let v = seg(&s, k);
+        let mut v = seg(&s, k);
         if !v.upright() && (v.a[0] - v.b[0]).abs() > 0.12 * big * k {
             continue;
         }
+        // The beginning of a flag must not make the stem lean.
+        let mut xs: Vec<usize> = dots.iter().map(|d| d % w).collect();
+        xs.sort_unstable();
+        let x0 = (xs[xs.len() / 2] as f32 + 0.5) * k;
+        (v.a[0], v.b[0]) = (x0, x0);
         // Numbers on neighbouring strings can look like one broken stroke.
         let tab = near(x, y).is_some_and(|n| n.1 == 0.0 && n.0.y.len() != 5);
         if tab {
