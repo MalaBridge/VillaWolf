@@ -319,6 +319,9 @@ fn find_lines(m: &Ink) -> (Vec<(Stroke, Vec<usize>)>, Vec<Staff>, f32) {
                 None => st.push(s),
             }
         }
+        // Lines of different staves that happen to lie evenly.
+        let g = usual(&st);
+        st.retain(|s| (0.5 * g..1.75 * g).contains(&s.gap));
         // Chord diagrams side by side line up like a staff, but all their lines stop at once.
         st.retain(|s| {
             let (x0, x1) = ((s.x0 / k) as usize, ((s.x1 / k) as usize).min(m.w));
@@ -403,6 +406,12 @@ fn rows(m: &Ink, k: f32) -> Vec<(f32, f32, f32)> {
     out.sort_by(|a, b| a.0.total_cmp(&b.0));
     out
 }
+/// The middle one of the gaps of all staves.
+fn usual(st: &[Staff]) -> f32 {
+    let mut v: Vec<f32> = st.iter().map(|s| s.gap).collect();
+    v.sort_by(f32::total_cmp);
+    v.get(v.len() / 2).copied().unwrap_or(7.0)
+}
 fn seg(s: &Stroke, k: f32) -> Seg {
     Seg { a: s.a.map(|x| x * k), b: s.b.map(|x| x * k), w: s.w * k }
 }
@@ -448,7 +457,7 @@ pub fn page(p: &Picture) -> Sheet {
         }
     }
     // Staves are read best when their gap is near the one of a printed page.
-    if let Some(g) = st.iter().map(|s| s.gap).reduce(f32::max).filter(|g| !(4.5..11.0).contains(g)) {
+    if let Some(g) = Some(usual(&st)).filter(|g| !(4.5..11.0).contains(g)) {
         let by = 7.0 / g;
         k *= by;
         st.iter_mut().for_each(|s| {
@@ -522,10 +531,11 @@ pub fn page(p: &Picture) -> Sheet {
     let thin: Vec<bool> = (0..w * h).map(|i| on[i] && across[i] <= slim).collect();
     // Time signatures: two numbers that fill a staff together. They come first, as a "4" has a stem too.
     let whole = blobs(&on, w, h);
-    for s in st.iter().filter(|s| s.y.len() == 5) {
+    for s in &st {
         let g = s.gap / k;
+        let five = s.y.len() == 5;
         let (top, foot) = (s.top() / k, s.foot() / k);
-        let mut part: Vec<&Blob> = whole.iter().filter(|b| b.y0 as f32 > top - 0.45 * g && (b.y1 as f32) < foot + 0.45 * g && b.x0 as f32 > s.x0 / k + 0.3 * g && (b.x1 as f32) < s.x1 / k && ((b.x1 - b.x0) as f32) < 3.4 * g && b.dots.len() as f32 > 0.02 * g * g).collect();
+        let mut part: Vec<&Blob> = whole.iter().filter(|b| b.y0 as f32 > top - 0.45 * g && (b.y1 as f32) < foot + 0.45 * g && b.x0 as f32 > s.x0 / k + if five { 0.3 } else { 1.95 } * g && (b.x1 as f32) < s.x1 / k && ((b.x1 - b.x0) as f32) < 3.4 * g && b.dots.len() as f32 > 0.02 * g * g).collect();
         part.sort_by_key(|b| b.x0);
         let mut i = 0;
         while i < part.len() {
@@ -538,13 +548,17 @@ pub fn page(p: &Picture) -> Sheet {
             i = j;
             let (y0, y1) = (set.iter().map(|b| b.y0).min().unwrap() as f32, set.iter().map(|b| b.y1).max().unwrap() as f32);
             let wide = (to - set[0].x0) as f32;
-            if y1 - y0 < 3.5 * g || !(0.9 * g..3.4 * g).contains(&wide) {
+            // Frets on top of each other are smaller.
+            if !five && (set[0].x0 as f32 > s.x0 / k + 5.0 * g || !set.iter().any(|b| (b.y1 - b.y0) as f32 > 1.3 * g) || (y0 + y1 - top - foot).abs() > g || !(2.2 * g..3.7 * g).contains(&(y1 - y0)) || wide < 0.6 * g || wide > 2.4 * g) {
                 continue;
             }
-            let mid = ((top + foot) / 2.0) as usize;
+            if five && y1 - y0 < 3.5 * g || five && !(0.9 * g..3.4 * g).contains(&wide) {
+                continue;
+            }
+            let mid = if five { (top + foot) / 2.0 } else { (y0 + y1) / 2.0 } as usize;
             let (a, z): (Vec<u32>, Vec<u32>) = set.iter().flat_map(|b| b.dots.iter().copied()).partition(|d| (*d as usize / w) < mid);
             let read = |d: &[u32]| -> Option<Vec<(char, f32, Blob)>> {
-                let one = |b: Blob| shape::music(&b.look(w), (b.y1 - b.y0) as f32 / g).filter(|m| ('\u{E080}'..='\u{E089}').contains(&m.0) && m.1 > 0.62).map(|m| (m.0, m.1, b));
+                let one = |b: Blob| shape::music(&b.look(w), if five { (b.y1 - b.y0) as f32 / g } else { 2.0 }).filter(|m| ('\u{E080}'..='\u{E089}').contains(&m.0) && m.1 > if five { 0.62 } else { 0.55 }).map(|m| (m.0, m.1, b));
                 let all = Blob::of(d.to_vec(), w)?;
                 let (x0, n) = (all.x0, all.x1 - all.x0);
                 if (n as f32) < 2.1 * g {
