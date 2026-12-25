@@ -298,6 +298,7 @@ static LIST: &[Command] = &[
     k("play.metro", "Metronome", "Sound", "Alt+M", Line("metro"), "Click", ""),
     k("play.slower", "Slower", "Sound", "Alt+Minus", Word("−"), "", "speed tempo"),
     k("play.faster", "Faster", "Sound", "Alt+Equals", Word("+"), "", "speed tempo"),
+    k("play.micro", "Micro-Rhythm", "Sound", "", Line("micro"), "Micro-Rhythm", "groove swing samba feel humanize timing triplets sixteenths playback"),
     k("play.hear", "Hear notes while writing", "Sound", "", Line("hear"), "Hear notes", ""),
     k("play.midi", "MIDI keyboard", "Sound", "", Line("keys"), "MIDI input", "controller device"),
     // guitar
@@ -507,6 +508,7 @@ pub const TABS: &[(&str, &[(&str, &[&str])])] = &[
         &[
             ("Transport", &["play.toggle", "play.start", "play.loop", "play.metro"]),
             ("Speed", &["play.slower", "play.faster"]),
+            ("Feel", &["play.micro"]),
             ("Balance", &["pane.mixer"]),
             ("Writing", &["play.hear", "play.midi"]),
             ("Guitar", &["gtr.bend.1", "gtr.bend.2", "gtr.slide", "span.13", "span.14", "gtr.string.up", "gtr.string.down"]),
@@ -1101,6 +1103,7 @@ impl App {
                 self.play_changed();
                 self.say(&format!("Playing at {:.0} % speed", self.speed * 100.0));
             }
+            "play.micro" => self.dialog = Some(Dialog::MicroRhythm),
             "play.hear" => {
                 self.prefs.hear_notes = !self.prefs.hear_notes;
                 self.prefs.save();

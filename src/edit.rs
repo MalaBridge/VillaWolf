@@ -375,11 +375,11 @@ impl Score {
         self.bars.splice(at..at, (0..n).map(|_| Arc::new(Bar::default())));
         if at == 0 && self.bars.len() > n {
             // The opening signatures belong to the first bar.
-            let (t, k) = (self.bars[n].time, self.bars[n].key);
+            let (t, k, m) = (self.bars[n].time, self.bars[n].key, self.bars[n].micro.clone());
             let first = self.bar_mut(0);
-            (first.time, first.key) = (t, k);
+            (first.time, first.key, first.micro) = (t, k, m);
             let old = self.bar_mut(n);
-            (old.time, old.key) = (None, None);
+            (old.time, old.key, old.micro) = (None, None, None);
         }
         if was_end && self.bars[at - 1].barline == Barline::Final {
             self.bar_mut(at - 1).barline = Barline::Normal;
@@ -418,7 +418,7 @@ impl Score {
         }
         let n = b - a;
         let after = b.min(self.bars.len() - 1);
-        let (time, key) = (self.time_at(after), self.key_at(after));
+        let (time, key, micro) = (self.time_at(after), self.key_at(after), self.micro_at(after));
         let clefs: Vec<Clef> = (0..self.staves.len()).map(|s| self.clef_at(s, after, 0)).collect();
         let last = b == self.bars.len();
         let last_line = self.bars[b - 1].barline;
@@ -441,6 +441,7 @@ impl Score {
             if self.key_at(a) != key || a == 0 {
                 self.bar_mut(a).key = Some(key);
             }
+            self.start_micro(a, &micro);
         }
         if last && a > 0 {
             self.bar_mut(a - 1).barline = last_line;
