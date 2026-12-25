@@ -71,6 +71,8 @@ pub struct SysBar {
     pub start: f32,
     pub cols: Vec<(Tick, f32)>,
     pub len: Tick,
+    /// The part of its width that follows the bar's stretch, in mm.
+    pub flex: f32,
 }
 impl SysBar {
     pub fn x_at(&self, t: Tick) -> f32 {
@@ -554,7 +556,8 @@ fn measure_unit(s: &Score, v: &View, an: &[Vec<StaffBar>], b: usize, n: usize) -
         tail += 1.0;
     }
     if n > 1 {
-        return Unit { b, n, head, cols: vec![(0, 0.0, 0.0)], nat: 11.0, spring: 8.0, tail };
+        let g = 8.0 * bar.stretch;
+        return Unit { b, n, head, cols: vec![(0, 0.0, 0.0)], nat: 3.0 + g, spring: g, tail };
     }
     let len = s.bar_len(b);
     let mut ticks: Vec<Tick> = an.iter().flat_map(|a| a[b].chords.iter().map(|c| c.t)).collect();
@@ -716,6 +719,9 @@ struct Drawn {
     offs: Vec<f32>,
     above: f32,
     below: f32,
+    /// Room added by hand above the first staff, and above all of them together.
+    lift: f32,
+    hand: f32,
 }
 
 pub fn layout(s: &Score, v: &View) -> Layout {
@@ -762,6 +768,11 @@ pub fn layout(s: &Score, v: &View) -> Layout {
     };
     let left = su.margins[3];
     let avail = su.w - su.margins[1] - left;
+    // How far the edges of the system starting at a bar were moved in by hand.
+    let edges = |b: usize| -> (f32, Option<f32>) {
+        let e = if v.strip { None } else { su.edges.get(&b) };
+        e.map_or((0.0, None), |e| (e.left * sp, e.right.map(|r| r * sp)))
+    };
 
     // Best set of system breaks: least squared slack over the whole score.
     let n = un.len();
@@ -776,7 +787,8 @@ pub fn layout(s: &Score, v: &View) -> Layout {
             if best[i].0 == f64::MAX {
                 continue;
             }
-            let room = avail - indent(i == 0) - prefix(un[i].b);
+            let (el, er) = edges(un[i].b);
+            let room = (avail - indent(i == 0) - prefix(un[i].b) - el - er.unwrap_or(0.0)).max(10.0 * sp);
             if opens(i) {
                 // A line with a break on both sides stays one line if a little squeezing does it,
                 // and with a lot of squeezing when it was asked for as one system.
@@ -830,14 +842,15 @@ pub fn layout(s: &Score, v: &View) -> Layout {
         let us = &un[i..j];
         let b0 = us[0].b;
         let b1 = us.last().unwrap().b + us.last().unwrap().n;
-        let x0 = left + indent(k == 0);
+        let (el, er) = edges(b0);
+        let x0 = left + indent(k == 0) + el;
         let pre = prefix(b0);
         let tail_w = courtesy(b1);
         let nat: f32 = us.iter().enumerate().map(|(q, u)| (u.nat + u.tail + if q == 0 { 0.0 } else { u.head }) * sp).sum();
-        let room = left + avail - x0 - pre - tail_w;
+        let room = (left + avail - er.unwrap_or(0.0) - x0 - pre - tail_w).max(8.0 * sp);
         let springs: f32 = us.iter().map(|u| u.spring).sum::<f32>().max(0.1);
         let last = k + 1 == count;
-        let extra = if v.strip || (last && nat < room * 0.5) { 0.0 } else { room - nat };
+        let extra = if v.strip || (last && nat < room * 0.5 && er.is_none()) { 0.0 } else { room - nat };
         // Text-heavy bars can be a touch too wide; squeeze evenly rather than run off the page.
         let (extra, squeeze) = if extra < 0.0 { (0.0, room / nat) } else { (extra, 1.0) };
         let mut x = x0;
@@ -847,7 +860,7 @@ pub fn layout(s: &Score, v: &View) -> Layout {
             let start = x + if q == 0 { pre } else { u.head * sp * squeeze };
             let f = |nx: f32, c: f32| start + nx * sp * squeeze + extra * c / springs;
             let x1 = f(u.nat + u.tail, u.spring);
-            bars.push(SysBar { bar: u.b, n: u.n, x0: bx0, x1, start, cols: u.cols.iter().map(|c| (c.0, f(c.1, c.2))).collect(), len: s.bar_len(u.b) });
+            bars.push(SysBar { bar: u.b, n: u.n, x0: bx0, x1, start, cols: u.cols.iter().map(|c| (c.0, f(c.1, c.2))).collect(), len: s.bar_len(u.b), flex: u.spring * (sp * squeeze + extra / springs) });
             x = x1;
         }
         let x1 = x + tail_w;
@@ -868,13 +881,22 @@ pub fn layout(s: &Score, v: &View) -> Layout {
         let mut bufs: Vec<Buf> = vis.iter().enumerate().map(|(r, &q)| staffdraw::staff(s, v, &sys0, v.staves[q], &an[q], r == main, sp)).collect();
         // Stack the staves, opening up wherever the music needs it.
         let mut offs = vec![0.0f32];
+        let by = |ix: usize| {
+            let id = s.staves[ix].id;
+            if v.strip { su.gaps_strip.get(&id).copied().unwrap_or(0.0) * sp } else { su.gap(b0, b1, id) * sp }
+        };
+        let lift = by(bufs[0].ix);
+        let mut hand = lift;
         for r in 1..bufs.len() {
             let st = &s.staves[bufs[r].ix];
             let rule = (su.staff_gap + st.extra_gap) * sp;
             let clear = if s.style.avoid_collisions { staffdraw::clearance(&bufs[r - 1], &bufs[r]) + 1.0 * sp } else { 0.0 };
             let prev_ossia = s.staves[bufs[r - 1].ix].ossia.is_some();
             let gap = if prev_ossia { clear.max(2.5 * sp) } else { rule.max(clear) };
-            offs.push(offs[r - 1] + bufs[r - 1].height + gap);
+            // Whoever moves a staff by hand may bring it closer than the rule allows.
+            let own = by(bufs[r].ix).max(1.0 * sp - gap);
+            hand += own;
+            offs.push(offs[r - 1] + bufs[r - 1].height + gap + own);
         }
         let above = bufs.iter().zip(&offs).map(|(b, o)| b.top_extent() - o).fold(0.0, f32::max);
         let lasth = offs.last().unwrap() + bufs.last().unwrap().height;
@@ -883,7 +905,7 @@ pub fn layout(s: &Score, v: &View) -> Layout {
         for b in &mut bufs {
             b.drop_sky();
         }
-        Drawn { sys: Sys { staves, ..sys0 }, bufs, offs, above, below }
+        Drawn { sys: Sys { staves, ..sys0 }, bufs, offs, above, below, lift, hand }
     });
 
     // Pages.
@@ -910,9 +932,9 @@ pub fn layout(s: &Score, v: &View) -> Layout {
             let h = d.offs.last().unwrap() + d.bufs.last().unwrap().height;
             let line = if q > a {
                 // From the last staff of one system to the first of the next.
-                y + (su.system_gap * sp * k).max(drawn[q - 1].below + d.above + 1.5 * sp)
+                y + ((su.system_gap * sp * k).max(drawn[q - 1].below + d.above + 1.5 * sp) + d.lift).max(1.0 * sp)
             } else {
-                y + d.above.max(if first { 0.0 } else { 2.0 * sp })
+                (y + d.above.max(if first { 0.0 } else { 2.0 * sp }) + d.lift).max(2.0 * sp)
             };
             if q > a && line + h + d.below > bottom {
                 break;
@@ -962,12 +984,14 @@ pub fn layout(s: &Score, v: &View) -> Layout {
         let (top, bottom) = limits(first_page);
         let on: Vec<(Drawn, f32)> = lines.into_iter().map(|y| (group.next().unwrap(), y)).collect();
         // Spread what is left over, unless the page is mostly empty.
-        let spare = bottom - end;
+        let room = bottom - end;
+        // Staves moved by hand don't push the others about, as long as there is room for that.
+        let spare = room + on.iter().map(|x| x.0.hand).sum::<f32>();
         let last_page = i == count;
         let staff_gaps: usize = on.iter().map(|x| x.0.offs.len() - 1).sum();
         let weights = (on.len() - 1) as f32 * 2.0 + staff_gaps as f32;
         let full = 1.0 - spare / (bottom - top);
-        let each = if su.justify && weights > 0.0 && spare > 0.0 && !forced && full > if last_page { 0.8 } else { 0.55 } { (spare / weights).min(6.0 * sp) } else { 0.0 };
+        let each = if su.justify && weights > 0.0 && spare > 0.0 && !forced && full > if last_page { 0.8 } else { 0.55 } { (spare / weights).min(6.0 * sp).min((room / weights).max(0.0)) } else { 0.0 };
         let mut pg = Page { w: su.w, h: su.h, items: vec![], systems: vec![], hash: 0 };
         let mut shift = 0.0;
         for (q, (d, y)) in on.into_iter().enumerate() {

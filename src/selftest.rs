@@ -171,7 +171,8 @@ impl SelfTest {
                                 self.keep = sh.app.describe();
                                 raw.events.push(b(p, true));
                             }
-                            6 => raw.events.push(Event::PointerMoved(p - vec2(0.0, sp * 0.7))),
+                            // Far enough to count as a drag on a small page too, then to the place.
+                            6 => raw.events.push(Event::PointerMoved(p - vec2(0.0, (sp * 0.7).max(12.0)))),
                             7 => raw.events.push(Event::PointerMoved(p - vec2(0.0, sp * 1.02))),
                             8 => raw.events.push(b(p - vec2(0.0, sp * 1.02), false)),
                             _ => raw.events.push(Event::PointerGone),

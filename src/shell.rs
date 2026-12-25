@@ -76,11 +76,11 @@ const ON_BARS: Groups = &[
     ("Passage", &["edit.copy", "edit.paste", "edit.repeat", "edit.delete", "pitch.transpose", "play.loop"]),
     ("Bars", &["bars.insert", "bars.delete", "bar.time", "bar.key"]),
     ("Barlines", &["line.0", "line.1", "line.2", "rep.start", "rep.end", "rep.simile", "volta.1", "volta.2"]),
-    ("Layout", &["page.makesystem", "page.makepage", "page.four", "page.system", "page.page", "page.wider", "page.narrower"]),
+    ("Layout", &["page.makesystem", "page.makepage", "page.four", "page.system", "page.page", "page.wider", "page.narrower", "page.reset", "align.row", "align.column"]),
     ("Arrange", &["arr.explode", "arr.reduce", "arr.double", "arr.halve", "arr.retro", "arr.invert"]),
     ("More staves", &["players.ossia", "players.change"]),
 ];
-const ON_MARK: Groups = &[("This mark", &["edit.delete", "stem.flip", "page.reset"])];
+const ON_MARK: Groups = &[("This mark", &["edit.delete", "stem.flip", "page.reset"]), ("Align", &["align.row", "align.column"])];
 const ON_CARET: Groups = &[
     ("Next note", &["dur.0", "dur.1", "dur.2", "dur.3", "dur.4", "dur.5", "dur.dot", "write.rest"]),
     ("Accidental", &["acc.-2", "acc.-1", "acc.0", "acc.1", "acc.2", "note.tie"]),
@@ -167,7 +167,7 @@ impl Shell {
             Sel::Items(v) => match v[0] {
                 Elem::Note { staff, .. } | Elem::Rest { staff, .. } if s.staves[staff].kind == StaffKind::Tab => Some(("GUITAR", ON_GUITAR)),
                 Elem::Note { .. } | Elem::Rest { .. } => Some(("NOTE", ON_NOTE)),
-                Elem::Mark { .. } | Elem::Span { .. } | Elem::Tempo { .. } | Elem::Rehearsal { .. } | Elem::Lyric { .. } => Some(("MARK", ON_MARK)),
+                Elem::Mark { .. } | Elem::Span { .. } | Elem::Tempo { .. } | Elem::Rehearsal { .. } | Elem::Lyric { .. } | Elem::Extra { .. } | Elem::Jump { .. } | Elem::Number { .. } | Elem::Change { .. } | Elem::Meta(_) | Elem::Name { .. } => Some(("MARK", ON_MARK)),
                 _ => Some(("BARS", ON_BARS)),
             },
         }

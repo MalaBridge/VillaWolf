@@ -14,6 +14,7 @@ printed page use the same list, so they agree.
 | `app`, `act`, `commands` | open score, undo and selection; what each command does; the command list |
 | `keypad` | the six pages, tied to the places of the number pad; `vendor/egui-winit` tells that pad from the top row |
 | `jazz` | time slashes, kicks over time, stop time, polychords and styles |
+| `place`, `align` | what a passage holds; moving things, bar lines, staves and system ends by hand; resizing and lining up |
 | `filter` | narrowing a selection to one kind of thing, and copying only that |
 | `icons` | the SVG icons in `assets/icons`, each drawn at exactly its size on the screen |
 | `shell`, `canvas`, `panes`, `dialogs`, `look`, `help` | the window |
@@ -27,6 +28,8 @@ printed page use the same list, so they agree.
 - **Sounding pitch is stored.** Changing an instrument or viewing at concert pitch never alters the music.
 - **Parts are views.** A part has page settings and a list of players, not a copy of the notes.
 - **Manual adjustments belong to their object**, in staff spaces, so they survive re-spacing and a new page size.
+- **A drag is worked out from its beginning.** Each moment starts again from the score as it was when the button went
+  down, so a drag is one step to undo and never adds up rounding.
 - **Every command is in one list** (`commands.rs`). Ribbon, search, shortcuts and tests all read it.
 - **Pages are drawn in tiles** of 512 pixels by the processor, so the graphics chip only has to show pictures.
 

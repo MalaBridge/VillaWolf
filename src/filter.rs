@@ -152,7 +152,7 @@ fn is_voice(id: &str) -> bool {
 }
 
 /// Everything in a passage that a filter can pick.
-fn everything(s: &Score, r: &Range) -> Vec<Elem> {
+pub fn everything(s: &Score, r: &Range) -> Vec<Elem> {
     let mut out = vec![];
     let last = r.b.0.min(s.bars.len() - 1);
     let inside = |at: (usize, Tick)| at >= r.a && at < r.b;
@@ -222,6 +222,15 @@ pub struct Picked {
     shared: Vec<(usize, Tick, Shared)>,
     /// Lines for the whole score.
     lines: Vec<(Tick, Tick, Span)>,
+}
+
+impl Picked {
+    /// For a place inside a bar, where bar lines and endings make no sense.
+    pub fn without_bars(mut self) -> Picked {
+        self.shared.retain(|x| !matches!(x.2, Shared::Barline(..)));
+        self.lines.retain(|x| x.2.kind != SpanKind::Volta);
+        self
+    }
 }
 
 impl Score {
@@ -314,7 +323,31 @@ impl Score {
             shared: shared.into_iter().map(|(b, t, x)| (b - bar, t, x)).collect(),
             lines: lines.into_iter().map(|(a, b, x)| (a - start, b - start, x)).collect(),
         };
-        Some(Clip { len: end - start, staves: out, from: self.instr_at(first, bar).abbr.clone(), picked: Some(picked) })
+        Some(Clip { len: end - start, staves: out, from: self.instr_at(first, bar).abbr.clone(), picked: Some(picked), shared: Picked::default() })
+    }
+    /// What belongs to every staff in a passage: tempos, rehearsal marks, jumps, special bar
+    /// lines, endings and gradual tempo changes.
+    pub fn shared_in(&self, r: &Range) -> Picked {
+        let mut p = Picked::default();
+        let start = self.bar_start(r.a.0) + r.a.1;
+        for bar in r.a.0..=r.b.0.min(self.bars.len() - 1) {
+            let b = &self.bars[bar];
+            let inside = |t: Tick| (bar, t) >= r.a && (bar, t) < r.b;
+            let k = bar - r.a.0;
+            p.shared.extend(b.tempos.iter().filter(|t| inside(t.tick)).map(|t| (k, t.tick, Shared::Tempo(t.clone()))));
+            if inside(0) {
+                p.shared.extend(b.rehearsal.iter().map(|x| (k, 0, Shared::Rehearsal(x.clone()))));
+                p.shared.extend(b.jumps.iter().map(|x| (k, 0, Shared::Jump(*x))));
+            }
+            let start = self.bars.get(bar + 1).is_some_and(|b| b.repeat_start);
+            if r.a.1 == 0 && (bar, self.bar_len(bar)) <= r.b && (b.barline != Barline::Normal || b.repeat_end > 0 || start) {
+                p.shared.push((k, 0, Shared::Barline(b.barline, b.repeat_end, start)));
+            }
+        }
+        for x in self.spans.iter().filter(|x| x.kind.system() && (x.b0, x.t0) >= r.a && (x.b1, x.t1) < r.b && (x.kind != SpanKind::Volta || r.a.1 == 0)) {
+            p.lines.push((self.bar_start(x.b0) + x.t0 - start, self.bar_start(x.b1) + x.t1 - start, x.clone()));
+        }
+        p
     }
 
     /// The part of pasting that only single things need. Returns what was written and how many

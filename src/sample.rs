@@ -65,7 +65,7 @@ fn mark(s: &mut Score, staff: usize, bar: usize, tick: Tick, kind: MarkKind) {
 }
 fn span(s: &mut Score, kind: SpanKind, staff: usize, a: (usize, Tick), b: (usize, Tick)) {
     let id = s.staves[staff].id;
-    s.spans.push(Span { id: new_id(), kind, staff: id, b0: a.0, t0: a.1, b1: b.0, t1: b.1, voice: 0, text: String::new(), side: 0, dx: 0.0, dy: 0.0 });
+    s.spans.push(Span { id: new_id(), kind, staff: id, b0: a.0, t0: a.1, b1: b.0, t1: b.1, voice: 0, text: String::new(), side: 0, dx: 0.0, dy: 0.0, bend: Bend::default() });
 }
 
 /// "Night March", written for this app: voice, clarinet, guitar with tablature, piano, drums.
