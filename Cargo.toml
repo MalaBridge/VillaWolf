@@ -1,6 +1,6 @@
 [package]
 name = "villawolf"
-version = "0.3.1"
+version = "0.4.0"
 edition = "2021"
 description = "VillaWolf - an offline, open music-notation editor"
 default-run = "villawolf"
