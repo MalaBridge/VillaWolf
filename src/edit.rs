@@ -720,8 +720,7 @@ impl Score {
                 _ => StaffKind::Standard,
             };
             let tuning = match kind {
-                StaffKind::Tab if def.key == "bass-guitar" => BASS_TUNING.to_vec(),
-                StaffKind::Tab => GUITAR_TUNING.to_vec(),
+                StaffKind::Tab => open_strings(def.key).unwrap_or(&GUITAR_TUNING).to_vec(),
                 _ => vec![],
             };
             let lines = match kind {
@@ -741,6 +740,62 @@ impl Score {
         let order: Vec<Id> = self.players.iter().map(|p| p.id).collect();
         self.parts.sort_by_key(|p| p.players.first().and_then(|x| order.iter().position(|o| o == x)));
         id
+    }
+
+    /// The notation staff and the tablature staff of a player with frets.
+    fn fret_staves(&self, player: Id) -> (Option<usize>, Option<usize>) {
+        let find = |k: StaffKind| self.staves.iter().position(|s| s.player == player && s.kind == k && s.ossia.is_none());
+        (find(StaffKind::Standard), find(StaffKind::Tab))
+    }
+    /// What a fretted instrument shows now; none for other instruments.
+    pub fn fret_view(&self, player: Id) -> Option<FretView> {
+        let shown = |i: Option<usize>| i.is_some_and(|i| !self.staves[i].hidden);
+        let (n, t) = self.fret_staves(player);
+        if t.is_none() && open_strings(&self.player(player)?.instr.key).is_none() {
+            return None;
+        }
+        Some(match (shown(n), shown(t)) {
+            (true, true) => FretView::Both,
+            (false, true) => FretView::Tab,
+            _ => FretView::Notation,
+        })
+    }
+    /// Show notation, tablature or both. A staff that isn't there yet is made, linked to the other.
+    pub fn set_fret_view(&mut self, player: Id, v: FretView) {
+        if self.fret_view(player).is_none() {
+            return;
+        }
+        let (mut n, mut t) = self.fret_staves(player);
+        if let (Some(i), None, true) = (n, t, v != FretView::Notation) {
+            let key = &self.player(player).expect("asked above").instr.key;
+            let tuning = open_strings(key).unwrap_or(&GUITAR_TUNING).to_vec();
+            let st = Staff { id: new_id(), kind: StaffKind::Tab, lines: tuning.len() as u8, clef: Clef::Tab, tuning, mirror: Some(self.staves[i].id), hidden: false, extra_gap: 0.0, cells: vec![Arc::new(Cell::default()); self.bars.len()], ..self.staves[i].clone() };
+            self.staves.insert(i + 1, st);
+            t = Some(i + 1);
+        }
+        if let (None, Some(i), true) = (n, t, v != FretView::Tab) {
+            // The music moves to the new staff, and the tablature mirrors it from now on.
+            let bass = self.staves[i].tuning.iter().min().is_some_and(|m| *m < 36);
+            let id = new_id();
+            let old = self.staves[i].id;
+            let cells = std::mem::replace(&mut self.staves[i].cells, vec![Arc::new(Cell::default()); self.bars.len()]);
+            let st = Staff { id, kind: StaffKind::Standard, lines: 5, clef: if bass { Clef::Bass } else { Clef::Treble }, tuning: vec![], mirror: None, hidden: false, cells, ..self.staves[i].clone() };
+            self.staves[i].mirror = Some(id);
+            self.staves.insert(i, st);
+            self.spans.iter_mut().filter(|x| x.staff == old).for_each(|x| x.staff = id);
+            // Guitar and bass are written an octave above their sound.
+            let p = self.players.iter_mut().find(|p| p.id == player).expect("asked above");
+            if p.instr.trans == (0, 0) && p.instr.key != "ukulele" {
+                p.instr.trans = (-7, -12);
+            }
+            (n, t) = (Some(i), Some(i + 1));
+        }
+        if let Some(i) = n {
+            self.staves[i].hidden = v == FretView::Tab;
+        }
+        if let Some(i) = t {
+            self.staves[i].hidden = v == FretView::Notation;
+        }
     }
 
     pub fn remove_player(&mut self, id: Id) {

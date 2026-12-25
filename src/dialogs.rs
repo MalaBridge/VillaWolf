@@ -146,7 +146,7 @@ fn picker(ui: &mut Ui, t: &Theme, query: &mut String, h: f32) -> Option<&'static
     let q = query.to_lowercase();
     ScrollArea::vertical().id_salt("instruments").max_height(h).auto_shrink([false, false]).show(ui, |ui| {
         for f in FAMILIES {
-            let v: Vec<&Def> = CATALOG.iter().filter(|d| d.family == f && (q.is_empty() || d.name.to_lowercase().contains(&q) || f.to_lowercase().contains(&q))).collect();
+            let v: Vec<&Def> = CATALOG.iter().filter(|d| d.family == f && d.key != "tab-only" && (q.is_empty() || d.name.to_lowercase().contains(&q) || f.to_lowercase().contains(&q))).collect();
             if v.is_empty() {
                 continue;
             }
@@ -335,6 +335,13 @@ pub fn show(ctx: &Context, app: &mut App, f: &mut Form, t: &Theme) {
                         }
                         // Every staff of the player changes together.
                         let id = s.staves[st].player;
+                        if let (0, Some(open)) = (bar, open_strings(def.key)) {
+                            let had = s.fret_view(id).unwrap_or(FretView::Both);
+                            for q in s.staves.iter_mut().filter(|q| q.player == id && q.kind == StaffKind::Tab) {
+                                (q.tuning, q.lines) = (open.to_vec(), open.len() as u8);
+                            }
+                            s.set_fret_view(id, had);
+                        }
                         for q in 0..s.staves.len() {
                             if s.staves[q].player == id && s.staves[q].mirror.is_none() {
                                 s.cell_mut(q, bar).instr = (bar > 0 && !same).then(|| def.instrument());
@@ -614,6 +621,16 @@ fn players(ui: &mut Ui, app: &mut App, f: &mut Form, t: &Theme) -> bool {
                     if app.score.as_ref().map_or(true, |s| s.player(p.id).is_none()) {
                         return;
                     }
+                    if let Some(now) = app.s().fret_view(p.id) {
+                        ui.horizontal(|ui| {
+                            ui.add_space(14.0);
+                            for (v, name) in [(FretView::Both, "Notation + tab"), (FretView::Tab, "Tab only"), (FretView::Notation, "Notation only")] {
+                                if ui.selectable_label(now == v, name).clicked() {
+                                    app.set_fret_view(p.id, v);
+                                }
+                            }
+                        });
+                    }
                     let st: Vec<(Id, f32, bool, Option<(usize, usize)>)> = app.s().staves.iter().filter(|s| s.player == p.id).map(|s| (s.id, s.size, s.hidden, s.ossia)).collect();
                     for (k, (id, size, hidden, ossia)) in st.iter().enumerate() {
                         ui.horizontal(|ui| {
@@ -631,7 +648,7 @@ fn players(ui: &mut Ui, app: &mut App, f: &mut Form, t: &Theme) -> bool {
                                         s.spans.retain(|x| x.staff != *id);
                                     });
                                 }
-                            } else {
+                            } else if app.s().fret_view(p.id).is_none() {
                                 let mut show = !hidden;
                                 if ui.checkbox(&mut show, "Shown").changed() {
                                     app.edit("Show or hide staff", |s| s.staves.iter_mut().filter(|x| x.id == *id).for_each(|x| x.hidden = !show));

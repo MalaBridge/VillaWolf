@@ -430,7 +430,8 @@ pub fn staff(s: &Score, v: &View, sys: &Sys, ix: usize, an: &[StaffBar], is_top:
         b: Buf { ix, items: vec![], sp, height, bin, top: vec![f32::MAX; n], bot: vec![f32::MIN; n], ext: (0.0, height) },
     };
     let tab = st.kind == StaffKind::Tab;
-    let linked = st.mirror.is_some();
+    // Next to the staff it mirrors, tablature leaves rhythm and marks to that staff.
+    let linked = st.mirror.is_some_and(|m| v.staves.iter().any(|&i| s.staves[i].id == m));
     let (r0, r1) = st.ossia.map_or((sys.b0, sys.b1), |(a, b)| (a.max(sys.b0), b.min(sys.b1)));
     let bars: Vec<&SysBar> = sys.bars.iter().filter(|b| b.bar + b.n > r0 && b.bar < r1).collect();
     let (Some(first), Some(last)) = (bars.first(), bars.last()) else { return d.b };
@@ -1400,7 +1401,7 @@ fn rows(d: &mut D, ix: usize, bars: &[&SysBar], ps: &[P], mine: &[&Span], ends: 
     }
 
     // The player picks up another instrument.
-    if s.staves[..ix].iter().all(|q| q.player != s.staves[ix].player) {
+    if s.staves[..ix].iter().all(|q| q.hidden || q.player != s.staves[ix].player) {
         for sb in bars.iter() {
             if let Some(i) = &s.cell(ix, sb.bar).instr {
                 let set = s.style.plain_set(Kind::Changes);
@@ -1664,6 +1665,67 @@ fn system_marks(d: &mut D, sys: &Sys, bars: &[&SysBar], ends: &dyn Fn(&Span) -> 
     }
 }
 
+/// Tablature on its own shows its rhythm: stems and beams below the staff, or above it for the
+/// upper of two voices.
+fn tab_rhythm(d: &mut D, ix: usize, ps: &[P]) {
+    let sp = d.sp;
+    let sounds = |p: &P| !p.c.ev.is_rest() && p.c.ev.dur.base >= 1 && !matches!(p.c.ev.slash, Slash::Time | Slash::Kick);
+    let mut done = vec![false; ps.len()];
+    for i in 0..ps.len() {
+        if done[i] || !sounds(&ps[i]) {
+            continue;
+        }
+        let c = ps[i].c;
+        let ids: Vec<usize> = match c.beam {
+            Some(g) => (i..ps.len()).filter(|&j| ps[j].bar == ps[i].bar && ps[j].c.beam == Some(g) && sounds(&ps[j])).collect(),
+            None => vec![i],
+        };
+        ids.iter().for_each(|&j| done[j] = true);
+        let up = c.v % 2 == 0 && ps.iter().any(|q| q.bar == ps[i].bar && q.c.v % 2 == 1);
+        let (y, sign) = if up { (-0.8 * sp, -1.0) } else { (d.b.height + 0.8 * sp, 1.0) };
+        let end = y + sign * if c.ev.dur.base == 1 { 1.2 } else { 2.6 } * sp;
+        let x = |j: usize| ps[j].x + 0.6 * sp;
+        let elem = |j: usize| Some(Elem::Note { staff: ix, bar: ps[j].bar, voice: ps[j].c.v, ev: ps[j].c.ev.id, n: 0 });
+        for &j in &ids {
+            let ev = ps[j].c.ev;
+            d.ink = ev.color.map_or(Ink::Ink, Ink::Rgb);
+            d.line([x(j), y], [x(j), end], 0.12, elem(j));
+            for k in 0..ev.dur.dots {
+                d.g('\u{E1E7}', x(j) + (0.4 + 0.5 * k as f32) * sp, y + sign * 0.4 * sp, 1.0, elem(j));
+            }
+        }
+        d.ink = Ink::Ink;
+        if ids.len() == 1 {
+            if c.ev.dur.base >= 3 {
+                let g = char::from_u32((0xE240 + !up as i32 + (c.ev.dur.base as i32 - 3) * 2) as u32).unwrap();
+                d.g(g, x(i) - 0.06 * sp, end, 0.75, elem(i));
+            }
+            continue;
+        }
+        let levels = |k: usize| ps[ids[k]].c.ev.dur.base - 2;
+        for lv in 0..(0..ids.len()).map(levels).max().unwrap_or(0) {
+            let b = end - sign * lv as f32 * 0.65 * sp;
+            let mut k = 0;
+            while k < ids.len() {
+                if levels(k) <= lv {
+                    k += 1;
+                    continue;
+                }
+                let mut z = k;
+                while z + 1 < ids.len() && levels(z + 1) > lv && !(lv > 0 && ps[ids[z + 1]].c.ev.sub) {
+                    z += 1;
+                }
+                let (mut x0, mut x1) = (x(ids[k]) - 0.06 * sp, x(ids[z]) + 0.06 * sp);
+                if z == k {
+                    if k > 0 { x0 = x1 - 0.9 * sp } else { x1 = x0 + 0.9 * sp }
+                }
+                let t = b - sign * 0.4 * sp;
+                d.push(Shape::Poly(vec![[x0, b], [x1, b], [x1, t], [x0, t]]), elem(ids[k]), true);
+                k = z + 1;
+            }
+        }
+    }
+}
 fn tab_notes(d: &mut D, ix: usize, ps: &[P], tuning: &[u8], linked: bool) {
     let sp = d.sp;
     let f = text_font("PT Sans", true, false);
@@ -1742,20 +1804,9 @@ fn tab_notes(d: &mut D, ix: usize, ps: &[P], tuning: &[u8], linked: bool) {
         }
         last.retain(|l| l.0 != c.v);
         last.extend(now);
-        if !linked && c.ev.dur.base >= 1 && !matches!(c.ev.slash, Slash::Time | Slash::Kick) {
-            // Stand-alone tablature shows its rhythm below the staff.
-            let (x, y) = (p.x + 0.6 * sp, d.b.height + 0.8 * sp);
-            let e = Some(Elem::Note { staff: ix, bar: p.bar, voice: c.v, ev: c.ev.id, n: 0 });
-            let len = if c.ev.dur.base == 1 { 1.2 } else { 2.6 };
-            d.line([x, y], [x, y + len * sp], 0.12, e);
-            if c.ev.dur.base >= 3 {
-                let g = char::from_u32((0xE241 + (c.ev.dur.base as i32 - 3) * 2) as u32).unwrap();
-                d.g(g, x - 0.06 * sp, y + len * sp, 0.75, e);
-            }
-            for k in 0..c.ev.dur.dots {
-                d.g('\u{E1E7}', x + (0.4 + 0.5 * k as f32) * sp, y + 0.4 * sp, 1.0, e);
-            }
-        }
+    }
+    if !linked {
+        tab_rhythm(d, ix, ps);
     }
     d.ink = Ink::Ink;
 }

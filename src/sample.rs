@@ -77,6 +77,9 @@ pub fn sample() -> Score {
     // Staff order follows the catalogue, so ask for each by name.
     let find = |s: &Score, k: &str| s.staves.iter().position(|x| s.player(x.player).unwrap().instr.key == k).unwrap();
     let (voice, cl, gtr, pno, dr) = (find(&s, "solo-voice"), find(&s, "clarinet-bb"), find(&s, "guitar-tab"), find(&s, "piano"), find(&s, "drum-kit"));
+    let who = s.staves[gtr].player;
+    s.players.iter_mut().filter(|p| p.id == who).for_each(|p| p.instr.name = "Guitar".into());
+    s.parts.iter_mut().filter(|p| p.players == [who]).for_each(|p| p.name = "Guitar".into());
 
     put_bars(
         &mut s,

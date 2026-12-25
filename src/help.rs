@@ -59,7 +59,7 @@ pub const ARTICLES: &[(&str, &str)] = &[
     ),
     (
         "Guitar and tablature",
-        "Choose a guitar with tablature and both staves show the same music. Write in either.\nOn the tablature staff, up and down choose the string, the digits above the letters write the fret, and the number pad sets the note value.\nWith a tablature note selected, Ctrl with up or down moves it to another string at the same pitch.\nShift+K draws a chord diagram: type a name such as Am7, or frets such as x02210.\nBends, slides, palm mute and let ring are in the Sound workspace and under “Guitar and extras” below the keypad.",
+        "Guitars, electric bass and ukulele open with notation and tablature. Both staves show the same music, so write in either.\nNotation + tab, Tab only and Notation only are in the Players workspace, for each instrument on its own.\nOn the tablature staff, up and down choose the string, the digits above the letters write the fret, and the number pad sets the note value.\nWith a tablature note selected, type a digit to change its fret. Ctrl with up or down moves it to another string at the same pitch.\nShift+K draws a chord diagram: type a name such as Am7, or frets such as x02210.\nBends, slides, palm mute and let ring are in the Sound workspace and under “Guitar and extras” below the keypad.",
     ),
     (
         "Drums",

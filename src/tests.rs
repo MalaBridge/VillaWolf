@@ -21,7 +21,12 @@ impl Rng {
 }
 fn own_folder() {
     static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| std::env::set_var("VILLAWOLF_DATA", std::env::temp_dir().join(format!("villawolf-tests-{}", std::process::id()))));
+    ONCE.call_once(|| {
+        let dir = std::env::temp_dir().join(format!("villawolf-tests-{}", std::process::id()));
+        // An older run may have had the same number and left its recovery copies.
+        let _ = std::fs::remove_dir_all(&dir);
+        std::env::set_var("VILLAWOLF_DATA", dir);
+    });
 }
 fn shot(name: &str, s: &Score, v: &View, pages: usize) -> Layout {
     let l = layout(s, v);
@@ -568,6 +573,53 @@ fn speed_on_long_scores() {
         }
         println!("{} bars, {} staves, {} notes, {} pages: layout {lay:?}, playback {per:?} ({} hits), file {} kB in {sav:?} / {loa:?}, one edit {:?}", bars, a.s().staves.len(), a.s().note_count(), l.pages.len(), p.hits.len(), txt.len() / 1024, t.elapsed() / 200);
     }
+}
+#[test]
+fn fretted_instruments_switch_views() {
+    for key in ["guitar", "guitar-tab", "electric-guitar", "bass-guitar", "ukulele"] {
+        let mut a = App::new(Prefs::default(), true);
+        a.open_score(blank("t", "", &["flute", key, "cello"], 4, TimeSig::new(4, 4), 0, 100.0), None, true);
+        let p = a.s().players[1].id;
+        assert_eq!(a.s().fret_view(p), Some(FretView::Both), "{key}");
+        assert_eq!(a.s().staves[2].tuning, open_strings(key).unwrap());
+        a.caret = Some(Caret { staff: 2, bar: 0, tick: 0, string: 1 });
+        a.fret(3);
+        a.caret = None;
+        let ev = a.s().cell(1, 0).voices[0][0].id;
+        a.select(Sel::Items(vec![Elem::Note { staff: 2, bar: 0, voice: 0, ev, n: 0 }]));
+        a.fret_typed = None;
+        a.refret(1);
+        a.refret(2);
+        let open = open_strings(key).unwrap()[1] as i32;
+        assert_eq!(a.s().cell(1, 0).voices[0][0].notes[0].pitch.midi(), open + 12, "the notation follows the tab");
+        a.run("gtr.view.notation");
+        assert_eq!((a.view().staves, a.anchor().unwrap().0), (vec![0, 1, 3], 1), "the selection moves to the staff in sight");
+        a.run("gtr.view.tab");
+        assert_eq!((a.view().staves, a.anchor().unwrap().0), (vec![0, 2, 3], 2));
+        a.undo();
+        a.undo();
+        assert_eq!(a.view().staves.len(), 4);
+        assert_eq!(files::from_text(&files::to_text(a.s())).unwrap().staves, a.s().staves);
+    }
+}
+#[test]
+fn old_guitars_gain_the_other_staff() {
+    // A tablature staff on its own, from before the views.
+    let mut a = App::new(Prefs::default(), true);
+    a.open_score(blank("t", "", &["tab-only"], 2, TimeSig::new(4, 4), 0, 100.0), None, true);
+    a.caret = Some(Caret { staff: 0, bar: 0, tick: 0, string: 0 });
+    a.fret(5);
+    let p = a.s().players[0].id;
+    assert_eq!(a.s().fret_view(p), Some(FretView::Tab));
+    a.set_fret_view(p, FretView::Both);
+    assert_eq!((a.s().staves[0].kind, a.s().source(1)), (StaffKind::Standard, 0));
+    assert_eq!(a.s().cell(1, 0).voices[0][0].notes[0].pitch.midi(), 69);
+    // Notation on its own.
+    a.edit("x", |s| {
+        s.staves.remove(1);
+    });
+    a.set_fret_view(p, FretView::Tab);
+    assert_eq!((a.view().staves, a.s().source(1)), (vec![1], 0));
 }
 #[test]
 fn guitar_and_transposing_entry() {

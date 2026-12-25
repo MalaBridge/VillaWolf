@@ -999,7 +999,7 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
     let key = sound.and_then(|x| x.strip_prefix("villawolf."));
     let low = name.to_lowercase();
     // Our own files name the instrument exactly; otherwise match by name, then by sound.
-    let def = key.and_then(def).or_else(|| CATALOG.iter().filter(|d| !d.abbr.is_empty()).find(|d| low == d.name.to_lowercase())).or_else(|| sound.and_then(|x| xmllook::by_sound(x, trans)).filter(|d| d.clefs.len() == nst || !d.clefs.contains(&Clef::Tab))).or_else(|| CATALOG.iter().filter(|d| low.contains(&d.name.split(" in ").next().unwrap().to_lowercase())).max_by_key(|d| d.name.len())).or_else(|| if clefs[0] == Clef::Percussion { def("percussion") } else { program.and_then(|p| CATALOG.iter().find(|d| d.program == p)) }).unwrap_or_else(|| crate::model::def(if nst == 2 { "piano" } else { "flute" }).unwrap());
+    let def = key.and_then(def).or_else(|| CATALOG.iter().filter(|d| !d.abbr.is_empty()).find(|d| low == d.name.to_lowercase())).or_else(|| sound.and_then(|x| xmllook::by_sound(x, trans))).or_else(|| CATALOG.iter().filter(|d| low.contains(&d.name.split(" in ").next().unwrap().to_lowercase())).max_by_key(|d| d.name.len())).or_else(|| if clefs[0] == Clef::Percussion { def("percussion") } else { program.and_then(|p| CATALOG.iter().find(|d| d.program == p)) }).unwrap_or_else(|| crate::model::def(if nst == 2 { "piano" } else { "flute" }).unwrap());
     let pid = new_id();
     let mut ins = def.instrument();
     if !name.is_empty() {

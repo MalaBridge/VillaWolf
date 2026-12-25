@@ -321,6 +321,67 @@ impl App {
             self.edit("Turn into rests", |s| t.iter().for_each(|x| s.silence(x.0, x.1, x.2, x.3)));
         }
     }
+    /// What a fretted instrument shows: the selected one, or the first in the score.
+    pub fn fret_player(&self) -> Option<Id> {
+        let s = self.score.as_ref()?;
+        let here = self.anchor().map(|a| s.staves[a.0].player);
+        match here.filter(|_| !matches!(self.sel, Sel::None) || self.caret.is_some()) {
+            Some(p) => s.fret_view(p).map(|_| p),
+            None => self.view().staves.iter().map(|&i| s.staves[i].player).find(|p| s.fret_view(*p).is_some()),
+        }
+    }
+    pub fn set_fret_view(&mut self, player: Id, v: FretView) {
+        if self.s().fret_view(player) == Some(v) {
+            return;
+        }
+        let n = self.s().staves.len();
+        self.edit(
+            match v {
+                FretView::Both => "Show notation and tab",
+                FretView::Tab => "Show tab only",
+                FretView::Notation => "Show notation only",
+            },
+            |s| s.set_fret_view(player, v),
+        );
+        if self.s().staves.len() != n {
+            // A new staff moved the others along.
+            self.select(Sel::None);
+            self.caret = None;
+        }
+    }
+    /// The selected note, when it is a number on a tablature staff.
+    pub fn tab_note(&self) -> Option<(Target, usize)> {
+        let (None, Sel::Items(v)) = (self.caret, &self.sel) else { return None };
+        let [Elem::Note { staff, n, .. }] = v[..] else { return None };
+        (self.s().staves[staff].kind == StaffKind::Tab).then(|| self.first_target().map(|t| (t, n)))?
+    }
+    /// A digit typed with a number on the tablature selected: the note moves to that fret.
+    pub fn refret(&mut self, digit: u8) {
+        let Some((t, n)) = self.tab_note() else { return };
+        let tuning = self.s().staves[t.0].tuning.clone();
+        let Some(e) = self.s().find_event(t.0, t.1, t.2, t.3).map(|e| e.1.clone()) else { return };
+        let fr = crate::staffdraw::tab_frets(&e.notes, &tuning);
+        let Some(string) = fr.iter().find(|f| f.0 == n).map(|f| f.1) else {
+            return self.warn("This note has no place on the strings.");
+        };
+        let two = self.fret_typed.filter(|(at, last)| at.elapsed().as_millis() < 900 && *last > 0 && last * 10 + digit <= 24);
+        let f = two.map_or(digit, |x| x.1 * 10 + digit);
+        let p = Pitch::from_midi((tuning[string as usize] + f) as i32, self.s().key_at(t.1));
+        self.edit_smooth("Change fret", |s| {
+            if let Some(x) = s.event_mut(t.0, t.1, t.2, t.3) {
+                fr.iter().for_each(|f| x.notes[f.0].string = Some(f.1));
+                x.notes[n].pitch = p;
+                x.notes.sort_by_key(|n| n.pitch.midi());
+            }
+            s.fix_ties(t.0);
+        });
+        self.fret_typed = Some((Instant::now(), f));
+        let now = self.s().find_event(t.0, t.1, t.2, t.3).map(|e| e.1.notes.clone()).unwrap_or_default();
+        if let Some(n) = now.iter().position(|x| x.string == Some(string)) {
+            self.select(Sel::Items(vec![Elem::Note { staff: t.0, bar: t.1, voice: t.2, ev: t.3, n }]));
+            self.hear(t.0, t.1, &now[n..n + 1]);
+        }
+    }
     /// A digit typed on a tablature staff.
     pub fn fret(&mut self, digit: u8) {
         let Some(c) = self.caret else { return };

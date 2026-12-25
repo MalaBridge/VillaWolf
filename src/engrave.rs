@@ -20,11 +20,17 @@ pub struct View {
 }
 impl View {
     pub fn full(s: &Score) -> View {
-        View { staves: (0..s.staves.len()).collect(), setup: s.setup.clone(), strip: false, part: String::new() }
+        View { staves: shown(s, (0..s.staves.len()).collect()), setup: s.setup.clone(), strip: false, part: String::new() }
     }
     pub fn part(s: &Score, p: &Part) -> View {
-        View { staves: s.staves_of(&p.players), setup: p.setup.clone(), strip: false, part: p.name.clone() }
+        View { staves: shown(s, s.staves_of(&p.players)), setup: p.setup.clone(), strip: false, part: p.name.clone() }
     }
+}
+
+/// Without the hidden staves, unless there is nothing else.
+fn shown(s: &Score, v: Vec<usize>) -> Vec<usize> {
+    let seen: Vec<usize> = v.iter().copied().filter(|i| !s.staves[*i].hidden).collect();
+    if seen.is_empty() { v } else { seen }
 }
 
 #[derive(Default)]
@@ -464,9 +470,7 @@ pub fn analyse<'a>(s: &'a Score, staff: usize) -> Vec<StaffBar<'a>> {
         tied = next_tied;
         // Only alterations away from the key are worth a reminder in the next bar.
         prev_alt = alt.into_iter().filter(|(d, a)| *a != key_alter(wkey, d.rem_euclid(7) as i8)).collect();
-        if !tab {
-            beam_groups(&mut chords, ts);
-        }
+        beam_groups(&mut chords, ts);
         for c in &mut chords {
             if tab {
                 c.right = 1.6;

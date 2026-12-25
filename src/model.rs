@@ -1193,12 +1193,12 @@ pub static CATALOG: &[Def] = &[
     d("vibraphone", "Vibraphone", "Vib.", "Tuned percussion", 11, (0, 0), &[Treble], 53, 89),
     d("marimba", "Marimba", "Mar.", "Tuned percussion", 12, (0, 0), &[Treble, Bass], 36, 96),
     d("tubular-bells", "Tubular Bells", "T. B.", "Tuned percussion", 14, (0, 0), &[Treble], 60, 77),
-    d("guitar", "Classical Guitar", "Gtr.", "Guitar", 24, (-7, -12), &[Treble], 40, 83),
-    d("guitar-tab", "Guitar with tablature", "Gtr.", "Guitar", 25, (-7, -12), &[Treble, Tab], 40, 86),
-    d("electric-guitar", "Electric Guitar with tablature", "E. Gtr.", "Guitar", 27, (-7, -12), &[Treble, Tab], 40, 88),
+    d("guitar", "Classical Guitar", "Gtr.", "Guitar", 24, (-7, -12), &[Treble, Tab], 40, 83),
+    d("guitar-tab", "Acoustic Guitar", "Gtr.", "Guitar", 25, (-7, -12), &[Treble, Tab], 40, 86),
+    d("electric-guitar", "Electric Guitar", "E. Gtr.", "Guitar", 27, (-7, -12), &[Treble, Tab], 40, 88),
     d("tab-only", "Guitar, tablature only", "Tab", "Guitar", 25, (0, 0), &[Tab], 40, 86),
-    d("bass-guitar", "Bass Guitar with tablature", "Bass", "Guitar", 33, (-7, -12), &[Bass, Tab], 28, 67),
-    d("ukulele", "Ukulele", "Uke.", "Guitar", 24, (0, 0), &[Treble], 60, 81),
+    d("bass-guitar", "Electric Bass", "Bass", "Guitar", 33, (-7, -12), &[Bass, Tab], 28, 67),
+    d("ukulele", "Ukulele", "Uke.", "Guitar", 24, (0, 0), &[Treble, Tab], 60, 84),
     d("banjo", "Banjo", "Bjo.", "Guitar", 105, (0, 0), &[Treble], 48, 84),
     d("mandolin", "Mandolin", "Mdn.", "Guitar", 25, (0, 0), &[Treble], 55, 93),
     d("soprano", "Soprano", "S.", "Voice", 52, (0, 0), &[Treble], 60, 84),
@@ -1235,6 +1235,24 @@ impl Def {
 }
 pub const GUITAR_TUNING: [u8; 6] = [64, 59, 55, 50, 45, 40];
 pub const BASS_TUNING: [u8; 4] = [43, 38, 33, 28];
+/// The fourth string of a ukulele is higher than the third.
+pub const UKULELE_TUNING: [u8; 4] = [69, 64, 60, 67];
+/// The open strings an instrument starts with, or none when it has no frets VillaWolf knows.
+pub fn open_strings(key: &str) -> Option<&'static [u8]> {
+    Some(match key {
+        "guitar" | "guitar-tab" | "electric-guitar" | "tab-only" => &GUITAR_TUNING,
+        "bass-guitar" => &BASS_TUNING,
+        "ukulele" => &UKULELE_TUNING,
+        _ => return None,
+    })
+}
+/// Which staves a fretted instrument shows. The music is the same in all three.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FretView {
+    Both,
+    Tab,
+    Notation,
+}
 
 /// Named sounds the built-in synthesizer offers, as General MIDI programs.
 pub const SOUNDS: &[(u8, &str)] = &[

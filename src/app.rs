@@ -668,6 +668,27 @@ impl App {
     pub fn prune(&mut self) {
         let Some(s) = self.score.clone() else { return };
         let (nb, ns) = (s.bars.len(), s.staves.len());
+        // A guitar staff that went out of sight hands the selection to the staff that shows the same music.
+        let seen = |i: usize| match s.staves.get(i) {
+            Some(st) if st.hidden => (0..ns).find(|&j| !s.staves[j].hidden && s.source(j) == s.source(i)).unwrap_or(i),
+            _ => i,
+        };
+        match &mut self.sel {
+            Sel::Items(v) => v.iter_mut().for_each(|e| {
+                if let Elem::Note { staff, .. } | Elem::Rest { staff, .. } | Elem::BarRest { staff, .. } | Elem::Mark { staff, .. } | Elem::Extra { staff, .. } = e {
+                    *staff = seen(*staff);
+                }
+            }),
+            Sel::Range(r) if r.s0 < ns && r.s1 < ns => {
+                let (a, b) = (seen(r.s0), seen(r.s1));
+                // Both staves of a guitar were chosen: only the one in sight is left.
+                (r.s0, r.s1) = (a.min(b), a.max(b));
+            }
+            _ => {}
+        }
+        if let Some(c) = &mut self.caret {
+            c.staff = seen(c.staff);
+        }
         let ok = |e: &Elem| match *e {
             Elem::Note { staff, bar, voice, ev, n } => staff < ns && bar < nb && s.find_event(staff, bar, voice, ev).map_or(false, |e| n < e.1.notes.len()),
             Elem::Rest { staff, bar, voice, ev } => staff < ns && bar < nb && s.find_event(staff, bar, voice, ev).map_or(false, |e| e.1.is_rest()),

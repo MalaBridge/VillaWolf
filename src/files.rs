@@ -520,7 +520,7 @@ pub fn midi_import(data: &[u8], name: &str) -> Result<(Score, Vec<String>), Stri
         } else if piano {
             def("piano")
         } else {
-            CATALOG.iter().filter(|d| d.program < 128 && d.clefs.len() == 1 && d.clefs[0] != Clef::Tab).min_by_key(|d| ((d.program as i32 - tr.program as i32).abs(), d.trans != (0, 0)))
+            CATALOG.iter().filter(|d| d.program < 128 && (d.clefs.len() == 1 || d.clefs[1] == Clef::Tab) && d.clefs[0] != Clef::Tab).min_by_key(|d| ((d.program as i32 - tr.program as i32).abs(), d.trans != (0, 0)))
         }
         .unwrap();
         let pid = s.add_player(def);
@@ -535,7 +535,7 @@ pub fn midi_import(data: &[u8], name: &str) -> Result<(Score, Vec<String>), Stri
                 p.name = tr.name.clone();
             }
         }
-        let staves = s.staves_of(&[pid]);
+        let staves: Vec<usize> = s.staves_of(&[pid]).into_iter().filter(|&i| s.staves[i].mirror.is_none()).collect();
         for (hand, &si) in staves.iter().enumerate() {
             let mine: Vec<_> = tr.notes.iter().filter(|n| staves.len() == 1 || (n.2 >= 60) == (hand == 0)).collect();
             let mut on: std::collections::BTreeMap<i64, (i64, Vec<u8>)> = Default::default();

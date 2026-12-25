@@ -225,6 +225,11 @@ impl Shell {
                         done = true;
                         continue;
                     }
+                    if let (Some(d), true, true) = (digit, modifiers.is_none() && self.app.score.is_some(), self.app.tab_note().is_some()) {
+                        self.app.refret(d);
+                        done = true;
+                        continue;
+                    }
                     if *key == Key::Tab {
                         continue;
                     }

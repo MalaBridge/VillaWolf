@@ -303,6 +303,9 @@ static LIST: &[Command] = &[
     // guitar
     k("gtr.bend.1", "Bend, half step", "Guitar", "", Word("½"), "", ""),
     k("gtr.bend.2", "Bend, whole step", "Guitar", "J", Word("full"), "", ""),
+    k("gtr.view.both", "Show notation and tab", "Guitar", "Ctrl+Alt+Shift+G", Word("Both"), "Notation + tab", "tablature staves view switch"),
+    k("gtr.view.tab", "Show tab only", "Guitar", "Ctrl+Alt+Shift+F", Word("TAB"), "Tab only", "tablature staves view switch"),
+    k("gtr.view.notation", "Show notation only", "Guitar", "Ctrl+Alt+Shift+O", Music('\u{E050}'), "Notation only", "standard staves hide tablature view switch"),
     k("gtr.slide", "Slide to the next note", "Guitar", "", Word("sl."), "", ""),
     k("gtr.string.up", "Move to the string above", "Guitar", "Alt+Shift+Up", Line("up"), "String", "tab fret"),
     k("gtr.string.down", "Move to the string below", "Guitar", "Alt+Shift+Down", Line("down"), "String", "tab fret"),
@@ -538,6 +541,7 @@ pub const TABS: &[(&str, &[(&str, &[&str])])] = &[
         "PLAYERS",
         &[
             ("Players", &["players.open", "players.change", "players.ossia", "players.concert"]),
+            ("Guitar shows", &["gtr.view.both", "gtr.view.tab", "gtr.view.notation"]),
             ("Linked parts", &["pane.parts", "parts.make", "parts.next", "parts.extract"]),
             ("Arrange", &["arr.explode", "arr.reduce", "arr.double", "arr.halve", "arr.retro", "arr.invert"]),
         ],
@@ -713,6 +717,9 @@ impl App {
             return self.prefs.left.contains(&p) || self.prefs.right.contains(&p);
         }
         let Some(s) = &self.score else { return false };
+        if id.starts_with("gtr.view.") {
+            return self.fret_player().and_then(|p| s.fret_view(p)) == Some(fret_view_of(id));
+        }
         match id {
             "write.toggle" => return self.caret.is_some(),
             "play.toggle" => return self.speaker.playing(),
@@ -1109,6 +1116,10 @@ impl App {
             "gtr.bend.1" => self.bend(1),
             "gtr.bend.2" => self.bend(2),
             "gtr.slide" => self.note_opt("slide"),
+            "gtr.view.both" | "gtr.view.tab" | "gtr.view.notation" => match self.fret_player() {
+                Some(p) => self.set_fret_view(p, fret_view_of(id)),
+                _ => self.warn("Select a guitar, bass or ukulele first."),
+            },
             // With bars selected these keys move the staves, as in Sibelius.
             "gtr.string.up" | "gtr.string.down" if matches!(&self.sel, Sel::Range(r) if self.s().staves[r.s0].kind != StaffKind::Tab) => self.move_staves(if id == "gtr.string.up" { -1.0 } else { 1.0 }),
             "gtr.string.up" => self.move_string(-1),
@@ -1390,6 +1401,13 @@ pub fn beam_mode(id: &str) -> Option<BeamMode> {
         _ => return Option::None,
     })
 }
+fn fret_view_of(id: &str) -> FretView {
+    match id {
+        "gtr.view.both" => FretView::Both,
+        "gtr.view.tab" => FretView::Tab,
+        _ => FretView::Notation,
+    }
+}
 fn pane_of(id: &str) -> Option<Pane> {
     Some(match id {
         "pane.keypad" => Pane::Keypad,
@@ -1463,14 +1481,30 @@ mod tests {
         assert!(search("pdf").iter().any(|c| c.id == "file.export"));
     }
     /// Every command, run on a real selection, must leave a score that adds up.
+    /// In four parts, so that they run side by side.
     #[test]
-    fn every_command_keeps_the_score_whole() {
-        for c in LIST {
+    fn every_command_keeps_the_score_whole_0() {
+        keeps_the_score_whole(0);
+    }
+    #[test]
+    fn every_command_keeps_the_score_whole_1() {
+        keeps_the_score_whole(1);
+    }
+    #[test]
+    fn every_command_keeps_the_score_whole_2() {
+        keeps_the_score_whole(2);
+    }
+    #[test]
+    fn every_command_keeps_the_score_whole_3() {
+        keeps_the_score_whole(3);
+    }
+    fn keeps_the_score_whole(part: usize) {
+        for c in LIST.iter().skip(part).step_by(4) {
             // These open a system window.
             if matches!(c.id, "file.open" | "file.save" | "file.saveas" | "parts.extract") {
                 continue;
             }
-            for how in 0..4 {
+            for how in 0..5 {
                 let mut a = App::new(Prefs::default(), true);
                 a.open_score(crate::sample::sample(), Option::None, true);
                 a.clip = Some(a.s().copy(0, 1, (2, 0), (3, 0)));
@@ -1484,6 +1518,12 @@ mod tests {
                     2 => {
                         a.select(Sel::Range(Range { s0: 1, s1: 1, a: (4, 0), b: (4, 4 * Q) }));
                         a.start_input();
+                    }
+                    3 => {
+                        // A number on the guitar's tablature.
+                        let tab = a.s().staves.iter().position(|x| x.kind == StaffKind::Tab).unwrap();
+                        let e = a.events(tab, 0, 0).into_iter().find(|e| !e.1.is_rest()).unwrap().1;
+                        a.select(Sel::Items(vec![Elem::Note { staff: tab, bar: 0, voice: 0, ev: e.id, n: 0 }]));
                     }
                     _ => {}
                 }
