@@ -11,6 +11,8 @@ use std::collections::BTreeMap;
 
 #[path = "fretdraw.rs"]
 pub mod fretdraw;
+#[path = "handdraw.rs"]
+mod handdraw;
 use fretdraw::fret_text;
 
 pub struct Buf {
@@ -611,6 +613,10 @@ pub fn staff(s: &Score, v: &View, sys: &Sys, ix: usize, an: &[StaffBar], is_top:
 
     // Lines that follow notes: slurs and glissandos.
     let mine: Vec<&Span> = s.spans.iter().filter(|x| x.staff == sid && !x.kind.system() && x.b0 < r1 && x.b1 >= r0).collect();
+    let strings = s.tab_of(ix).map(|t| s.staves[t].open()).unwrap_or_default();
+    if !linked && !tab {
+        handdraw::before(&mut d, ix, &ps, &mine, &strings);
+    }
     let bar_of = |b: usize| bars.iter().find(|x| x.bar <= b && b < x.bar + x.n);
     let near = |b: usize, t: Tick, v: u8| -> Option<&P> {
         let hit = |p: &&P| p.bar == b && p.c.t == t && !p.c.ev.is_rest();
@@ -656,6 +662,27 @@ pub fn staff(s: &Score, v: &View, sys: &Sys, ix: usize, an: &[StaffBar], is_top:
         while p < b - 0.5 * sp {
             d.g('\u{EAA4}', p, y - 0.5 * sp, 1.0, e);
             p += glyph(Font::Music, '\u{EAA4}').adv.max(0.05) * 4.0 * sp;
+        }
+    }
+    if !linked {
+        handdraw::over(&mut d, ix, &ps, &strings);
+        for x in mine.iter().filter(|x| x.kind == SpanKind::Barre) {
+            let (a, b, starts, stops) = ends(x);
+            let e = Elem::Span { id: x.id };
+            let f = text_font(d.font, false, false);
+            let size = 1.8 * s.style.plain_set(Kind::Guitar).k * sp;
+            let word = if starts { x.text.clone() } else { format!("({})", x.text) };
+            let line = (x.b0, x.t0) != (x.b1, x.t1);
+            let w = text_width(f, &word, size);
+            let y = d.above(a, if line { b.max(a + w) } else { a + w }, 0.6, 0.9) + x.dy * sp;
+            d.text(f, &word, size, a, y, Some(e));
+            if line && b > a + w + 0.8 * sp {
+                let h = y - 0.45 * sp;
+                d.line([a + w + 0.4 * sp, h], [b, h], 0.13, Some(e));
+                if stops {
+                    d.line([b, h], [b, h + 0.8 * sp], 0.13, Some(e));
+                }
+            }
         }
     }
     for x in mine.iter().filter(|x| matches!(x.kind, SpanKind::PalmMute | SpanKind::LetRing) && (tab || alone) || x.kind == SpanKind::Words && !linked) {
@@ -851,7 +878,7 @@ fn trem_char(n: u8) -> char {
 fn jazz(d: &mut D, p: &P, e: Option<Elem>) {
     let c = p.c;
     let sp = d.sp;
-    let before = p.x - (c.heads.iter().map(|h| (-h.acc_x).max(-h.x)).fold(0.0, f32::max) + 0.25 + if c.ev.notes.iter().any(|n| n.paren) { crate::engrave::PAREN_ROOM } else { 0.0 }) * sp;
+    let before = p.x - (c.heads.iter().map(|h| (-h.acc_x).max(-h.x)).fold(0.0, f32::max) + 0.25 + if c.ev.notes.iter().any(|n| n.paren) { crate::engrave::PAREN_ROOM } else { 0.0 } + c.hands_w) * sp;
     let jazz = art::SCOOP | art::PLOP | art::FALL | art::DOIT;
     let after = p.x + (c.right - 1.45) * sp;
     for h in c.heads.iter().filter(|_| c.ev.art & jazz != 0) {
@@ -989,7 +1016,7 @@ fn chord(d: &mut D, ix: usize, p: &P) {
     // Grace notes, right to left.
     let own = Some(Elem::Grace { staff: ix, bar: p.bar, voice: c.v, ev: c.ev.id });
     let by = d.by(&c.ev.moved, "grace");
-    let mut gx = p.x + by[0] - (c.heads.iter().map(|h| -h.acc_x).fold(0.0, f32::max) + 0.5 + if c.ev.art & (art::SCOOP | art::PLOP) != 0 { crate::engrave::SCOOP_ROOM } else { 0.0 }) * sp;
+    let mut gx = p.x + by[0] - (c.heads.iter().map(|h| -h.acc_x).fold(0.0, f32::max) + 0.5 + if c.ev.art & (art::SCOOP | art::PLOP) != 0 { crate::engrave::SCOOP_ROOM } else { 0.0 } + c.hands_w) * sp;
     for g in c.ev.grace.iter().rev() {
         let k = 0.62;
         gx -= 1.3 * sp;

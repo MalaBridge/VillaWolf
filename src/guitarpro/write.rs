@@ -79,6 +79,7 @@ struct Sounds<'a> {
     mute: bool,
     ring: bool,
     hopo_in: Vec<u8>,
+    barre: Option<(usize, bool)>,
 }
 
 fn note(o: &mut Out, k: &Desk, e: &Event, n: &Note, at: usize, frets: &[(usize, u8, i32)], how: &Sounds, inner: bool) -> usize {
@@ -249,6 +250,10 @@ fn beat(o: &mut Out, k: &Desk, e: &Event, notes: &[Note], dur: Dur, grace: Optio
             }
             x += "</Lyrics>\n";
         }
+        if let Some((f, half)) = sound.barre {
+            p += &prop("BarreFret", "Fret", f);
+            p += &prop("BarreString", "String", half as u8);
+        }
         if y.brush != 0 {
             p += &prop("Brush", "Direction", if y.brush > 0 { "Down" } else { "Up" });
         }
@@ -311,7 +316,7 @@ fn staff(o: &mut Out, k: &Desk, ix: usize) -> Vec<usize> {
                         }
                     }
                 }
-                let plain = Sounds { held: &[], mute: false, ring: false, hopo_in: vec![] };
+                let plain = Sounds { held: &[], mute: false, ring: false, hopo_in: vec![], barre: None };
                 for g in &e.grace {
                     list.push(beat(o, k, e, &g.notes, g.dur, Some(g.slash), &loud, &[], &plain, 0).to_string());
                 }
@@ -321,7 +326,12 @@ fn staff(o: &mut Out, k: &Desk, ix: usize) -> Vec<usize> {
                     Some(_) => -1,
                     None => 0,
                 };
-                let how = Sounds { held: &h, mute: inside(&[SpanKind::PalmMute], b, t).is_some(), ring: inside(&[SpanKind::LetRing], b, t).is_some(), hopo_in: std::mem::take(&mut hopo[v]) };
+                let barre = s.spans.iter().find(|x| x.staff == sid && x.kind == SpanKind::Barre && (x.b0, x.t0) <= (b, t) && (b, t) <= (x.b1, x.t1)).and_then(|x| {
+                    let (half, n) = x.text.strip_prefix("½").map_or((false, x.text.as_str()), |t| (true, t));
+                    let n = n.strip_prefix('C')?;
+                    Some(((1..=24).find(|f| crate::tunings::roman(*f) == n)? as usize, half))
+                });
+                let how = Sounds { held: &h, mute: inside(&[SpanKind::PalmMute], b, t).is_some(), ring: inside(&[SpanKind::LetRing], b, t).is_some(), hopo_in: std::mem::take(&mut hopo[v]), barre };
                 list.push(beat(o, k, e, &e.notes, e.dur, None, &loud, &marks, &how, line).to_string());
                 held[v] = e.notes.iter().filter(|n| n.tie).map(|n| n.pitch).collect();
                 if e.notes.iter().any(|n| n.hopo) {

@@ -49,7 +49,8 @@ An event's `play` says how the hands sound it: `strike` (`Tap`, `Slap`, `Pop`), 
 `[part of the length, half steps]`), `slide` (`Legato`: the next note isn't struck again, `Shift`: it is, `Finger`: not struck and the slide isn't heard), `slide_in` and
 `slide_out` (from or to nowhere in particular: 1 from below or upwards, −1 the other way), `hopo` (hammer-on or pull-off to
 the next note), `harm` (`kind` and `node`, the frets from the end of the string to where it is touched), `vib` (1 narrow,
-2 wide), `lh` (0 to 4, 5 = thumb), `rh` (0 to 4 = p i m a c), `circled` (show the string number).
+2 wide), `lh` (0 to 4, 5 = thumb), `rh` (0 to 4 = p i m a c), `circled` (show the string number),
+`guide` (the finger moves on along the string: 1 a line to the next number, 2 a short one).
 
 `art` bits, from 1 upwards: staccato, tenuto, accent, marcato, staccatissimo, fermata, up-bow, down-bow, harmonic,
 left-hand pizzicato, trill, mordent, short trill, turn, inverted turn, breath mark, caesura, snap pizzicato, scoop,
@@ -59,12 +60,12 @@ plop, fall, doit, golpe, damp all strings, let vibrate.
 
 | In | Names |
 | --- | --- |
-| an event | `art0` (by bit number) and on, `acc0`, `tie0` (by note, low to high), `tup`, `finger`, `stem`, `arp`, `grace`, `lyric0` (by verse) |
+| an event | `art0` (by bit number) and on, `acc0`, `tie0` (by note, low to high), `tup`, `finger`, `lh0`, `rh0`, `str0` (by note), `stem`, `arp`, `grace`, `lyric0` (by verse) |
 | a cell | `rest`, `clef0` (by tick), `change` |
 | a bar | `key`, `time`, `number`, `jump0` (by place in `jumps`) |
 | `meta` | `0` title to `4` copyright, `name` and a staff's id |
 
-A `Words` **span** holds its words in `text`.
+A `Words` **span** holds its words in `text`; a `Barre` span its roman number, with `C` or `½C` for a barré.
 
 **Span** ends that were dragged: `bend` has `a` and `b`, each `[right, down]`, and `arc`, how much further a slur bulges.
 

@@ -490,7 +490,7 @@ impl App {
         let one: Vec<(Id, usize)> = match &self.sel {
             Sel::Items(v) => v.iter().filter_map(|e| match e {
                 Elem::Note { ev, n, .. } => Some((*ev, *n)),
-                Elem::Extra { ev, what: What::Acc(n) | What::Tie(n), .. } => Some((*ev, *n as usize)),
+                Elem::Extra { ev, what: What::Acc(n) | What::Tie(n) | What::Lh(n) | What::Rh(n) | What::Str(n), .. } => Some((*ev, *n as usize)),
                 _ => None,
             }).collect(),
             _ => vec![],
@@ -1264,7 +1264,7 @@ impl App {
                 return self.warn("Select the notes the line should join first.");
             }
             let mut b = mine.last().map_or((a.0, (s.bar_len(a.0) - 1) / Q * Q), |x| (x.1, x.4));
-            if a == b && kind != SpanKind::Trill {
+            if a == b && !matches!(kind, SpanKind::Trill | SpanKind::Barre) {
                 // One note chosen: slurs reach for the next note, other lines for the bar's end.
                 let later = (a.0..(a.0 + 2).min(s.bars.len())).flat_map(|q| self.events(st, q, voice).into_iter().map(move |e| (q, e.0, e.1.is_rest()))).find(|e| (e.0, e.1) > a && !e.2);
                 if reach {
@@ -1686,6 +1686,9 @@ fn delete_one(s: &mut Score, e: Elem, why: &mut Option<&'static str>, keep: &mut
                 What::Acc(n) => e.notes.iter_mut().skip(n as usize).take(1).for_each(|n| n.acc = AccMode::Hide),
                 What::Tie(n) => e.notes.iter_mut().skip(n as usize).take(1).for_each(|n| n.tie = false),
                 What::Finger => e.finger.clear(),
+                What::Lh(n) => e.notes.iter_mut().skip(n as usize).take(1).for_each(|n| (n.lh, n.guide) = (None, 0)),
+                What::Rh(n) => e.notes.iter_mut().skip(n as usize).take(1).for_each(|n| n.rh = None),
+                What::Str(n) => e.notes.iter_mut().skip(n as usize).take(1).for_each(|n| n.circled = false),
                 What::Arp => (e.arpeggio, e.arp_dir) = (false, 0),
                 What::Stem | What::Tup => {
                     *why = Some(if what == What::Tup { "The number belongs to the tuplet. Select its notes to change them." } else { "Stems and beams belong to their notes." });

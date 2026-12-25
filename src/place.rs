@@ -15,6 +15,12 @@ fn parts(e: &Event, (staff, bar, voice): (usize, usize, usize), head: Option<usi
     for n in (0..e.notes.len()).filter(|n| head.is_none_or(|h| h == *n)) {
         add(What::Acc(n as u8));
         add(What::Tie(n as u8));
+        let x = &e.notes[n];
+        for (has, what) in [(x.lh.is_some(), What::Lh(n as u8)), (x.rh.is_some(), What::Rh(n as u8)), (x.circled, What::Str(n as u8))] {
+            if has {
+                add(what);
+            }
+        }
     }
     if head.unwrap_or(0) == 0 {
         (0..32u8).filter(|b| e.art & (1 << b) != 0).for_each(|b| add(What::Art(b)));

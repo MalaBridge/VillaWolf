@@ -216,7 +216,7 @@ fn span(s: &Score, id: Id) -> Option<&Span> {
 fn alignable(s: &Score, e: &Elem) -> bool {
     match e {
         Elem::Span { id } => span(s, *id).is_some_and(|x| !between_notes(x.kind)),
-        Elem::Extra { what, .. } => matches!(what, What::Art(_) | What::Finger | What::Tup),
+        Elem::Extra { what, .. } => matches!(what, What::Art(_) | What::Finger | What::Tup | What::Lh(_) | What::Rh(_) | What::Str(_)),
         Elem::Note { .. } | Elem::Rest { .. } | Elem::BarRest { .. } | Elem::Grace { .. } | Elem::Barline { .. } | Elem::Clef { .. } | Elem::Key { .. } | Elem::Time { .. } => false,
         _ => true,
     }

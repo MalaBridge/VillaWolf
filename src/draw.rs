@@ -208,6 +208,10 @@ pub enum What {
     /// The number and bracket of a tuplet, kept by its first note.
     Tup,
     Finger,
+    /// Left-hand finger, right-hand finger and string number of one note.
+    Lh(u8),
+    Rh(u8),
+    Str(u8),
     /// The end of the stem. Under a beam the first one carries the beam and the last one its slant.
     Stem,
     Arp,
@@ -220,6 +224,9 @@ impl What {
             What::Tie(n) => format!("tie{n}"),
             What::Tup => "tup".into(),
             What::Finger => "finger".into(),
+            What::Lh(n) => format!("lh{n}"),
+            What::Rh(n) => format!("rh{n}"),
+            What::Str(n) => format!("str{n}"),
             What::Stem => "stem".into(),
             What::Arp => "arp".into(),
         }

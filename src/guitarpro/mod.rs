@@ -83,11 +83,13 @@ struct Beat {
     /// 1 while it gets louder, -1 softer.
     hairpin: i8,
     octave: i8,
+    /// The fret of a barré, and whether it is a half one.
+    barre: Option<(u8, bool)>,
     lyrics: Vec<String>,
 }
 impl Beat {
     fn new(dur: Dur) -> Beat {
-        Beat { ev: Event::new(dur, vec![]), tup: (1, 1), notes: vec![], grace: false, on_beat: false, text: String::new(), chord: None, dynamic: "", hairpin: 0, octave: 0, lyrics: vec![] }
+        Beat { ev: Event::new(dur, vec![]), tup: (1, 1), notes: vec![], grace: false, on_beat: false, text: String::new(), chord: None, dynamic: "", hairpin: 0, octave: 0, barre: None, lyrics: vec![] }
     }
 }
 struct Tone {
@@ -544,6 +546,7 @@ fn put_staff(s: &mut Score, staff: usize, mut bars: Vec<Vec<Vec<Beat>>>, open: &
         }
         // Into the score, and then the signs that need to know where each beat stands.
         type At<T> = Vec<((usize, Tick), Option<T>, bool)>;
+        let mut barres: At<(u8, bool)> = vec![];
         let (mut mutes, mut rings, mut pins, mut octs): (At<()>, At<()>, At<i8>, At<i8>) = (vec![], vec![], vec![], vec![]);
         for (b, evs) in done.into_iter().enumerate() {
             let something = evs.iter().any(|e| !e.0.notes.is_empty());
@@ -561,6 +564,7 @@ fn put_staff(s: &mut Score, staff: usize, mut bars: Vec<Vec<Vec<Beat>>>, open: &
                     let has = |x: bool| x.then_some(());
                     mutes.push((at, has(k.notes.iter().any(|n| n.mute)), rest));
                     rings.push((at, has(k.notes.iter().any(|n| n.ring)), rest));
+                    barres.push((at, k.barre, rest));
                     pins.push((at, Some(k.hairpin).filter(|h| *h != 0), rest));
                     octs.push((at, Some(k.octave).filter(|h| *h != 0), rest));
                     if let Some((name, frets)) = &k.chord {
@@ -592,6 +596,15 @@ fn put_staff(s: &mut Score, staff: usize, mut bars: Vec<Vec<Vec<Beat>>>, open: &
         let mut span = |kind: SpanKind, a: (usize, Tick), b: (usize, Tick)| spans.push(Span { id: new_id(), kind, staff: sid, b0: a.0, t0: a.1, b1: b.0, t1: b.1, voice: v as u8, text: String::new(), side: 0, dx: 0.0, dy: 0.0, bend: Bend::default() });
         lines(&mutes, |_, a, b| span(SpanKind::PalmMute, a, b));
         lines(&rings, |_, a, b| span(SpanKind::LetRing, a, b));
+        let last = spans.len();
+        let mut span = |kind: SpanKind, a: (usize, Tick), b: (usize, Tick)| spans.push(Span { id: new_id(), kind, staff: sid, b0: a.0, t0: a.1, b1: b.0, t1: b.1, voice: v as u8, text: String::new(), side: 0, dx: 0.0, dy: 0.0, bend: Bend::default() });
+        let mut names = vec![];
+        lines(&barres, |(fret, half), a, b| {
+            names.push(format!("{}C{}", if half { "½" } else { "" }, crate::tunings::roman(fret)));
+            span(SpanKind::Barre, a, b);
+        });
+        spans[last..].iter_mut().zip(names).for_each(|(x, n)| x.text = n);
+        let mut span = |kind: SpanKind, a: (usize, Tick), b: (usize, Tick)| spans.push(Span { id: new_id(), kind, staff: sid, b0: a.0, t0: a.1, b1: b.0, t1: b.1, voice: v as u8, text: String::new(), side: 0, dx: 0.0, dy: 0.0, bend: Bend::default() });
         lines(&pins, |h, a, b| span(if h > 0 { SpanKind::Cresc } else { SpanKind::Dim }, a, b));
         lines(&octs, |h, a, b| {
             span(

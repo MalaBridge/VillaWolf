@@ -345,12 +345,12 @@ fn bar_out(s: &Score, staves: &[usize], b: usize, first: bool, lines: &HashMap<I
                         (format!("<octave-shift type=\"up\" size=\"{z}\" number=\"{n}\"/>"), format!("<octave-shift type=\"stop\" size=\"{z}\" number=\"{n}\"/>"), false)
                     }
                     SpanKind::Pedal => (format!("<pedal type=\"start\" line=\"{0}\" sign=\"yes\"/>", if x.text == "star" { "no" } else { "yes" }), "<pedal type=\"stop\"/>".into(), false),
-                    SpanKind::Rit | SpanKind::Accel | SpanKind::PalmMute | SpanKind::LetRing | SpanKind::Words => {
+                    SpanKind::Rit | SpanKind::Accel | SpanKind::PalmMute | SpanKind::LetRing | SpanKind::Words | SpanKind::Barre => {
                         let w = match x.kind {
                             SpanKind::Rit => "rit.",
                             SpanKind::Accel => "accel.",
                             SpanKind::PalmMute => "P.M.",
-                            SpanKind::Words => &esc(&x.text),
+                            SpanKind::Words | SpanKind::Barre => &esc(&x.text),
                             _ => "let ring",
                         };
                         (format!("<words>{w}</words></direction-type><direction-type><dashes type=\"start\" number=\"{n}\"/>"), format!("<dashes type=\"stop\" number=\"{n}\"/>"), true)
@@ -527,6 +527,12 @@ fn note_out(s: &Score, lines: &HashMap<Id, u8>, staff: usize, k: usize, bar: usi
             tech += &format!("<string>{}</string><fret>{}</fret>", f.1 + 1, f.2);
         } else if let Some(x) = n.string {
             tech += &format!("<string>{}</string>", x + 1);
+        }
+        if let Some(f) = n.lh {
+            tech += &format!("<fingering>{}</fingering>", if f == 5 { "T".into() } else { f.to_string() });
+        }
+        if let Some(f) = n.rh {
+            tech += &format!("<pluck>{}</pluck>", ["p", "i", "m", "a", "c"][f.min(4) as usize]);
         }
         if !n.bend.is_empty() {
             tech += &bend_xml(&n.bend, "");
@@ -1535,8 +1541,10 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
                                             match t {
                                                 "tremolo" if a.attribute("type") == Some("unmeasured") => e.trem = 6,
                                                 "tremolo" => e.trem = a.text().and_then(|t| t.trim().parse().ok()).unwrap_or(3),
+                                                // On strings each note has its own.
+                                                "fingering" if kid(x, "string").is_some() && left_hand(a.text().unwrap_or("")).is_some() => {}
                                                 "fingering" => e.finger = a.text().unwrap_or("").trim().into(),
-                                                "string" | "fret" | "bend" | "hammer-on" | "pull-off" => {}
+                                                "pluck" | "string" | "fret" | "bend" | "hammer-on" | "pull-off" => {}
                                                 _ => *said.entry("Some rarely used playing marks have no equivalent here yet and were skipped").or_default() += 1,
                                             }
                                         }
@@ -1784,6 +1792,10 @@ fn read_note(n: Node, shift: (i32, i32), perc: bool, tab: bool, said: &mut BTree
                 let is = |name: &str| bends.iter().any(|b| kid(*b, name).is_some());
                 note.bend = crate::fretcmd::bend_like(is("pre-bend"), is("release"), num::<f32>(*b, "bend-alter").unwrap_or(0.0).abs());
             }
+            if kid(t, "string").is_some() {
+                note.lh = txt(t, "fingering").and_then(left_hand);
+            }
+            note.rh = txt(t, "pluck").and_then(|p| ["p", "i", "m", "a", "c"].iter().position(|x| *x == p.trim())).map(|f| f as u8);
             note.hopo = t.children().any(|c| matches!(c.tag_name().name(), "hammer-on" | "pull-off") && c.attribute("type") == Some("start"));
             let said = |w: &str| t.children().filter(|c| c.has_tag_name("other-technical")).find_map(|c| c.text()?.strip_prefix(w)?.parse::<f32>().ok());
             if let Some(h) = kid(t, "harmonic") {
@@ -1804,6 +1816,10 @@ fn read_note(n: Node, shift: (i32, i32), perc: bool, tab: bool, said: &mut BTree
         }
     }
     Some(note)
+}
+
+fn left_hand(t: &str) -> Option<u8> {
+    ["0", "1", "2", "3", "4", "T"].iter().position(|x| *x == t.trim()).map(|f| f as u8)
 }
 
 /// A tempo written as text with a note symbol in it, like "Lively (♩ = 120)": the words, the note and the number.
@@ -1879,10 +1895,11 @@ fn direction(s: &mut Score, n: Node, b: usize, at: Tick, base: usize, nst: usize
             "p.m" => Some(SpanKind::PalmMute),
             "let ring" => Some(SpanKind::LetRing),
             t if t.is_empty() || ["cresc", "decresc", "dim"].iter().any(|w| t.starts_with(w)) => None,
+            _ if text.contains(['I', 'V', 'X']) && text.trim().trim_start_matches('½').trim_start_matches('C').chars().all(|c| "IVX".contains(c)) => Some(SpanKind::Barre),
             _ => Some(SpanKind::Words),
         };
         if kind.is_some() || d.attribute("type") == Some("stop") {
-            span(s, kind, "dashes", d.attribute("number").unwrap_or("1"), d.attribute("type"), if kind == Some(SpanKind::Words) { text.trim() } else { "" });
+            span(s, kind, "dashes", d.attribute("number").unwrap_or("1"), d.attribute("type"), if matches!(kind, Some(SpanKind::Words | SpanKind::Barre)) { text.trim() } else { "" });
             return;
         }
     }

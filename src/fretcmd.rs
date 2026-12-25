@@ -64,7 +64,10 @@ pub fn bend_like(pre: bool, release: bool, v: f32) -> Curve {
 type Said = (&'static str, fn(&Note, &Play) -> bool, fn(&mut Note, &mut Play));
 /// Techniques MusicXML has no sign of its own for, in the words that go in their place.
 #[rustfmt::skip]
-pub const SAID: [Said; 28] = [
+pub const SAID: [Said; 31] = [
+    ("string number", |n, _| n.circled, |n, _| n.circled = true),
+    ("same finger moves on", |n, _| n.guide == 1, |n, _| n.guide = 1),
+    ("same finger, short line", |n, _| n.guide == 2, |n, _| n.guide = 2),
     ("vibrato", |n, _| n.vib == 1, |n, _| n.vib = 1),
     ("wide vibrato", |n, _| n.vib == 2, |n, _| n.vib = 2),
     ("legato slide", |n, _| n.slide == Slide::Legato, |n, _| n.slide = Slide::Legato),
@@ -127,6 +130,10 @@ pub fn has(id: &str, e: &Event, n: Option<&Note>) -> Option<bool> {
         "gtr.wah.open" => Some(p.wah > 0),
         "gtr.wah.closed" => Some(p.wah < 0),
         "gtr.scrape" => Some(p.scrape != 0),
+        "gtr.circled" => of(&|n| n.circled),
+        "gtr.guide" => of(&|n| n.guide > 0),
+        _ if id.starts_with("gtr.lh.") => of(&|n| n.lh.map(f32::from) == Some(last(id))),
+        _ if id.starts_with("gtr.rh.") => of(&|n| n.rh.map(f32::from) == Some(last(id))),
         _ => None,
     }
 }
@@ -180,6 +187,11 @@ fn set(id: &str, on: bool, e: &mut Event, one: Option<usize>, open: &[u8]) {
                     "gtr.slide.in" => n.slide_in = match n.slide_in { 0 => 1, 1 => -1, _ => 0 },
                     "gtr.slide.out" => n.slide_out = match n.slide_out { 0 => -1, -1 => 1, _ => 0 },
                     "gtr.hopo" => n.hopo = on,
+                    "gtr.circled" => n.circled = on,
+                    // A line, a short one, none.
+                    "gtr.guide" => n.guide = (n.guide + 1) % 3,
+                    _ if id.starts_with("gtr.lh.") => n.lh = on.then_some(last(id) as u8),
+                    _ if id.starts_with("gtr.rh.") => n.rh = on.then_some(last(id) as u8),
                     "gtr.vib.1" | "gtr.vib.2" => n.vib = if on { last(id) as u8 } else { 0 },
                     "gtr.harm.nat" if on => {
                         if let Some((string, pitch, node)) = natural(n, frets.iter().find(|f| f.0 == i).map(|f| (f.1, f.2)), open) {
@@ -255,6 +267,29 @@ impl App {
         } else {
             self.add_mark(MarkKind::Text(w.into(), TextStyle::Technique));
         }
+    }
+    /// The position of the hand, or a barré, at the fret the selected notes ask for.
+    pub fn position(&mut self, id: &str) {
+        if self.caret.is_some() || self.targets().is_empty() {
+            return self.warn("Select the notes it holds for first.");
+        }
+        let mut frets: Vec<(i32, Option<u8>)> = vec![];
+        for t in self.targets() {
+            let open = self.tuning_for(t.0);
+            if let Some((_, e)) = self.s().find_event(t.0, t.1, t.2, t.3) {
+                frets.extend(crate::staffdraw::tab_frets(&e.notes, &open).into_iter().filter(|f| f.2 > 0).map(|f| (f.2, e.notes[f.0].lh)));
+            }
+        }
+        // A fingered note says where the first finger is; otherwise it is at the lowest fret.
+        let first = frets.iter().find(|f| f.1 == Some(1)).map(|f| f.0);
+        let by_hand = || frets.iter().filter_map(|f| f.1.filter(|n| (2..=4).contains(n)).map(|n| f.0 - n as i32 + 1)).min().filter(|f| *f > 0 && id == "gtr.pos");
+        let Some(fret) = first.or_else(by_hand).or(frets.iter().map(|f| f.0).min()) else { return self.warn("These notes are all open strings.") };
+        let sign = match id {
+            "gtr.barre" => "C",
+            "gtr.barre.half" => "½C",
+            _ => "",
+        };
+        self.add_span(SpanKind::Barre, &format!("{sign}{}", crate::tunings::roman(fret as u8)));
     }
     /// Switch between strings that ring on by themselves and strings that stop.
     pub fn auto_ring(&mut self) {

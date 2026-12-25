@@ -382,6 +382,7 @@ fn beat(x: X, notes: &Table, rhythms: &Table, t: &Track, chords: &HashMap<String
         _ => 0,
     };
     play.scrape = dir("PickScrape");
+    b.barre = prop(x, "BarreFret").and_then(|p| num::<u8>(p, "Fret")).filter(|f| *f > 0).map(|f| (f, prop(x, "BarreString").and_then(|p| num::<i32>(p, "String")) == Some(1)));
     play.rasg = prop(x, "Rasgueado").is_some();
     if on(x, "Slapped") {
         play.strike = Strike::Slap;

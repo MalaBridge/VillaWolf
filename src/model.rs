@@ -277,13 +277,17 @@ pub struct Note {
     /// Its string number stands with the note.
     #[serde(default, skip_serializing_if = "is_def")]
     pub circled: bool,
+    /// The finger stays on the string on the way to the next note: 1 a line between the numbers, 2 a
+    /// short one.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub guide: u8,
     /// The notehead stands in brackets.
     #[serde(default, skip_serializing_if = "is_def")]
     pub paren: bool,
 }
 impl Note {
     pub fn new(pitch: Pitch) -> Self {
-        Note { pitch, tie: false, acc: AccMode::Auto, head: Head::Normal, string: None, bend: Curve::default(), slide: Slide::No, slide_in: 0, slide_out: 0, hopo: false, harm: Harm::default(), vib: 0, lh: None, rh: None, circled: false, paren: false }
+        Note { pitch, tie: false, acc: AccMode::Auto, head: Head::Normal, string: None, bend: Curve::default(), slide: Slide::No, slide_in: 0, slide_out: 0, hopo: false, harm: Harm::default(), vib: 0, lh: None, rh: None, circled: false, guide: 0, paren: false }
     }
 }
 
@@ -762,9 +766,11 @@ pub enum SpanKind {
     Volta,
     /// Any words that hold for a while: sul pont., pizz., rasg. …
     Words,
+    /// Where the first finger stands, in roman numbers, with C or ½C when it holds down several strings.
+    Barre,
 }
 impl SpanKind {
-    pub const ALL: [(SpanKind, &'static str); 17] = [
+    pub const ALL: [(SpanKind, &'static str); 18] = [
         (SpanKind::Slur, "Slur"),
         (SpanKind::Cresc, "Crescendo"),
         (SpanKind::Dim, "Diminuendo"),
@@ -782,6 +788,7 @@ impl SpanKind {
         (SpanKind::LetRing, "Let ring"),
         (SpanKind::Volta, "Ending"),
         (SpanKind::Words, "Words with a line"),
+        (SpanKind::Barre, "Position or barré"),
     ];
     pub fn name(&self) -> &'static str {
         Self::ALL.iter().find(|x| x.0 == *self).unwrap().1

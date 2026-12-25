@@ -66,7 +66,7 @@ const ON_NOTE: Groups = &[
 ];
 const ON_GUITAR: Groups = &[
     ("Techniques", &["pane.fretted"]),
-    ("String", &["gtr.string.up", "gtr.string.down"]),
+    ("String", &["gtr.string.up", "gtr.string.down", "gtr.ring"]),
     ("Value", &["dur.1", "dur.2", "dur.3", "dur.4", "dur.dot", "tup.3", "note.tie", "write.rest"]),
     ("Appearance", &["stem.flip", "head.1", "head.2", "note.hide"]),
 ];

@@ -153,6 +153,8 @@ const LINE: &[(&str, &str)] = &[
     ("bend-prerel", include_str!("../assets/icons/villawolf/bend-prerel.svg")),
     ("curve", include_str!("../assets/icons/villawolf/curve.svg")),
     ("slide-leg", include_str!("../assets/icons/villawolf/slide-leg.svg")),
+    ("string-number", include_str!("../assets/icons/villawolf/string-number.svg")),
+    ("guide-finger", include_str!("../assets/icons/villawolf/guide-finger.svg")),
     ("slide-finger", include_str!("../assets/icons/villawolf/slide-finger.svg")),
     ("slide-in", include_str!("../assets/icons/villawolf/slide-in.svg")),
     ("slide-out", include_str!("../assets/icons/villawolf/slide-out.svg")),

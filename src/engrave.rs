@@ -159,6 +159,13 @@ pub struct Ch<'a> {
     pub beam: Option<usize>,
     /// Sideways shift, in spaces, when voices collide.
     pub nudge: f32,
+    /// A barré begins here.
+    pub barre: bool,
+    /// How far in front of the note the left hand, the right hand and the bracket of a barré stand;
+    /// 0 when there is none.
+    pub hands: [f32; 3],
+    /// What they take up together.
+    pub hands_w: f32,
 }
 impl Ch<'_> {
     /// With several voices, whether this one keeps its marks above.
@@ -327,6 +334,25 @@ pub fn finish_chord(c: &mut Ch, st: &Style) {
         c.heads[i].acc_x = -(start + aw);
         c.left = c.left.max(start + aw);
     }
+    // Fingers stand right in front, then what they hold down.
+    let was = c.left;
+    let count = |f: fn(&Note) -> Option<u8>| c.ev.notes.iter().filter(|n| f(n).is_some()).count();
+    let twice = |f: fn(&Note) -> Option<u8>| c.ev.notes.windows(2).any(|w| f(&w[0]).is_some() && f(&w[0]) == f(&w[1]));
+    if count(|n| n.lh) > 0 {
+        c.left += if twice(|n| n.lh) { 0.45 } else { 0.1 };
+        c.hands[0] = c.left + 0.55;
+        c.left += 1.05;
+    }
+    if count(|n| n.rh) > 1 {
+        c.left += if twice(|n| n.rh) { 0.45 } else { 0.1 };
+        c.hands[1] = c.left + 0.55;
+        c.left += 1.2;
+    }
+    if c.barre && n > 1 {
+        c.hands[2] = c.left + 0.55;
+        c.left += 1.1;
+    }
+    c.hands_w = c.left - was;
     if c.ev.dur.dots > 0 {
         right += st.dot_gap + 0.4 + st.dot_between * (c.ev.dur.dots - 1) as f32;
     }
@@ -403,6 +429,7 @@ pub fn analyse<'a>(s: &'a Score, staff: usize) -> Vec<StaffBar<'a>> {
             _ => None,
         })
         .collect();
+    let barres: Vec<(usize, Tick)> = s.spans.iter().filter(|x| x.staff == s.staves[src].id && x.kind == SpanKind::Barre && x.text.contains('C')).map(|x| (x.b0, x.t0)).collect();
     let mut tied: Vec<(usize, i32)> = vec![];
     let mut prev_alt: HashMap<i32, i8> = HashMap::new();
     let mut out = Vec::with_capacity(s.bars.len());
@@ -432,7 +459,7 @@ pub fn analyse<'a>(s: &'a Score, staff: usize) -> Vec<StaffBar<'a>> {
             let mut t = 0;
             for ev in evs {
                 if !ev.hidden {
-                    chords.push(Ch { v, t, ev, heads: vec![], up: true, multi, left: 0.0, right: 1.2, k: if ev.cue || ev.slash == Slash::Kick { 0.7 } else { 1.0 }, beam: None, nudge: 0.0 });
+                    chords.push(Ch { v, t, ev, heads: vec![], up: true, multi, left: 0.0, right: 1.2, k: if ev.cue || ev.slash == Slash::Kick { 0.7 } else { 1.0 }, beam: None, nudge: 0.0, barre: false, hands: [0.0; 3], hands_w: 0.0 });
                 }
                 t += ev.ticks();
             }
@@ -511,6 +538,7 @@ pub fn analyse<'a>(s: &'a Score, staff: usize) -> Vec<StaffBar<'a>> {
         prev_alt = alt.into_iter().filter(|(d, a)| *a != key_alter(wkey, d.rem_euclid(7) as i8)).collect();
         beam_groups(&mut chords, ts);
         for c in &mut chords {
+            c.barre = barres.contains(&(b, c.t));
             if tab {
                 c.right = 1.6;
             } else {

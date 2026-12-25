@@ -36,16 +36,16 @@ pub const PAGES: [Page; 6] = [
         Do("art.22"), Do("gtr.say.secco"), Do("gtr.say.gliss"),
         Do("gtr.say.ord"), Blank, Do("note.tie"),
     ] },
-    Page { name: "Fingering and chords", icon: Icon::Music('\u{E856}'), cells: [
-        Do("type.diagram"), Do("type.finger"), Blank,
-        Blank, Blank, Blank,
-        Blank, Blank, Blank,
-        Blank, Blank, Blank,
-        Blank, Blank, Blank,
+    Page { name: "Fingering", icon: Icon::Word("p i m"), cells: [
+        Do("gtr.barre"), Do("gtr.barre.half"), Do("gtr.pos"),
+        Do("gtr.rh.0"), Do("gtr.rh.1"), Do("gtr.rh.2"),
+        Do("gtr.lh.4"), Do("gtr.rh.3"), Do("gtr.rh.4"),
+        Do("gtr.lh.1"), Do("gtr.lh.2"), Do("gtr.lh.3"),
+        Do("gtr.lh.0"), Do("gtr.circled"), Do("gtr.guide"),
     ] },
-    Page { name: "Staves", icon: Icon::Word("TAB"), cells: [
+    Page { name: "Staves and chords", icon: Icon::Word("TAB"), cells: [
         Do("gtr.view.both"), Do("gtr.view.tab"), Do("gtr.view.notation"),
-        Do("gtr.tuning"), Blank, Blank,
+        Do("gtr.tuning"), Do("type.diagram"), Blank,
         Blank, Blank, Blank,
         Blank, Blank, Blank,
         Blank, Blank, Blank,
