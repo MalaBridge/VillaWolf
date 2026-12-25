@@ -171,8 +171,42 @@ pub enum Elem {
     Key { bar: usize },
     Time { bar: usize },
     Name { staff: usize },
+    /// A small part of a chord or rest that has its own place.
+    Extra { staff: usize, bar: usize, voice: usize, ev: Id, what: What },
+    /// The bar number at the start of a line.
+    Number { bar: usize },
+    /// The words where a player picks up another instrument.
+    Change { staff: usize, bar: usize },
     /// 0 title, 1 subtitle, 2 composer, 3 lyricist, 4 copyright
     Meta(u8),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum What {
+    /// An articulation, by the number of its bit.
+    Art(u8),
+    /// The accidental and the tie of one note of the chord.
+    Acc(u8),
+    Tie(u8),
+    /// The number and bracket of a tuplet, kept by its first note.
+    Tup,
+    Finger,
+    /// The end of the stem. Under a beam the first one carries the beam and the last one its slant.
+    Stem,
+    Arp,
+}
+impl What {
+    pub fn key(&self) -> String {
+        match self {
+            What::Art(n) => format!("art{n}"),
+            What::Acc(n) => format!("acc{n}"),
+            What::Tie(n) => format!("tie{n}"),
+            What::Tup => "tup".into(),
+            What::Finger => "finger".into(),
+            What::Stem => "stem".into(),
+            What::Arp => "arp".into(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]

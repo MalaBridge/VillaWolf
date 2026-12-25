@@ -325,8 +325,10 @@ static LIST: &[Command] = &[
     k("page.makepage", "Make selection into a page", "Page", "Ctrl+Alt+Shift+M", Line("into-page"), "Into page", "together"),
     k("page.lock", "Lock the line breaks as they are", "Page", "Ctrl+Shift+L", Line("lock"), "Lock", "freeze layout format"),
     k("page.unlock", "Remove all breaks", "Page", "Ctrl+Shift+U", Line("unlock"), "Unlock", "automatic layout"),
-    k("page.wider", "More room in these bars", "Page", "", Line("wider"), "Wider", "stretch spacing"),
-    k("page.narrower", "Less room in these bars", "Page", "", Line("tighter"), "Tighter", "spacing"),
+    k("page.wider", "More room in these bars", "Page", "Alt+Shift+Right", Line("wider"), "Wider", "stretch spacing move right"),
+    k("page.narrower", "Less room in these bars", "Page", "Alt+Shift+Left", Line("tighter"), "Tighter", "spacing move left"),
+    k("align.row", "Align in a row", "Page", "Ctrl+Shift+R", Line("align-row"), "In a row", "line up same height horizontal dynamics"),
+    k("align.column", "Align in a column", "Page", "Ctrl+Shift+C", Line("align-column"), "In a column", "line up under each other vertical"),
     k("page.reset", "Put moved objects back", "Page", "Ctrl+Shift+P", Line("reset"), "Reset", "position default"),
     k("page.respace", "Put note spacing back", "Page", "Ctrl+Shift+N", Line("reset"), "Reset spacing", "width default"),
     k("page.empty", "Hide empty staves", "Page", "Ctrl+Alt+Shift+H", Line("hide"), "Hide empty", ""),
@@ -515,6 +517,7 @@ pub const TABS: &[(&str, &[(&str, &[&str])])] = &[
             ("Staff size", &["page.bigger", "page.smaller"]),
             ("Breaks", &["page.four", "page.makesystem", "page.makepage", "page.system", "page.page", "page.lock", "page.unlock"]),
             ("Spacing", &["page.wider", "page.narrower", "page.reset"]),
+            ("Align", &["align.row", "align.column"]),
             ("Staves", &["page.empty", "page.multirest"]),
         ],
     ),
@@ -1101,6 +1104,8 @@ impl App {
             "gtr.bend.1" => self.bend(1),
             "gtr.bend.2" => self.bend(2),
             "gtr.slide" => self.note_opt("slide"),
+            // With bars selected these keys move the staves, as in Sibelius.
+            "gtr.string.up" | "gtr.string.down" if matches!(&self.sel, Sel::Range(r) if self.s().staves[r.s0].kind != StaffKind::Tab) => self.move_staves(if id == "gtr.string.up" { -1.0 } else { 1.0 }),
             "gtr.string.up" => self.move_string(-1),
             "gtr.string.down" => self.move_string(1),
             "bars.add" => self.insert_bars(1, true),
@@ -1128,13 +1133,26 @@ impl App {
             "page.four" => self.group_bars(4),
             "page.makesystem" => self.make_into(Break::System),
             "page.makepage" => self.make_into(Break::Page),
+            "align.row" | "align.column" => self.align(id == "align.row"),
+            "page.wider" | "page.narrower" if self.caret.is_none() && matches!(&self.sel, Sel::Items(v) if !v.iter().any(|e| matches!(e, Elem::Note { .. } | Elem::Rest { .. } | Elem::BarRest { .. }))) => {
+                // A single thing moves sideways; a bar line gives room to one bar and takes it from the other.
+                let by = if id == "page.wider" { 1.0 } else { -1.0 };
+                self.ensure_layout();
+                match &self.sel {
+                    Sel::Items(v) => match v[0] {
+                        Elem::Barline { bar } => self.pull_once(self.grip_bar(bar), [by, 0.0]),
+                        _ => self.shift_items(by, 0.0),
+                    },
+                    _ => {}
+                }
+            }
             "page.wider" | "page.narrower" => {
                 let Some((a, b)) = self.bar_range() else {
                     self.warn("Select the bars to change.");
                     return Option::None;
                 };
                 let f = if id == "page.wider" { 1.1 } else { 1.0 / 1.1 };
-                self.edit("Bar width", |s| (a..=b).for_each(|i| s.bar_mut(i).stretch = (s.bars[i].stretch * f).clamp(0.4, 4.0)));
+                self.edit("Bar width", |s| (a..=b).for_each(|i| s.bar_mut(i).stretch = (s.bars[i].stretch * f).clamp(STRETCH.0, STRETCH.1)));
             }
             "page.reset" => self.reset_position(),
             "page.respace" => {
@@ -1420,6 +1438,7 @@ mod tests {
             ("Space", "play.toggle"), ("Ctrl+Space", "play.replay"), ("P", "play.from"), ("Ctrl+A", "edit.all"), ("Escape", "edit.escape"), ("Ctrl+.", "edit.escape"), ("Alt+Shift+A", "extend.system"),
             ("Ctrl+Alt+G", "go.tobar"), ("Ctrl+Shift+G", "go.topage"), ("Ctrl+Left", "go.bar.left"), ("Ctrl+D", "page.setup"), ("Ctrl+Enter", "page.page"), ("Ctrl+Shift+L", "page.lock"), ("Ctrl+Shift+U", "page.unlock"),
             ("Alt+Shift+M", "page.makesystem"), ("Ctrl+Alt+Shift+M", "page.makepage"), ("Ctrl+Shift+M", "page.multirest"), ("Ctrl+Alt+Shift+H", "page.empty"), ("Ctrl+Alt+Shift+S", "page.showempty"),
+            ("Ctrl+Shift+R", "align.row"), ("Ctrl+Shift+C", "align.column"), ("Alt+Shift+Right", "page.wider"), ("Alt+Shift+Left", "page.narrower"),
             ("Ctrl+Alt+K", "pane.keypad"), ("Ctrl+Shift+I", "pane.inspector"), ("M", "pane.mixer"), ("Ctrl+Alt+M", "pane.mixer"), ("Shift+P", "view.strip"), ("Ctrl+Shift+T", "players.concert"),
             ("W", "parts.switch"), ("Ctrl+Alt+/", "parts.switch"), ("Ctrl+Alt+.", "parts.next"), ("Ctrl+'", "parts.next"), ("Ctrl+Alt+,", "parts.prev"), ("Ctrl+Shift+'", "parts.prev"), ("Ctrl+,", "app.prefs"), ("F1", "app.help"), (",", "app.palette"), ("Alt+0", "app.palette"),
         ] {

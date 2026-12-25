@@ -3,7 +3,7 @@
 
 use crate::app::*;
 use crate::commands::beam_mode;
-use crate::draw::Elem;
+use crate::draw::{Elem, What};
 use crate::edit::*;
 use crate::engrave::{analyse, grouped};
 use crate::model::*;
@@ -427,7 +427,11 @@ impl App {
             return self.warn("Select one or more notes first.");
         }
         let one: Vec<(Id, usize)> = match &self.sel {
-            Sel::Items(v) => v.iter().filter_map(|e| if let Elem::Note { ev, n, .. } = e { Some((*ev, *n)) } else { None }).collect(),
+            Sel::Items(v) => v.iter().filter_map(|e| match e {
+                Elem::Note { ev, n, .. } => Some((*ev, *n)),
+                Elem::Extra { ev, what: What::Acc(n) | What::Tie(n), .. } => Some((*ev, *n as usize)),
+                _ => None,
+            }).collect(),
             _ => vec![],
         };
         self.edit(label, |s| {
@@ -595,26 +599,7 @@ impl App {
     /// Move marks, lines and words by hand; the shift is kept with the object.
     pub fn shift_items(&mut self, dx: f32, dy: f32) {
         let Sel::Items(v) = self.sel.clone() else { return };
-        self.edit_smooth("Move by hand", |s| {
-            let add = |x: &mut f32, y: &mut f32| {
-                *x += dx;
-                *y += dy;
-            };
-            for e in v {
-                match e {
-                    Elem::Mark { staff, bar, id } => s.cell_mut(staff, bar).marks.iter_mut().filter(|m| m.id == id).for_each(|m| add(&mut m.dx, &mut m.dy)),
-                    Elem::Span { id } => s.spans.iter_mut().filter(|m| m.id == id).for_each(|m| add(&mut m.dx, &mut m.dy)),
-                    Elem::Tempo { bar, id } => s.bar_mut(bar).tempos.iter_mut().filter(|m| m.id == id).for_each(|m| add(&mut m.dx, &mut m.dy)),
-                    Elem::Rehearsal { bar } => s.bar_mut(bar).rehearsal.iter_mut().for_each(|m| add(&mut m.dx, &mut m.dy)),
-                    Elem::Note { staff, bar, voice, ev, .. } | Elem::Rest { staff, bar, voice, ev } => {
-                        if let Some(m) = s.event_mut(staff, bar, voice, ev) {
-                            m.dx += dx;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        });
+        self.edit_smooth("Move by hand", |s| s.shift(&v, dx, dy));
     }
     pub fn toggle_art(&mut self, bit: u32) {
         if self.caret.is_some() {
@@ -894,9 +879,16 @@ impl App {
             Sel::Range(r) => {
                 let s = self.s();
                 let span = (s.bar_start(r.a.0) + r.a.1, s.bar_start(r.b.0) + r.b.1);
-                self.edit("Delete passage", |s| (r.s0..=r.s1).for_each(|i| s.clear_range(i, span, None)));
+                let all = self.takes_all(&r);
+                self.edit("Delete passage", |s| {
+                    (r.s0..=r.s1).for_each(|i| s.clear_range(i, span, None));
+                    if all {
+                        clear_system(s, &r);
+                    }
+                });
             }
             Sel::Items(v) => {
+                let hides = v.iter().any(|e| matches!(e, Elem::Extra { what: What::Acc(_), .. }));
                 let mut why = None;
                 let mut keep = vec![];
                 let mut done = false;
@@ -913,6 +905,9 @@ impl App {
                 }
                 if let (Some(w), false) = (why, done) {
                     self.warn(w);
+                }
+                if hides && done {
+                    self.say("The accidental is hidden. The note still sounds the same.");
                 }
                 if !keep.is_empty() {
                     self.select(Sel::Items(keep));
@@ -933,7 +928,12 @@ impl App {
             self.warn("Select a passage to copy.");
             return false;
         };
-        self.clip = Some(self.s().copy(r.s0, r.s1, r.a, r.b));
+        let s = self.s();
+        let mut clip = s.copy(r.s0, r.s1, r.a, r.b);
+        if matches!(self.sel, Sel::Range(_)) && self.takes_all(&r) {
+            clip.shared = s.shared_in(&r);
+        }
+        self.clip = Some(clip);
         true
     }
     /// Only the selected things, when single ones are selected and not a passage.
@@ -952,7 +952,13 @@ impl App {
             }
             return self.paste_items(&clip, &p, (st, bar, tick), cue);
         }
-        self.edit(if cue { "Paste as cue" } else { "Paste" }, |s| s.paste(&clip, st, bar, tick, cue));
+        self.edit(if cue { "Paste as cue" } else { "Paste" }, |s| {
+            s.paste(&clip, st, bar, tick, cue);
+            if !cue {
+                let p = if tick == 0 { clip.shared.clone() } else { clip.shared.clone().without_bars() };
+                s.paste_picked(&p, st, bar, s.bar_start(bar) + tick);
+            }
+        });
         let s = self.s();
         if let Some((b, t)) = s.locate(s.bar_start(bar) + tick + clip.len - 1) {
             let s1 = (st + clip.staves.len() - 1).min(s.staves.len() - 1);
@@ -1007,7 +1013,16 @@ impl App {
         let Some(r) = self.as_range() else { return self.warn("Select what you want to repeat.") };
         let s = self.s();
         let clip = self.picked().unwrap_or_else(|| s.copy(r.s0, r.s1, r.a, r.b));
-        let at = s.bar_start(r.b.0) + r.b.1;
+        let mut end = r.b.1;
+        if clip.picked.is_some() {
+            // A tuplet is copied whole, so the copy comes after all of it.
+            for (staff, v) in (r.s0..=r.s1).flat_map(|i| (0..4).map(move |v| (i, v))) {
+                if let Some((.., z)) = s.tup_at(staff, r.b.0, v, r.b.1).filter(|t| r.b.1 > t.1) {
+                    end = end.max(z);
+                }
+            }
+        }
+        let at = s.bar_start(r.b.0) + end;
         let (bar, tick) = s.locate(at).unwrap_or((s.bars.len(), 0));
         self.edit("Repeat", |s| {
             if bar >= s.bars.len() {
@@ -1177,7 +1192,7 @@ impl App {
         let Some(r) = self.as_range() else { return self.warn("Select the notes the line should cover.") };
         let t = self.targets();
         let s = self.s();
-        let make = |staff: Id, a: (usize, Tick), b: (usize, Tick), voice: usize| Span { id: new_id(), kind, staff, b0: a.0, t0: a.1, b1: b.0, t1: b.1, voice: voice as u8, text: text.into(), side: 0, dx: 0.0, dy: 0.0 };
+        let make = |staff: Id, a: (usize, Tick), b: (usize, Tick), voice: usize| Span { id: new_id(), kind, staff, b0: a.0, t0: a.1, b1: b.0, t1: b.1, voice: voice as u8, text: text.into(), side: 0, dx: 0.0, dy: 0.0, bend: Bend::default() };
         if kind == SpanKind::Volta {
             let x = make(s.staves[0].id, (r.a.0, 0), (self.bar_range().unwrap().1, 0), 0);
             return self.edit("Add ending", |s| s.spans.push(x));
@@ -1360,41 +1375,6 @@ impl App {
         }
         br.pop_last();
         self.edit_setup("Lock line breaks", |p| p.breaks = br);
-    }
-    /// Put hand-moved things back where VillaWolf would place them.
-    pub fn reset_position(&mut self) {
-        let sel = self.sel.clone();
-        let t = self.targets();
-        self.edit("Reset position", |s| {
-            for x in &t {
-                if let Some(e) = s.event_mut(x.0, x.1, x.2, x.3) {
-                    (e.dx, e.dy, e.stem, e.beam, e.sub) = (0.0, 0.0, 0, BeamMode::Auto, false);
-                }
-            }
-            match sel {
-                Sel::Items(v) => {
-                    for e in v {
-                        match e {
-                            Elem::Mark { staff, bar, id } => s.cell_mut(staff, bar).marks.iter_mut().filter(|m| m.id == id).for_each(|m| (m.dx, m.dy) = (0.0, 0.0)),
-                            Elem::Span { id } => s.spans.iter_mut().filter(|m| m.id == id).for_each(|m| (m.dx, m.dy, m.side) = (0.0, 0.0, 0)),
-                            Elem::Tempo { bar, id } => s.bar_mut(bar).tempos.iter_mut().filter(|m| m.id == id).for_each(|m| (m.dx, m.dy) = (0.0, 0.0)),
-                            Elem::Rehearsal { bar } => s.bar_mut(bar).rehearsal.iter_mut().for_each(|m| (m.dx, m.dy) = (0.0, 0.0)),
-                            _ => {}
-                        }
-                    }
-                }
-                Sel::Range(r) => {
-                    for st in r.s0..=r.s1 {
-                        for b in r.a.0..=r.b.0.min(s.bars.len() - 1) {
-                            if !s.cell(st, b).marks.is_empty() {
-                                s.cell_mut(st, b).marks.iter_mut().for_each(|m| (m.dx, m.dy) = (0.0, 0.0));
-                            }
-                        }
-                    }
-                }
-                Sel::None => {}
-            }
-        });
     }
 
     // ------------------------------------------------------------ typing on the page
@@ -1613,12 +1593,56 @@ pub fn put_mark(s: &mut Score, staff: usize, bar: usize, m: Mark) {
     c.marks.push(m);
 }
 
+/// Clear what belongs to the whole system in a passage. Bar lines, signatures and clefs stay:
+/// the music after the passage depends on them.
+fn clear_system(s: &mut Score, r: &Range) {
+    for bar in r.a.0..=r.b.0.min(s.bars.len() - 1) {
+        let inside = |t: Tick| (bar, t) >= r.a && (bar, t) < r.b;
+        let b = &s.bars[bar];
+        if b.tempos.iter().any(|t| inside(t.tick)) {
+            s.bar_mut(bar).tempos.retain(|t| !inside(t.tick));
+        }
+        if inside(0) && (s.bars[bar].rehearsal.is_some() || !s.bars[bar].jumps.is_empty()) {
+            let b = s.bar_mut(bar);
+            b.rehearsal = None;
+            b.jumps.clear();
+            b.moved.retain(|k, _| !k.starts_with("jump"));
+        }
+    }
+    s.spans.retain(|x| !(x.kind.system() && (x.b0, x.t0) >= r.a && (x.b1, x.t1) < r.b));
+}
+
 fn delete_one(s: &mut Score, e: Elem, why: &mut Option<&'static str>, keep: &mut Vec<Elem>) -> bool {
     match e {
+        Elem::Extra { staff, bar, voice, ev, what } => {
+            let Some(e) = s.event_mut(staff, bar, voice, ev) else { return false };
+            let moved = e.moved.remove(&what.key()).is_some();
+            match what {
+                What::Art(b) => e.art &= !(1 << b),
+                What::Acc(n) => e.notes.iter_mut().skip(n as usize).take(1).for_each(|n| n.acc = AccMode::Hide),
+                What::Tie(n) => e.notes.iter_mut().skip(n as usize).take(1).for_each(|n| n.tie = false),
+                What::Finger => e.finger.clear(),
+                What::Arp => (e.arpeggio, e.arp_dir) = (false, 0),
+                What::Stem | What::Tup => {
+                    *why = Some(if what == What::Tup { "The number belongs to the tuplet. Select its notes to change them." } else { "Stems and beams belong to their notes." });
+                    return moved;
+                }
+            }
+        }
+        Elem::Number { .. } => {
+            *why = Some("Bar numbers are switched on and off in the House workspace.");
+            return false;
+        }
+        Elem::Change { .. } => {
+            *why = Some("Use Change instrument to go back to the instrument before.");
+            return false;
+        }
         Elem::Note { staff, bar, voice, ev, n } => {
             let k = s.find_event(staff, bar, voice, ev).map_or(0, |e| e.1.notes.len());
             if k > 1 {
-                s.event_mut(staff, bar, voice, ev).unwrap().notes.remove(n.min(k - 1));
+                let e = s.event_mut(staff, bar, voice, ev).unwrap();
+                e.notes.remove(n.min(k - 1));
+                e.moved.retain(|k, _| !k.starts_with("acc") && !k.starts_with("tie"));
                 s.fix_ties(staff);
             } else {
                 s.silence(staff, bar, voice, ev);
@@ -1651,7 +1675,9 @@ fn delete_one(s: &mut Score, e: Elem, why: &mut Option<&'static str>, keep: &mut
         Elem::Rehearsal { bar } => s.bar_mut(bar).rehearsal = None,
         Elem::Jump { bar, ix } => {
             if ix < s.bars[bar].jumps.len() {
-                s.bar_mut(bar).jumps.remove(ix);
+                let b = s.bar_mut(bar);
+                b.jumps.remove(ix);
+                b.moved.retain(|k, _| !k.starts_with("jump"));
             }
         }
         Elem::Barline { bar } => {

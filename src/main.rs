@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod act;
+mod align;
 mod app;
 mod canvas;
 mod check;
@@ -15,6 +16,8 @@ mod filter;
 mod finale;
 mod float;
 mod guitar;
+#[cfg(test)]
+mod handtests;
 mod help;
 mod icons;
 mod jazz;
@@ -26,6 +29,7 @@ mod musicxml;
 mod xmllook;
 mod panes;
 mod perform;
+mod place;
 mod sample;
 mod selftest;
 mod shell;

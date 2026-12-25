@@ -284,6 +284,7 @@ impl Score {
             e.grace.clear();
             e.art = 0;
             e.finger.clear();
+            e.moved.clear();
             bar += 1;
             tick = 0;
         }
@@ -389,9 +390,12 @@ impl Score {
             }
         }
         for p in self.setups() {
+            let to = |k: usize| if k >= at { k + n } else { k };
             for m in [&mut p.breaks, &mut p.whole] {
-                *m = std::mem::take(m).into_iter().map(|(k, v)| (if k >= at { k + n } else { k }, v)).collect();
+                *m = std::mem::take(m).into_iter().map(|(k, v)| (to(k), v)).collect();
             }
+            p.gaps = std::mem::take(&mut p.gaps).into_iter().map(|(k, v)| (to(k), v)).collect();
+            p.edges = std::mem::take(&mut p.edges).into_iter().map(|(k, v)| (to(k), v)).collect();
         }
     }
 
@@ -456,9 +460,12 @@ impl Score {
         let count = self.bars.len();
         self.spans.retain(|s| s.b0 < count && s.b1 < count);
         for p in self.setups() {
+            let to = |k: usize| if k < a { Some(k) } else if k >= b { Some(k - n) } else { None };
             for m in [&mut p.breaks, &mut p.whole] {
-                *m = std::mem::take(m).into_iter().filter(|(k, _)| *k < a || *k >= b).map(|(k, v)| (if k >= b { k - n } else { k }, v)).collect();
+                *m = std::mem::take(m).into_iter().filter_map(|(k, v)| Some((to(k)?, v))).collect();
             }
+            p.gaps = std::mem::take(&mut p.gaps).into_iter().filter_map(|(k, v)| Some((to(k)?, v))).collect();
+            p.edges = std::mem::take(&mut p.edges).into_iter().filter_map(|(k, v)| Some((to(k)?, v))).collect();
         }
         for s in 0..self.staves.len() {
             self.fix_ties(s);
@@ -508,7 +515,7 @@ impl Score {
     pub fn copy(&self, s0: usize, s1: usize, from: (usize, Tick), to: (usize, Tick)) -> Clip {
         let start = self.bar_start(from.0) + from.1;
         let end = self.bar_start(to.0) + to.1;
-        let mut clip = Clip { len: end - start, staves: vec![], from: self.instr_at(s0, from.0).abbr.clone(), picked: None };
+        let mut clip = Clip { len: end - start, staves: vec![], from: self.instr_at(s0, from.0).abbr.clone(), picked: None, shared: Default::default() };
         for s in s0..=s1.min(self.staves.len() - 1) {
             let mut cs = ClipStaff::default();
             let mut base = self.bar_start(from.0);
@@ -586,7 +593,10 @@ impl Score {
                     let nt = Tup { id: new_id(), ..t };
                     let total: Tick = cs.events[i..j].iter().map(|x| x.2.ticks()).sum();
                     let len = self.bar_len(b);
-                    if tk + total <= len && total == t.total() {
+                    // A whole tuplet can't begin at a place that only exists inside another one.
+                    let on = if tk % GRID == 0 { tk } else { tk / (Q / 4) * (Q / 4) };
+                    if on + total <= len && total == t.total() {
+                        let tk = on;
                         let evs = cs.events[i..j].iter().map(|x| prep(&x.2, Some(nt))).collect();
                         let ts = self.time_at(b);
                         splice(&mut self.cell_mut(s, b).voices[*v], len, ts, tk, tk + total, evs);
@@ -853,6 +863,8 @@ pub struct Clip {
     pub from: String,
     /// Set when single things were copied instead of a whole passage.
     pub picked: Option<crate::filter::Picked>,
+    /// What belongs to the whole system, when the passage took in every staff.
+    pub shared: crate::filter::Picked,
 }
 
 /// New blank score.

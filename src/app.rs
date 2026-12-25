@@ -1,7 +1,7 @@
 //! What is open, what is selected, and how to move around in it. No drawing here; the
 //! editing actions are in `act.rs`.
 
-use crate::draw::Elem;
+use crate::draw::{Elem, What};
 use crate::edit::Clip;
 use crate::engrave::*;
 use crate::files;
@@ -522,9 +522,9 @@ impl App {
 
     fn changed(&mut self) {
         self.rev += 1;
-        // A new score can land at the address of one just let go, so the address alone does not tell.
-        (self.layout_for, self.perf_for) = (None, 0);
         self.sel_rev += 1;
+        // A new score can land at the address of one that is gone, so the address alone won't do.
+        (self.layout_for, self.perf_for) = (None, 0);
         self.prune();
         if self.speaker.playing() {
             self.refresh_sound();
@@ -561,6 +561,28 @@ impl App {
         f(&mut s);
         self.score = Some(Arc::new(s));
         self.changed();
+    }
+    /// One moment of a drag: always worked out from the score as it was when the drag began,
+    /// so the whole drag is one step to undo.
+    pub fn drag_from(&mut self, base: &Arc<Score>, label: &str, f: impl FnOnce(&mut Score)) {
+        let mut s = (**base).clone();
+        f(&mut s);
+        if !self.undo.last().is_some_and(|u| Arc::ptr_eq(&u.1, base)) {
+            self.undo.push((label.into(), base.clone()));
+            if self.undo.len() > 400 {
+                self.undo.remove(0);
+            }
+            self.redo.clear();
+        }
+        self.score = Some(Arc::new(s));
+        self.last_edit = None;
+        self.changed();
+    }
+    /// The end of a drag. One that came back to where it began leaves no step behind.
+    pub fn drag_done(&mut self, base: &Arc<Score>) {
+        if self.undo.last().is_some_and(|u| Arc::ptr_eq(&u.1, base)) && self.score.as_deref() == Some(&**base) {
+            self.never_mind();
+        }
     }
     /// Take back an edit that turned out to do nothing.
     pub fn never_mind(&mut self) {
@@ -654,6 +676,17 @@ impl App {
             Elem::Barline { bar } | Elem::Key { bar } | Elem::Time { bar } => bar < nb,
             Elem::Clef { staff, bar, .. } => staff < ns && bar < nb,
             Elem::Name { staff } => staff < ns,
+            Elem::Extra { staff, bar, voice, ev, what } => staff < ns && bar < nb && s.find_event(staff, bar, voice, ev).map_or(false, |(_, e)| match what {
+                What::Art(b) => e.art & (1 << b) != 0,
+                What::Acc(n) => (n as usize) < e.notes.len(),
+                What::Tie(n) => e.notes.get(n as usize).is_some_and(|n| n.tie),
+                What::Tup => e.tup.is_some(),
+                What::Finger => !e.finger.is_empty(),
+                What::Stem => !e.is_rest(),
+                What::Arp => e.arpeggio,
+            }),
+            Elem::Number { bar } => bar < nb,
+            Elem::Change { staff, bar } => staff < ns && bar < nb,
             Elem::Meta(_) => true,
         };
         match &mut self.sel {
@@ -686,7 +719,7 @@ impl App {
             Sel::None => {}
             Sel::Items(v) => {
                 for e in v {
-                    if let Elem::Note { staff, bar, voice, ev, .. } | Elem::Rest { staff, bar, voice, ev } | Elem::Lyric { staff, bar, voice, ev, .. } = *e {
+                    if let Elem::Note { staff, bar, voice, ev, .. } | Elem::Rest { staff, bar, voice, ev } | Elem::Lyric { staff, bar, voice, ev, .. } | Elem::Extra { staff, bar, voice, ev, .. } = *e {
                         if let Some((t, _)) = s.find_event(staff, bar, voice, ev) {
                             if !out.iter().any(|o| o.3 == ev) {
                                 out.push((staff, bar, voice, ev, t));
@@ -796,7 +829,8 @@ impl App {
             },
             Sel::Range(r) => {
                 let b1 = if r.b.1 == 0 && r.b.0 > 0 { r.b.0 - 1 } else { r.b.0 };
-                format!("Bars {}–{}, {} {}", num(r.a.0), num(b1), r.s1 - r.s0 + 1, if r.s0 == r.s1 { "staff" } else { "staves" })
+                let what = format!("Bars {}–{}, {} {}", num(r.a.0), num(b1), r.s1 - r.s0 + 1, if r.s0 == r.s1 { "staff" } else { "staves" });
+                if self.takes_all(r) && r.s0 != r.s1 { format!("{what}, with everything above them") } else { what }
             }
             Sel::Items(v) if self.filter_active() => format!("{}: {} selected", self.filter_name().unwrap_or_default(), v.len()),
             Sel::Items(v) if v.len() > 1 => format!("{} things selected", v.len()),
@@ -842,6 +876,20 @@ impl App {
                 Elem::Key { bar } => format!("Key signature, {}", key_name(s.key_at(bar))),
                 Elem::Time { bar } => format!("Time signature {}/{}", s.time_at(bar).num, s.time_at(bar).den),
                 Elem::Name { staff } => format!("Name of {}", s.player_of(staff).instr.name),
+                Elem::Extra { staff, bar, voice, ev, what } => {
+                    let name = match what {
+                        What::Art(b) => art::ALL.iter().find(|a| a.0 == 1 << b).map_or("Articulation", |a| a.1),
+                        What::Acc(_) => "Accidental",
+                        What::Tie(_) => "Tie",
+                        What::Tup => "Tuplet number",
+                        What::Finger => "Fingering",
+                        What::Stem => "End of the stem",
+                        What::Arp => "Arpeggio",
+                    };
+                    format!("{name}, {}, {}", s.player_of(staff).instr.name, place(bar, s.find_event(staff, bar, voice, ev).map_or(0, |e| e.0)))
+                }
+                Elem::Number { bar } => format!("Bar number {}", num(bar)),
+                Elem::Change { staff, bar } => format!("Change to {}, bar {}", s.instr_at(staff, bar).name, num(bar)),
                 Elem::Meta(i) => ["Title", "Subtitle", "Composer", "Lyricist", "Copyright"][i as usize].into(),
             },
         }
@@ -917,7 +965,7 @@ impl App {
         }
         if let Sel::Items(v) = &self.sel {
             // Marks and lines move under the arrows, as they do with the mouse.
-            if !v.is_empty() && v.iter().all(|e| matches!(e, Elem::Mark { .. } | Elem::Span { .. } | Elem::Tempo { .. } | Elem::Rehearsal { .. })) {
+            if !v.is_empty() && v.iter().all(|e| matches!(e, Elem::Mark { .. } | Elem::Span { .. } | Elem::Tempo { .. } | Elem::Rehearsal { .. } | Elem::Jump { .. } | Elem::Extra { .. } | Elem::Number { .. } | Elem::Change { .. } | Elem::Name { .. } | Elem::Meta(_))) {
                 let by = if far { 2.0 } else { 0.5 };
                 return self.shift_items(if right { by } else { -by }, 0.0);
             }

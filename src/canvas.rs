@@ -1,12 +1,14 @@
 //! The desk with the pages on it: drawing, scrolling, the mouse, the caret, the playback
 //! line, and typing words straight onto the music.
 
+use crate::align::Handle;
 use crate::app::*;
 use crate::commands::Ask;
 use crate::draw::*;
 use crate::engrave::*;
 use crate::look::{self, narrow, Theme};
 use crate::model::*;
+use crate::place::{self, Grip};
 use crate::draw::Shape;
 use crate::engrave::Layout;
 use crate::model::TextStyle;
@@ -14,6 +16,7 @@ use eframe::egui::Id;
 use eframe::egui::{self, *};
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::Arc;
 
 /// Points per millimetre at 100 %.
 const PT_MM: f32 = 96.0 / 25.4;
@@ -31,16 +34,22 @@ struct Tile {
     tex: TextureHandle,
     used: u64,
 }
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 enum Drag {
     No,
     Pan,
     /// Passage select from this place.
     Lasso(usize, usize, Tick),
-    /// Marks follow the pointer.
-    Move,
+    /// A note was taken: up and down is its pitch, sideways its place.
+    Note(Arc<Score>, Pos2),
+    /// Selected things follow the pointer, from the score and the place where that began.
+    Move(Arc<Score>, Pos2),
     /// Notes change pitch: height where it began, steps so far.
     Pitch(f32, i32),
+    /// A bar line, the end of a system or a staff. The last one: leave everything else in place.
+    Grip(Arc<Score>, Grip, Pos2, bool),
+    /// The end of a line, in the layout it was taken from, and how far beside it the pointer was.
+    End(Arc<Score>, Arc<Layout>, Handle, [f32; 2]),
 }
 /// A place on a page, in musical terms.
 #[derive(Clone, Copy)]
@@ -207,7 +216,7 @@ impl Canvas {
             b.set_live(accesskit::Live::Polite);
         });
         resp.context_menu(|ui| {
-            for id in ["edit.copy", "edit.cut", "edit.paste", "edit.cue", "edit.repeat", "edit.delete", "pitch.transpose", "note.hide", "page.reset", "page.system", "bars.insert", "bars.delete"] {
+            for id in ["edit.copy", "edit.cut", "edit.paste", "edit.cue", "edit.repeat", "edit.delete", "pitch.transpose", "note.hide", "page.reset", "align.row", "align.column", "page.system", "bars.insert", "bars.delete"] {
                 let c = crate::commands::get(id).unwrap();
                 let key = crate::commands::keys_of(&app.prefs, c).into_iter().next().unwrap_or_default();
                 if ui.add_enabled(app.can(id), Button::new(c.name).shortcut_text(key).frame(false)).clicked() {
@@ -273,8 +282,24 @@ impl Canvas {
         let w = self.pan + (p - self.rect.min) / self.k();
         at.iter().zip(&l.pages).position(|(o, pg)| w.x >= o.x && w.x < o.x + pg.w && w.y >= o.y && w.y < o.y + pg.h).map(|i| (i, w.x - at[i].x, w.y - at[i].y))
     }
-    /// What is under the pointer; the smallest thing wins.
+    /// The handle of the selected line under the pointer.
+    fn handle(&self, app: &App, at: &[Vec2], p: Pos2) -> Option<Handle> {
+        let far = |h: &Handle| self.to_screen(at[h.page], h.at[0], h.at[1]).distance(p);
+        app.handles().into_iter().filter(|h| far(h) < 8.0).min_by(|a, b| far(a).total_cmp(&far(b)))
+    }
+    /// The system whose left edge is under the pointer, by its first bar.
+    fn edge(&self, l: &Layout, at: &[Vec2], p: Pos2) -> Option<usize> {
+        let (page, x, y) = self.to_page(l, at, p)?;
+        let tol = 4.0 / self.k();
+        let on = |s: &&Sys| (x - s.x0).abs() < tol && y > s.staves[0].y - tol && s.staves.last().is_some_and(|q| y < q.y + q.height() + tol);
+        l.pages[page].systems.iter().find(on).map(|s| s.b0)
+    }
+    /// What is under the pointer. A click on the rest of an empty bar is meant for the bar.
     fn hit(&self, pg: &Page, x: f32, y: f32) -> Option<Elem> {
+        self.hit_any(pg, x, y).filter(|e| !matches!(e, Elem::BarRest { .. }))
+    }
+    /// What is under the pointer; the smallest thing wins.
+    fn hit_any(&self, pg: &Page, x: f32, y: f32) -> Option<Elem> {
         let tol = (3.5 / self.k()).clamp(0.25, 1.2);
         let mut best: Option<(f32, Elem)> = None;
         for it in &pg.items {
@@ -315,7 +340,7 @@ impl Canvas {
                 best = Some((score, e));
             }
         }
-        best.map(|b| b.1).filter(|e| !matches!(e, Elem::BarRest { .. }))
+        best.map(|b| b.1)
     }
     pub fn spot(&self, app: &App, l: &Layout, at: &[Vec2], p: Pos2) -> Option<Spot> {
         let (page, x, y) = self.to_page(l, at, p)?;
@@ -374,19 +399,7 @@ impl Canvas {
         if resp.drag_started() {
             let from = ui.input(|i| i.pointer.press_origin()).unwrap_or(pos);
             let middle = ui.input(|i| i.pointer.middle_down());
-            let e = if middle || app.caret.is_some() { None } else { find(self, from) };
-            self.drag = match e {
-                _ if mods.shift && !middle => self.spot(app, l, at, from).map_or(Drag::Pan, |s| Drag::Lasso(s.staff, s.bar, s.tick)),
-                Some(e @ (Elem::Note { .. } | Elem::Rest { .. })) => {
-                    self.pick(app, e, false);
-                    Drag::Pitch(from.y, 0)
-                }
-                Some(e @ (Elem::Mark { .. } | Elem::Span { .. } | Elem::Tempo { .. } | Elem::Rehearsal { .. })) => {
-                    self.pick(app, e, false);
-                    Drag::Move
-                }
-                _ => Drag::Pan,
-            };
+            self.drag = if middle { Drag::Pan } else { self.take(app, l, at, from, pos, mods) };
         }
         if resp.dragged() {
             let d = resp.drag_delta() / self.k();
@@ -401,7 +414,32 @@ impl Canvas {
                         app.select(Sel::Range(Range { s0: s.min(e.staff), s1: s.max(e.staff), a: snap_down(app, s, a), b: snap_up(app, s, z) }));
                     }
                 }
-                Drag::Move if d != Vec2::ZERO => app.shift_items(d.x / l.sp, d.y / l.sp),
+                Drag::Note(base, from) => {
+                    // Wait until it is clear which way the hand goes; up and down is the usual one.
+                    let d = pos - from;
+                    if d.y.abs() >= d.x.abs() {
+                        self.drag = Drag::Pitch(from.y, 0);
+                        ui.ctx().request_repaint();
+                    } else if d.x.abs() > 8.0 {
+                        self.drag = Drag::Move(base, from);
+                    }
+                }
+                Drag::Move(base, from) => {
+                    if let Sel::Items(v) = app.sel.clone() {
+                        let d = (pos - from) / self.k() / l.sp;
+                        app.drag_from(&base, "Move by hand", |s| s.shift(&v, d.x, d.y));
+                    }
+                }
+                Drag::Grip(base, g, from, alone) => {
+                    let d = (pos - from) / self.k() / l.sp;
+                    app.pull(&base, &g, [d.x, d.y], alone);
+                    ui.ctx().set_cursor_icon(if matches!(g, Grip::Staff { .. }) { CursorIcon::ResizeVertical } else { CursorIcon::ResizeHorizontal });
+                }
+                Drag::End(base, was, h, off) => {
+                    if let Some((page, x, y)) = self.to_page(l, at, pos) {
+                        app.pull_end(&base, &was, &h, page, [x - off[0], y - off[1]]);
+                    }
+                }
                 Drag::Pitch(y0, was) => {
                     let sp = app.first_target().and_then(|t| l.find(t.1).and_then(|f| f.1.staves.iter().find(|s| s.ix == t.0).map(|s| s.sp))).unwrap_or(l.sp);
                     let k = ((y0 - pos.y) / self.k() / (sp / 2.0)).round() as i32;
@@ -422,7 +460,9 @@ impl Canvas {
             }
         }
         if resp.drag_stopped() {
-            self.drag = Drag::No;
+            if let Drag::Note(base, _) | Drag::Move(base, _) | Drag::Grip(base, ..) | Drag::End(base, ..) = std::mem::replace(&mut self.drag, Drag::No) {
+                app.drag_done(&base);
+            }
         }
 
         // Writing with the mouse.
@@ -491,11 +531,57 @@ impl Canvas {
                     });
                 }
             }
-        } else if resp.hovered() && self.drag == Drag::No {
-            if let Some(e) = find(self, pos) {
-                ui.ctx().set_cursor_icon(if matches!(e, Elem::Note { .. } | Elem::Rest { .. }) { CursorIcon::PointingHand } else { CursorIcon::Grab });
-            }
+        } else if resp.hovered() && matches!(self.drag, Drag::No) {
+            let icon = if self.handle(app, at, pos).is_some() {
+                Some(CursorIcon::Crosshair)
+            } else if let Some(e) = find(self, pos) {
+                Some(match e {
+                    Elem::Note { .. } | Elem::Rest { .. } => CursorIcon::PointingHand,
+                    Elem::Barline { .. } => CursorIcon::ResizeHorizontal,
+                    Elem::Extra { what: What::Stem, .. } => CursorIcon::ResizeVertical,
+                    _ => CursorIcon::Grab,
+                })
+            } else {
+                self.edge(l, at, pos).filter(|_| !app.strip).map(|_| CursorIcon::ResizeHorizontal)
+            };
+            icon.into_iter().for_each(|i| ui.ctx().set_cursor_icon(i));
         }
+    }
+    /// What a drag that begins here takes hold of.
+    fn take(&mut self, app: &mut App, l: &Layout, at: &[Vec2], from: Pos2, pos: Pos2, mods: Modifiers) -> Drag {
+        let Some(base) = app.score.clone() else { return Drag::Pan };
+        let d = pos - from;
+        let writing = app.caret.is_some();
+        let page = self.to_page(l, at, from);
+        if let (Some(h), Some((_, x, y)), false) = (self.handle(app, at, from), page, writing) {
+            return Drag::End(base, app.layout.clone(), h, [x - h.at[0], y - h.at[1]]);
+        }
+        let spot = self.spot(app, l, at, from);
+        let blank = spot.filter(|s| s.off <= 0.5 && d.y.abs() > d.x.abs());
+        if mods.shift {
+            // In a selected passage, up and down moves its staff and leaves the others in place.
+            let inside = |s: &Spot| matches!(&app.sel, Sel::Range(r) if (r.s0..=r.s1).contains(&s.staff) && r.a <= (s.bar, s.tick) && (s.bar, s.tick) < r.b);
+            if let Some(g) = blank.filter(|s| inside(s) && !writing).and_then(|s| app.grip_staff(s.staff, s.bar)) {
+                return Drag::Grip(base, g, from, true);
+            }
+            return spot.map_or(Drag::Pan, |s| Drag::Lasso(s.staff, s.bar, s.tick));
+        }
+        if writing {
+            return Drag::Pan;
+        }
+        if let Some(e) = page.and_then(|(i, x, y)| self.hit_any(&l.pages[i], x, y)) {
+            self.pick(app, e, false);
+            return match e {
+                Elem::Note { .. } | Elem::Rest { .. } => Drag::Note(base, from),
+                Elem::Barline { bar } => app.grip_bar(bar).map_or(Drag::Pan, |g| Drag::Grip(base, g, from, false)),
+                _ => Drag::Move(base, from),
+            };
+        }
+        let grip = match self.edge(l, at, from) {
+            Some(b) => app.grip_edge(b, true),
+            None => blank.and_then(|s| app.grip_staff(s.staff, s.bar)),
+        };
+        grip.map_or(Drag::Pan, |g| Drag::Grip(base, g, from, false))
     }
     fn pick(&mut self, app: &mut App, e: Elem, add: bool) {
         let mut v = match &app.sel {
@@ -583,8 +669,9 @@ impl Canvas {
         if self.chosen_for != Some(app.sel_rev) {
             self.chosen_for = Some(app.sel_rev);
             self.chosen = match &app.sel {
-                Sel::Items(v) => v.iter().copied().collect(),
-                _ => HashSet::new(),
+                Sel::Items(v) => place::with_parts(app.s(), v),
+                Sel::Range(r) => place::contents(app.s(), r, app.takes_all(r)).into_iter().collect(),
+                Sel::None => HashSet::new(),
             };
         }
         let ppp = ui.ctx().pixels_per_point();
@@ -695,6 +782,14 @@ impl Canvas {
                 }
             }
         }
+        // The ends of a selected line can be dragged.
+        if app.caret.is_none() {
+            for h in app.handles() {
+                let r = Rect::from_center_size(self.to_screen(at[h.page], h.at[0], h.at[1]), Vec2::splat(7.0));
+                p.rect_filled(r, 0.0, Color32::WHITE);
+                p.rect_stroke(r, 0.0, Stroke::new(1.5_f32, red), StrokeKind::Inside);
+            }
+        }
         // A small ochre square shows where a line was broken by hand.
         for b in app.setup().breaks.keys() {
             if let Some((i, sys, sb)) = l.find(*b).filter(|f| !app.strip && f.1.b1 == b + 1) {
@@ -762,7 +857,7 @@ impl Canvas {
                     let (a, b) = (self.to_screen(at[i], x, sys.staves[0].y - 3.0), self.to_screen(at[i], x, last.y + last.height() + 3.0));
                     p.line_segment([a, b], Stroke::new(3.0_f32, t.ochre.gamma_multiply(0.75)));
                     p.add(egui::Shape::convex_polygon(vec![a + vec2(-6.0, -2.0), a + vec2(8.0, 4.0), a + vec2(-6.0, 10.0)], t.ochre, Stroke::NONE));
-                    if self.drag == Drag::No && !ui.input(|i| i.pointer.any_down()) {
+                    if matches!(self.drag, Drag::No) && !ui.input(|i| i.pointer.any_down()) {
                         self.bring(l, at, bar, tick, None);
                     }
                 }

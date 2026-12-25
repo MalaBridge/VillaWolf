@@ -1031,7 +1031,7 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
                         if e.attribute("type") == Some("start") {
                             let t = e.text().map(|t| t.trim()).filter(|t| !t.is_empty()).or(e.attribute("number")).unwrap_or("1");
                             let t = if t.ends_with('.') { t.to_string() } else { format!("{t}.") };
-                            open.insert(k, Span { id: new_id(), kind: SpanKind::Volta, staff: sids[0], b0: b, t0: 0, b1: b, t1: 0, voice: 0, text: t, side: 0, dx: 0.0, dy: 0.0 });
+                            open.insert(k, Span { id: new_id(), kind: SpanKind::Volta, staff: sids[0], b0: b, t0: 0, b1: b, t1: 0, voice: 0, text: t, side: 0, dx: 0.0, dy: 0.0, bend: Bend::default() });
                         } else if let Some(mut x) = open.remove(&k) {
                             x.b1 = b;
                             s.spans.push(x);
@@ -1238,7 +1238,7 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
                                 match x.attribute("type") {
                                     Some("start") => {
                                         // A stop on this very note may still be open under the same number.
-                                        open.insert(key, Span { id: new_id(), kind, staff: sids[k], b0: b, t0: start, b1: b, t1: start, voice: v_ix, text: String::new(), side: 0, dx: 0.0, dy: 0.0 });
+                                        open.insert(key, Span { id: new_id(), kind, staff: sids[k], b0: b, t0: start, b1: b, t1: start, voice: v_ix, text: String::new(), side: 0, dx: 0.0, dy: 0.0, bend: Bend::default() });
                                     }
                                     Some("stop") => {
                                         if let Some(mut z) = open.remove(&key) {
@@ -1275,7 +1275,7 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
                                             let key = ("wavy-line".to_string(), format!("{k}/{}", a.attribute("number").unwrap_or("1")));
                                             match a.attribute("type") {
                                                 Some("start") => {
-                                                    open.insert(key, Span { id: new_id(), kind: SpanKind::Trill, staff: sids[k], b0: b, t0: start, b1: b, t1: start, voice: v_ix, text: String::new(), side: 0, dx: 0.0, dy: 0.0 });
+                                                    open.insert(key, Span { id: new_id(), kind: SpanKind::Trill, staff: sids[k], b0: b, t0: start, b1: b, t1: start, voice: v_ix, text: String::new(), side: 0, dx: 0.0, dy: 0.0, bend: Bend::default() });
                                                 }
                                                 Some("stop") => {
                                                     if let Some(mut z) = open.remove(&key) {
@@ -1599,7 +1599,7 @@ fn direction(s: &mut Score, n: Node, b: usize, at: Tick, base: usize, nst: usize
                 }
             }
             (Some(_), Some(kind)) => {
-                open.insert(key, Span { id: new_id(), kind, staff: sids[k], b0: b, t0: at.min(s.bar_len(b) - 1), b1: b, t1: at, voice: 0, text: extra.into(), side: 0, dx: 0.0, dy: 0.0 });
+                open.insert(key, Span { id: new_id(), kind, staff: sids[k], b0: b, t0: at.min(s.bar_len(b) - 1), b1: b, t1: at, voice: 0, text: extra.into(), side: 0, dx: 0.0, dy: 0.0, bend: Bend::default() });
             }
             _ => {}
         }

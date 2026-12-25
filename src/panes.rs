@@ -189,9 +189,11 @@ fn inspector(ui: &mut Ui, app: &mut App, t: &Theme) {
         Some(e @ (Elem::Mark { .. } | Elem::Span { .. } | Elem::Tempo { .. } | Elem::Rehearsal { .. })) => mark_details(ui, app, t, e),
         Some(e @ (Elem::Lyric { .. } | Elem::Meta(_) | Elem::Key { .. } | Elem::Time { .. } | Elem::Name { .. })) => {
             if ui.button("Change…").clicked() {
-                app.retype(e);
+                return app.retype(e);
             }
+            shifts(ui, app, t, e);
         }
+        Some(e @ (Elem::Extra { .. } | Elem::Grace { .. } | Elem::Jump { .. } | Elem::Number { .. } | Elem::Change { .. } | Elem::Clef { .. })) => shifts(ui, app, t, e),
         _ if matches!(app.sel, Sel::Range(_)) => passage(ui, app, t),
         _ if app.caret.is_some() => {
             let p = &app.pen;
@@ -327,21 +329,6 @@ fn mark_details(ui: &mut Ui, app: &mut App, t: &Theme, e: Elem) {
     if !matches!(e, Elem::Span { .. }) && ui.button("Change the words…").clicked() {
         return app.retype(e);
     }
-    let s = app.s();
-    let at = match e {
-        Elem::Mark { staff, bar, id } => s.cell(staff, bar).marks.iter().find(|m| m.id == id).map(|m| (m.dx, m.dy)),
-        Elem::Span { id } => s.spans.iter().find(|m| m.id == id).map(|m| (m.dx, m.dy)),
-        Elem::Tempo { bar, id } => s.bars[bar].tempos.iter().find(|m| m.id == id).map(|m| (m.dx, m.dy)),
-        Elem::Rehearsal { bar } => s.bars[bar].rehearsal.as_ref().map(|m| (m.dx, m.dy)),
-        _ => None,
-    };
-    let Some((dx, dy)) = at else { return };
-    let (mut nx, mut up) = (dx, -dy);
-    let a = row(ui, t, "Shift across", |ui| number(ui, "Shift across, in staff spaces", &mut nx, -40.0..=40.0, 0.05, " sp"));
-    let b = row(ui, t, "Shift up", |ui| number(ui, "Shift up, in staff spaces", &mut up, -40.0..=40.0, 0.05, " sp"));
-    if a || b {
-        app.shift_items(nx - dx, -up - dy);
-    }
     if let Elem::Span { id } = e {
         let side = app.s().spans.iter().find(|x| x.id == id).map_or(0, |x| x.side);
         row(ui, t, "Side", |ui| {
@@ -352,15 +339,28 @@ fn mark_details(ui: &mut Ui, app: &mut App, t: &Theme, e: Elem) {
             }
         });
     }
-    if (dx, dy) != (0.0, 0.0) && ui.button("Put back").clicked() {
+    shifts(ui, app, t, e);
+}
+/// How far a thing was moved by hand, for all of them.
+fn shifts(ui: &mut Ui, app: &mut App, t: &Theme, e: Elem) {
+    let Some([dx, dy]) = app.s().shift_of(e) else { return };
+    let (mut nx, mut up) = (dx, -dy);
+    let (across, height) = crate::place::free(e);
+    let a = across && row(ui, t, "Shift across", |ui| number(ui, "Shift across, in staff spaces", &mut nx, -200.0..=200.0, 0.05, " sp"));
+    let b = height && row(ui, t, "Shift up", |ui| number(ui, "Shift up, in staff spaces", &mut up, -200.0..=200.0, 0.05, " sp"));
+    if a || b {
+        app.shift_items(nx - dx, -up - dy);
+    }
+    let bent = matches!(e, Elem::Span { id } if app.s().spans.iter().any(|x| x.id == id && x.bend != Bend::default()));
+    if ((dx, dy) != (0.0, 0.0) || bent) && ui.button("Put back").clicked() {
         app.reset_position();
     }
-    ui.label(RichText::new("Your shift stays with the mark when the music around it changes.").font(narrow(13.0)).color(t.dim));
+    ui.label(RichText::new("Your shift stays with it when the music around it changes.").font(narrow(13.0)).color(t.dim));
 }
 fn passage(ui: &mut Ui, app: &mut App, t: &Theme) {
     let Some((a, b)) = app.bar_range() else { return };
     let mut st = app.s().bars[a].stretch;
-    if row(ui, t, "Bar width", |ui| number(ui, "Bar width factor", &mut st, 0.4..=4.0, 0.01, " ×")) {
+    if row(ui, t, "Bar width", |ui| number(ui, "Bar width factor", &mut st, STRETCH.0..=STRETCH.1, 0.01, " ×")) {
         app.edit_smooth("Bar width", |s| (a..=b).for_each(|i| s.bar_mut(i).stretch = st));
     }
     let n = app.targets().len();

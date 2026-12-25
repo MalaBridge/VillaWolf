@@ -30,6 +30,13 @@ fn one() -> f32 {
 fn is_one(v: &f32) -> bool {
     *v == 1.0
 }
+/// How far small things were moved by hand, by name: sideways and down, in staff spaces.
+pub type Moved = BTreeMap<String, [f32; 2]>;
+pub fn moved(m: &Moved, key: &str) -> [f32; 2] {
+    m.get(key).copied().unwrap_or_default()
+}
+/// The room a bar can be given, as a factor.
+pub const STRETCH: (f32, f32) = (0.1, 10.0);
 
 // ---------------------------------------------------------------- pitch
 
@@ -388,6 +395,9 @@ pub struct Event {
     pub dy: f32,
     #[serde(default, skip_serializing_if = "is_def")]
     pub color: Option<[u8; 3]>,
+    /// Its small parts: `art0` and on, `acc0`, `tie0`, `tup`, `finger`, `stem`, `arp`, `grace`, `lyric0`.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub moved: Moved,
 }
 /// Rhythm-section notation. These stay at a fixed height whatever pitch is stored.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
@@ -424,6 +434,7 @@ impl Event {
             dx: 0.0,
             dy: 0.0,
             color: None,
+            moved: Moved::new(),
         }
     }
     pub fn rest(dur: Dur) -> Self {
@@ -533,6 +544,9 @@ pub struct Cell {
     /// Drawn as a one-bar repeat sign.
     #[serde(default, skip_serializing_if = "is_def")]
     pub simile: bool,
+    /// `rest`, `change` (the words for a new instrument) and clefs by their tick, as `clef0`.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub moved: Moved,
 }
 impl Cell {
     pub fn is_silent(&self) -> bool {
@@ -654,10 +668,13 @@ pub struct Bar {
     /// Manual width factor.
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub stretch: f32,
+    /// `key`, `time`, `number` and jumps by their place in the list, as `jump0`.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub moved: Moved,
 }
 impl Default for Bar {
     fn default() -> Self {
-        Bar { time: None, key: None, len: None, barline: Barline::Normal, repeat_start: false, repeat_end: 0, tempos: vec![], rehearsal: None, jumps: vec![], stretch: 1.0 }
+        Bar { time: None, key: None, len: None, barline: Barline::Normal, repeat_start: false, repeat_end: 0, tempos: vec![], rehearsal: None, jumps: vec![], stretch: 1.0, moved: Moved::new() }
     }
 }
 
@@ -707,6 +724,16 @@ impl SpanKind {
         matches!(self, SpanKind::Volta | SpanKind::Rit | SpanKind::Accel)
     }
 }
+/// The shape given to a line by dragging its ends, in staff spaces.
+#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Bend {
+    /// Sideways and down, for the beginning and the end.
+    pub a: [f32; 2],
+    pub b: [f32; 2],
+    /// How much further a slur bulges.
+    pub arc: f32,
+}
 /// A line between two positions. `t1` is the start of the last note covered.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Span {
@@ -728,6 +755,8 @@ pub struct Span {
     pub dx: f32,
     #[serde(default, skip_serializing_if = "is_def")]
     pub dy: f32,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub bend: Bend,
 }
 
 // ---------------------------------------------------------------- players and staves
@@ -828,6 +857,29 @@ pub struct PageSetup {
     /// Last bar of a passage made into one system or one page: it is squeezed rather than split.
     #[serde(skip_serializing_if = "is_def")]
     pub whole: BTreeMap<usize, Break>,
+    /// Room added above staves by hand, in spaces: a bar of the system, then the staff.
+    #[serde(skip_serializing_if = "is_def")]
+    pub gaps: BTreeMap<usize, BTreeMap<Id, f32>>,
+    /// The same in the continuous view, which is one long system.
+    #[serde(skip_serializing_if = "is_def")]
+    pub gaps_strip: BTreeMap<Id, f32>,
+    /// Edges of systems moved by hand, by their first bar.
+    #[serde(skip_serializing_if = "is_def")]
+    pub edges: BTreeMap<usize, Edges>,
+}
+/// How far the ends of a system stand in from the margins, in spaces.
+#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Edges {
+    pub left: f32,
+    /// None while the right end was not touched.
+    pub right: Option<f32>,
+}
+impl PageSetup {
+    /// Room added by hand above a staff in the system of these bars.
+    pub fn gap(&self, b0: usize, b1: usize, staff: Id) -> f32 {
+        self.gaps.range(b0..b1.max(b0)).find_map(|g| g.1.get(&staff)).copied().unwrap_or(0.0)
+    }
 }
 impl Default for PageSetup {
     fn default() -> Self {
@@ -845,6 +897,9 @@ impl Default for PageSetup {
             justify: true,
             breaks: BTreeMap::new(),
             whole: BTreeMap::new(),
+            gaps: BTreeMap::new(),
+            gaps_strip: BTreeMap::new(),
+            edges: BTreeMap::new(),
         }
     }
 }
@@ -917,6 +972,9 @@ pub struct Meta {
     pub lyricist: String,
     #[serde(default)]
     pub copyright: String,
+    /// Title and the like by number, `0` to `4`, and names of staves as `name` and the staff's id.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub moved: Moved,
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]

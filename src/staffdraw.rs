@@ -75,8 +75,13 @@ struct P<'a, 'b> {
     top: f32,
     bot: f32,
     stem: Option<(f32, f32)>,
+    /// The event whose stem moves when the end of this one is dragged.
+    grip: Id,
 }
 impl P<'_, '_> {
+    fn part(&self, staff: usize, what: What) -> Option<Elem> {
+        Some(Elem::Extra { staff, bar: self.bar, voice: self.c.v, ev: self.c.ev.id, what })
+    }
     fn mid(&self) -> f32 {
         self.x + self.w / 2.0
     }
@@ -109,6 +114,10 @@ pub fn pretty(s: &str) -> String {
 }
 
 impl<'s> D<'s> {
+    /// How far something was moved by hand, in mm.
+    fn by(&self, m: &Moved, key: &str) -> [f32; 2] {
+        if m.is_empty() { [0.0; 2] } else { moved(m, key).map(|v| v * self.sp) }
+    }
     fn y(&self, pos: i32) -> f32 {
         (self.mid - pos as f32 / 2.0) * self.sp
     }
@@ -117,10 +126,19 @@ impl<'s> D<'s> {
         it.ink = self.ink;
         let bb = it.bb;
         if reserve {
-            self.b.reserve(bb);
+            self.keep(bb, e);
         }
         self.b.items.push(it);
         bb
+    }
+    /// Keep a place free. Things moved by hand keep the place they came from, so nothing around
+    /// them gives way: not the marks next to them, nor the staves, nor the page.
+    fn keep(&mut self, b: [f32; 4], e: Option<Elem>) {
+        let [x, y] = match e {
+            None | Some(Elem::Note { .. } | Elem::Rest { .. } | Elem::Barline { .. } | Elem::Extra { what: What::Stem, .. }) => [0.0; 2],
+            Some(e) => self.s.shift_of(e).unwrap_or_default().map(|v| v * self.sp),
+        };
+        self.b.reserve([b[0] - x, b[1] - y, b[2] - x, b[3] - y]);
     }
     fn g(&mut self, c: char, x: f32, y: f32, k: f32, e: Option<Elem>) -> [f32; 4] {
         self.push(Shape::Glyph { c, size: 4.0 * self.sp * k, x, y }, e, true)
@@ -162,6 +180,7 @@ impl<'s> D<'s> {
 
     fn clef(&mut self, c: Clef, x: f32, k: f32, e: Elem) {
         let sp = self.sp;
+        let x = x + if let Elem::Clef { staff, bar, tick } = e { self.by(&self.s.cell(staff, bar).moved, &format!("clef{tick}"))[0] } else { 0.0 };
         let (ch, y) = match c {
             Clef::Treble => ('\u{E050}', 3.0),
             Clef::Treble8vb => ('\u{E052}', 3.0),
@@ -184,6 +203,9 @@ impl<'s> D<'s> {
         if self.st.kind != StaffKind::Standard {
             return;
         }
+        if let Elem::Key { bar } = e {
+            x += self.by(&self.s.bars[bar].moved, "key")[0];
+        }
         let shift = match clef {
             Clef::Bass | Clef::Bass8vb => -2,
             Clef::Alto => -1,
@@ -203,6 +225,7 @@ impl<'s> D<'s> {
     }
     fn time(&mut self, ts: TimeSig, x: f32, e: Elem) {
         let sp = self.sp;
+        let x = x + if let Elem::Time { bar } = e { self.by(&self.s.bars[bar].moved, "time")[0] } else { 0.0 };
         if ts.symbol && ts.num == ts.den && (ts.num == 4 || ts.num == 2) {
             self.g(if ts.num == 4 { '\u{E08A}' } else { '\u{E08B}' }, x, self.mid * sp, 1.0, Some(e));
             return;
@@ -459,9 +482,10 @@ pub fn staff(s: &Score, v: &View, sys: &Sys, ix: usize, an: &[StaffBar], is_top:
                 d.clef(c.clef, sb.x1 - (2.7 + room) * gsp, 0.72, Elem::Clef { staff: ix, bar: b + sb.n, tick: 0 });
             }
         }
+        let own = d.by(&cell.moved, "rest");
         if sb.n > 1 {
-            let y = d.mid * sp;
-            let (a, z) = (sb.start + 0.5 * sp, sb.x1 - 1.2 * sp);
+            let y = d.mid * sp + own[1];
+            let (a, z) = (sb.start + 0.5 * sp + own[0], sb.x1 - 1.2 * sp + own[0]);
             let e = Some(Elem::BarRest { staff: ix, bar: b });
             d.line([a, y], [z, y], 0.7, e);
             d.line([a, y - sp], [a, y + sp], 0.16, e);
@@ -471,14 +495,14 @@ pub fn staff(s: &Score, v: &View, sys: &Sys, ix: usize, an: &[StaffBar], is_top:
             let mut p = (a + z - w) / 2.0;
             for c in t.chars() {
                 let g = digit(0xE080, c);
-                d.g(g, p, -1.6 * sp, 1.0, e);
+                d.g(g, p, -1.6 * sp + own[1], 1.0, e);
                 p += glyph(Font::Music, g).adv * 4.0 * sp;
             }
             continue;
         }
         if cell.simile {
             let c = '\u{E500}';
-            d.g(c, (sb.start + sb.x1 - gw(c) * sp) / 2.0, d.mid * sp, 1.0, Some(Elem::BarRest { staff: ix, bar: b }));
+            d.g(c, (sb.start + sb.x1 - gw(c) * sp) / 2.0 + own[0], d.mid * sp + own[1], 1.0, Some(Elem::BarRest { staff: ix, bar: b }));
             continue;
         }
         if an[b].chords.iter().all(|c| c.v > 0) && cell.voices[0].is_empty() {
@@ -486,7 +510,7 @@ pub fn staff(s: &Score, v: &View, sys: &Sys, ix: usize, an: &[StaffBar], is_top:
                 let c = rest_char(0);
                 let y = if st.lines >= 5 { (d.mid - 1.0) * sp } else { d.mid * sp };
                 let lift = if an[b].chords.is_empty() { 0.0 } else { -2.0 * sp };
-                d.g(c, (sb.start + sb.x1 - gw(c) * sp) / 2.0, y + lift, 1.0, Some(Elem::BarRest { staff: ix, bar: b }));
+                d.g(c, (sb.start + sb.x1 - gw(c) * sp) / 2.0 + own[0], y + lift + own[1], 1.0, Some(Elem::BarRest { staff: ix, bar: b }));
             }
         }
         for c in cell.clefs.iter().filter(|c| c.tick > 0 && !tab) {
@@ -500,7 +524,7 @@ pub fn staff(s: &Score, v: &View, sys: &Sys, ix: usize, an: &[StaffBar], is_top:
                     rest(&mut d, ix, b, c, x);
                 }
                 let y = d.mid * sp;
-                ps.push(P { c, bar: b, x, w: gw(rest_char(c.ev.dur.base)) * sp, top: y - sp, bot: y + sp, stem: None });
+                ps.push(P { c, bar: b, x, w: gw(rest_char(c.ev.dur.base)) * sp, top: y - sp, bot: y + sp, stem: None, grip: c.ev.id });
                 continue;
             }
             let w = event_head(c.ev).map_or(1.18, gw) * c.k * sp;
@@ -509,14 +533,14 @@ pub fn staff(s: &Score, v: &View, sys: &Sys, ix: usize, an: &[StaffBar], is_top:
             } else {
                 (d.y(c.heads.last().unwrap().pos) - half_head(c.ev) * sp * c.k, d.y(c.heads[0].pos) + half_head(c.ev) * sp * c.k)
             };
-            ps.push(P { c, bar: b, x, w, top, bot, stem: None });
+            ps.push(P { c, bar: b, x, w, top, bot, stem: None, grip: c.ev.id });
         }
     }
     let tuning = &st.tuning;
     if tab {
         tab_notes(&mut d, ix, &ps, tuning, linked);
     } else {
-        stems(&mut d, &mut ps);
+        stems(&mut d, ix, &mut ps);
         for p in &ps {
             if !p.c.ev.is_rest() {
                 chord(&mut d, ix, p);
@@ -553,8 +577,7 @@ pub fn staff(s: &Score, v: &View, sys: &Sys, ix: usize, an: &[StaffBar], is_top:
                         a = p.x + 0.6 * p.w;
                         b = next.map_or(b, |q| q.x + 0.45 * q.w);
                     }
-                    let e = Elem::Note { staff: ix, bar: p.bar, voice: v, ev: p.c.ev.id, n: h.n };
-                    tie(&mut d, p, h.pos, a, b, Some(e));
+                    tie(&mut d, p, h.pos, a, b, p.part(ix, What::Tie(h.n as u8)));
                 }
             }
         }
@@ -581,10 +604,11 @@ pub fn staff(s: &Score, v: &View, sys: &Sys, ix: usize, an: &[StaffBar], is_top:
     for g in mine.iter().filter(|x| matches!(x.kind, SpanKind::GlissLine | SpanKind::GlissWavy)) {
         let (Some(a), Some(b)) = (near(g.b0, g.t0, g.voice), near(g.b1, g.t1, g.voice)) else { continue };
         let (ya, yb) = ((a.top + a.bot) / 2.0, (b.top + b.bot) / 2.0);
-        glide(&mut d, [a.x + a.w + 0.4 * sp, ya], [b.x - (b.c.left + 0.4) * sp, yb], g);
+        let (p, q) = (g.bend.a, g.bend.b);
+        glide(&mut d, [a.x + a.w + (0.4 + g.dx + p[0]) * sp, ya + (g.dy + p[1]) * sp], [b.x - (b.c.left + 0.4 - g.dx - q[0]) * sp, yb + (g.dy + q[1]) * sp], g);
     }
 
-    tuplets(&mut d, &ps, tab && linked);
+    tuplets(&mut d, ix, &ps, tab && linked);
 
     // Spans measured along the staff.
     let ends = |x: &Span| -> (f32, f32, bool, bool) {
@@ -600,7 +624,8 @@ pub fn staff(s: &Score, v: &View, sys: &Sys, ix: usize, an: &[StaffBar], is_top:
         } else {
             last.x1 - 0.3 * sp
         };
-        (a + x.dx * sp, b + x.dx * sp, starts, stops)
+        let (p, q) = (if starts { x.bend.a[0] } else { 0.0 }, if stops { x.bend.b[0] } else { 0.0 });
+        (a + (x.dx + p) * sp, b + (x.dx + q) * sp, starts, stops)
     };
     for x in mine.iter().filter(|x| x.kind == SpanKind::Trill && !linked) {
         let (a, b, starts, _) = ends(x);
@@ -684,14 +709,15 @@ fn rest(d: &mut D, ix: usize, b: usize, c: &Ch, x: f32) {
         d.g('\u{E1E7}', bb[2] + dx * d.sp, y - 0.5 * d.sp, c.k, e);
     }
     if c.ev.art & art::FERMATA != 0 {
-        let fy = d.above(x, bb[2], 0.5, 0.8);
-        d.g('\u{E4C0}', (x + bb[2]) / 2.0 - gw('\u{E4C0}') / 2.0 * d.sp, fy, 1.0, e);
+        let (fy, by) = (d.above(x, bb[2], 0.5, 0.8), d.by(&c.ev.moved, "art5"));
+        let e = Some(Elem::Extra { staff: ix, bar: b, voice: c.v, ev: c.ev.id, what: What::Art(5) });
+        d.g('\u{E4C0}', (x + bb[2]) / 2.0 - gw('\u{E4C0}') / 2.0 * d.sp + by[0], fy + by[1], 1.0, e);
     }
     d.ink = Ink::Ink;
 }
 
 /// Decide where stems end, group by group, and draw the beams.
-fn stems(d: &mut D, ps: &mut [P]) {
+fn stems(d: &mut D, ix: usize, ps: &mut [P]) {
     let sp = d.sp;
     let sty = &d.s.style;
     let mid = d.mid * sp;
@@ -720,6 +746,10 @@ fn stems(d: &mut D, ps: &mut [P]) {
             if p.c.k == 1.0 && (y - mid) * sign < 0.0 {
                 y = mid;
             }
+            let by = d.by(&p.c.ev.moved, "stem")[1];
+            if by != 0.0 {
+                y = edge(p) + sign * ((y + by - edge(p)) * sign).max(0.8 * sp * p.c.k);
+            }
             ps[i].stem = Some((sx(p), y));
             continue;
         }
@@ -730,7 +760,7 @@ fn stems(d: &mut D, ps: &mut [P]) {
         let inner = ids[1..ids.len() - 1].iter().map(|&j| edge(&ps[j]) * sign).fold(f32::MIN, f32::max);
         let outer = (edge(a) * sign).max(edge(z) * sign);
         let rise = if inner >= outer { 0.0 } else { ((edge(z) - edge(a)) * 0.45).clamp(-1.25 * sp, 1.25 * sp).clamp(-span * 0.25, span * 0.25) };
-        let slope = rise / span;
+        let mut slope = rise / span;
         let mut y0 = f32::MAX;
         for &j in &ids {
             let p = &ps[j];
@@ -740,7 +770,11 @@ fn stems(d: &mut D, ps: &mut [P]) {
             // Work in "distance from the heads" so one min covers both directions.
             y0 = y0.min(-(end - slope * (sx(p) - xa)) * sign);
         }
-        let y0 = -y0 * sign;
+        // Where the beam was put by hand: the first stem moves all of it, the last one its end.
+        let (first, last) = (a.c.ev.id, z.c.ev.id);
+        let y0 = -y0 * sign + d.by(&a.c.ev.moved, "stem")[1];
+        slope += d.by(&z.c.ev.moved, "stem")[1] / span;
+        let beam = Some(Elem::Extra { staff: ix, bar: a.bar, voice: a.c.v, ev: first, what: What::Stem });
         let at = |x: f32| y0 + slope * (x - xa);
         let th = sty.beam_w * sp * k;
         let max = ids.iter().map(|&j| ps[j].c.ev.dur.base - 2).max().unwrap();
@@ -765,13 +799,14 @@ fn stems(d: &mut D, ps: &mut [P]) {
                 }
                 let inward = -sign * th;
                 let q = [[x0, at(x0) + off], [x1, at(x1) + off], [x1, at(x1) + off + inward], [x0, at(x0) + off + inward]];
-                d.push(Shape::Poly(q.to_vec()), None, true);
+                d.push(Shape::Poly(q.to_vec()), beam, true);
                 j = e + 1;
             }
         }
         for &j in &ids {
             let x = sx(&ps[j]);
             ps[j].stem = Some((x, at(x) - sign * 0.1 * sp));
+            ps[j].grip = if ps[j].c.ev.id == last { last } else { first };
         }
     }
 }
@@ -825,14 +860,16 @@ fn chord(d: &mut D, ix: usize, p: &P) {
             }
         }
         if let Some((a, paren)) = h.acc {
-            let mut ax = p.x + h.acc_x * sp;
+            let what = What::Acc(h.n as u8);
+            let (e, by) = (p.part(ix, what), d.by(&c.ev.moved, &what.key()));
+            let (mut ax, y) = (p.x + h.acc_x * sp + by[0], y + by[1]);
             if paren {
-                d.g('\u{E26A}', ax, y, k, el(h.n));
+                d.g('\u{E26A}', ax, y, k, e);
                 ax += 0.5 * sp;
             }
-            let r = d.g(acc_char(a), ax, y, k, el(h.n));
+            let r = d.g(acc_char(a), ax, y, k, e);
             if paren {
-                d.g('\u{E26B}', r[2] + 0.1 * sp, y, k, el(h.n));
+                d.g('\u{E26B}', r[2] + 0.1 * sp, y, k, e);
             }
         }
         if c.ev.dur.dots > 0 {
@@ -853,7 +890,17 @@ fn chord(d: &mut D, ix: usize, p: &P) {
         let tip = |h: Head| if h == Head::Slash { if c.ev.dur.base < 2 { 0.0 } else { 0.95 } } else { 0.17 } * sp * k;
         let (low, high) = (&c.heads[0], c.heads.last().unwrap());
         let from = if c.up { d.y(lo) - tip(c.ev.notes[low.n].head) } else { d.y(hi) + tip(c.ev.notes[high.n].head) };
-        d.line([sx, from], [sx, sy], d.s.style.stem_w, el(0));
+        // The outer end can be taken hold of; the rest of the stem stands for the note.
+        let part = from + (sy - from) * 0.65;
+        let grip = Some(Elem::Extra { staff: ix, bar: p.bar, voice: c.v, ev: p.grip, what: What::Stem });
+        if p.grip == c.ev.id {
+            d.line([sx, from], [sx, part], d.s.style.stem_w, el(0));
+            d.line([sx, part - (sy - from) * 0.05], [sx, sy], d.s.style.stem_w, grip);
+        } else {
+            // Inside a beam the tip moves the whole beam, but keeps the colour of its own note.
+            d.line([sx, part], [sx, sy], d.s.style.stem_w, grip);
+            d.line([sx, from], [sx, sy], d.s.style.stem_w, el(0));
+        }
         let f = c.ev.dur.base - 3;
         if c.beam.is_none() && f >= 0 {
             let g = char::from_u32((0xE240 + f as i32 * 2 + !c.up as i32) as u32).unwrap();
@@ -869,25 +916,27 @@ fn chord(d: &mut D, ix: usize, p: &P) {
         d.g(g, p.mid(), p.top - 1.5 * sp, k, el(0));
     }
     if c.ev.arpeggio {
-        let x = p.x - (c.left - c.ev.grace.len() as f32 * 1.3).max(0.9) * sp + 0.3 * sp;
-        let (mut y, end) = (p.top - 0.2 * sp, p.bot + 0.2 * sp);
+        let (e, by) = (p.part(ix, What::Arp), d.by(&c.ev.moved, "arp"));
+        let x = p.x - (c.left - c.ev.grace.len() as f32 * 1.3).max(0.9) * sp + 0.3 * sp + by[0];
+        let (mut y, end) = (p.top - 0.2 * sp + by[1], p.bot + 0.2 * sp + by[1]);
         let mut s = 1.0;
         while y < end {
             let n = y + 0.6 * sp;
             let q = 0.45 * sp * s;
-            d.push(Shape::Curve([[x, y], [x + q, y + 0.2 * sp], [x + q, y + 0.4 * sp], [x, n]], 0.16 * sp), el(0), true);
+            d.push(Shape::Curve([[x, y], [x + q, y + 0.2 * sp], [x + q, y + 0.4 * sp], [x, n]], 0.16 * sp), e, true);
             y = n;
             s = -s;
         }
         if c.ev.arp_dir != 0 {
-            let (tip, s) = if c.ev.arp_dir > 0 { (p.top - 1.0 * sp, 1.0) } else { (y + 0.8 * sp, -1.0) };
-            d.push(Shape::Poly(vec![[x, tip], [x + 0.4 * sp, tip + 0.9 * s * sp], [x - 0.4 * sp, tip + 0.9 * s * sp]]), el(0), true);
+            let (tip, s) = if c.ev.arp_dir > 0 { (p.top - 1.0 * sp + by[1], 1.0) } else { (y + 0.8 * sp, -1.0) };
+            d.push(Shape::Poly(vec![[x, tip], [x + 0.4 * sp, tip + 0.9 * s * sp], [x - 0.4 * sp, tip + 0.9 * s * sp]]), e, true);
         }
     }
     jazz(d, p, el(0));
     // Grace notes, right to left.
     let own = Some(Elem::Grace { staff: ix, bar: p.bar, voice: c.v, ev: c.ev.id });
-    let mut gx = p.x - (c.heads.iter().map(|h| -h.acc_x).fold(0.0, f32::max) + 0.5 + if c.ev.art & (art::SCOOP | art::PLOP) != 0 { crate::engrave::SCOOP_ROOM } else { 0.0 }) * sp;
+    let by = d.by(&c.ev.moved, "grace");
+    let mut gx = p.x + by[0] - (c.heads.iter().map(|h| -h.acc_x).fold(0.0, f32::max) + 0.5 + if c.ev.art & (art::SCOOP | art::PLOP) != 0 { crate::engrave::SCOOP_ROOM } else { 0.0 }) * sp;
     for g in c.ev.grace.iter().rev() {
         let k = 0.62;
         gx -= 1.3 * sp;
@@ -897,17 +946,17 @@ fn chord(d: &mut D, ix: usize, p: &P) {
         for n in &g.notes {
             let w = n.pitch.transpose(dd, cc);
             let pos = staff_pos(w.diatonic(), clef, d.st.lines);
-            let y = d.y(pos);
+            let y = d.y(pos) + by[1];
             top = top.min(y);
             d.g('\u{E0A4}', gx, y, k, own);
             let mut q = edge + 2;
             while q <= pos {
-                d.line([gx - 0.25 * sp, d.y(q)], [gx + 1.0 * sp, d.y(q)], 0.13, None);
+                d.line([gx - 0.25 * sp, d.y(q) + by[1]], [gx + 1.0 * sp, d.y(q) + by[1]], 0.13, None);
                 q += 2;
             }
             let mut q = -edge - 2;
             while q >= pos {
-                d.line([gx - 0.25 * sp, d.y(q)], [gx + 1.0 * sp, d.y(q)], 0.13, None);
+                d.line([gx - 0.25 * sp, d.y(q) + by[1]], [gx + 1.0 * sp, d.y(q) + by[1]], 0.13, None);
                 q -= 2;
             }
             if w.alter != key_alter(d.s.shift_at(ix, p.bar).2, w.step) {
@@ -949,6 +998,11 @@ fn tie(d: &mut D, p: &P, pos: i32, a: f32, b: f32, e: Option<Elem>) {
     let h = (0.35 + len * 0.07).clamp(0.4, 1.3) * sp * s;
     let y = d.y(pos) + if half_head(c.ev) > 0.5 { 1.2 } else { 0.38 } * sp * s;
     let q = (b - a) * 0.22;
+    let by = match e {
+        Some(Elem::Extra { what, .. }) => d.by(&c.ev.moved, &what.key()),
+        _ => [0.0; 2],
+    };
+    let (a, b, y) = (a + by[0], b + by[0], y + by[1]);
     d.push(Shape::Curve([[a, y], [a + q, y + h * 1.33], [b - q, y + h * 1.33], [b, y]], d.s.style.slur_w * sp), e, true);
 }
 
@@ -959,7 +1013,11 @@ fn note_marks(d: &mut D, ix: usize, p: &P) {
     if ev.is_rest() || (ev.art == 0 && ev.finger.is_empty()) {
         return;
     }
-    let e = Some(Elem::Note { staff: ix, bar: p.bar, voice: c.v, ev: ev.id, n: 0 });
+    // An articulation: what it is called, and where it was put by hand.
+    let own = |d: &D, bit: u32| {
+        let w = What::Art(bit.trailing_zeros() as u8);
+        (p.part(ix, w), d.by(&ev.moved, &w.key()))
+    };
     let tab = d.st.kind == StaffKind::Tab;
     // Next to the notehead, away from the stem; with two voices, on the outside.
     let up = tab || if c.multi { c.high() } else { !c.up || ev.dur.base < 1 };
@@ -996,7 +1054,8 @@ fn note_marks(d: &mut D, ix: usize, p: &P) {
         // Glyphs grow away from their origin; centre small ones on the position.
         let h = (bb[3] - bb[1]) * 2.0 * sp;
         let y = d.y(q) + if up { h } else { -h } * if outside { 0.6 } else { 1.0 };
-        d.g(g, p.mid() - w, y, 1.0, e);
+        let (e, by) = own(d, bit);
+        d.g(g, p.mid() - w + by[0], y + by[1], 1.0, e);
         if outside {
             q += dir;
         }
@@ -1019,18 +1078,21 @@ fn note_marks(d: &mut D, ix: usize, p: &P) {
             let bb = glyph(Font::Music, g).bb;
             let half = (bb[2] - bb[0]) * 2.0 * sp;
             let y = d.above(p.mid() - half, p.mid() + half, 0.45, 0.8) - bb[3] * 4.0 * sp;
-            d.g(g, p.mid() - half - bb[0] * 4.0 * sp, y, 1.0, e);
+            let (e, by) = own(d, bit);
+            d.g(g, p.mid() - half - bb[0] * 4.0 * sp + by[0], y + by[1], 1.0, e);
         }
     }
     if !ev.finger.is_empty() {
         let f = text_font("PT Sans", true, false);
         let w = text_width(f, &ev.finger, 1.7 * sp);
         let y = d.above(p.mid() - w / 2.0, p.mid() + w / 2.0, 0.4, 0.7);
-        d.text(f, &ev.finger, 1.7 * sp, p.mid() - w / 2.0, y, e);
+        let by = d.by(&ev.moved, "finger");
+        d.text(f, &ev.finger, 1.7 * sp, p.mid() - w / 2.0 + by[0], y + by[1], p.part(ix, What::Finger));
     }
     for (bit, g) in [(art::BREATH, '\u{E4CE}'), (art::CAESURA, '\u{E4D1}')] {
         if ev.art & bit != 0 {
-            d.g(g, p.x + (c.right + 0.7) * sp, 0.3 * sp, 1.0, e);
+            let (e, by) = own(d, bit);
+            d.g(g, p.x + (c.right + 0.7) * sp + by[0], 0.3 * sp + by[1], 1.0, e);
         }
     }
 }
@@ -1050,8 +1112,9 @@ fn slur(d: &mut D, sys: &Sys, x: &Span, ps: &[P], a: Option<&P>, b: Option<&P>, 
         _ => !inside.iter().all(|p| p.c.up),
     };
     let s = if up { -1.0 } else { 1.0 };
-    let xa = a.map_or(start - 1.2 * sp, |p| p.mid());
-    let xb = b.map_or(sys.x1 - 0.4 * sp, |p| p.mid());
+    let (ba, bb) = (if a.is_some() { x.bend.a } else { [0.0; 2] }, if b.is_some() { x.bend.b } else { [0.0; 2] });
+    let xa = a.map_or(start - 1.2 * sp, |p| p.mid()) + ba[0] * sp;
+    let xb = b.map_or(sys.x1 - 0.4 * sp, |p| p.mid()) + bb[0] * sp;
     if xb - xa < 0.5 * sp {
         return;
     }
@@ -1063,7 +1126,7 @@ fn slur(d: &mut D, sys: &Sys, x: &Span, ps: &[P], a: Option<&P>, b: Option<&P>, 
     let ya = a.map(|p| end(d, p));
     let yb = b.map(|p| end(d, p));
     let far = if up { -0.8 * sp } else { d.b.height + 0.8 * sp };
-    let (ya, yb) = (ya.or(yb).unwrap_or(far) + x.dy * sp, yb.or(ya).unwrap_or(far) + x.dy * sp);
+    let (ya, yb) = (ya.or(yb).unwrap_or(far) + ba[1] * sp, yb.or(ya).unwrap_or(far) + bb[1] * sp);
     let len = (xb - xa) / sp;
     let mut h = (0.7 + len * 0.09).clamp(0.9, 3.2) * sp;
     if d.s.style.avoid_collisions {
@@ -1077,13 +1140,16 @@ fn slur(d: &mut D, sys: &Sys, x: &Span, ps: &[P], a: Option<&P>, b: Option<&P>, 
             }
         }
     }
+    if x.bend.arc != 0.0 {
+        h = (h + x.bend.arc * sp).max(0.2 * sp);
+    }
     let q = (xb - xa) * 0.24;
     let slant = (yb - ya) * 0.24;
-    let pts = [[xa, ya], [xa + q, ya + slant + s * h], [xb - q, yb - slant + s * h], [xb, yb]].map(|p| [p[0] + x.dx * sp, p[1]]);
+    let pts = [[xa, ya], [xa + q, ya + slant + s * h], [xb - q, yb - slant + s * h], [xb, yb]].map(|p| [p[0] + x.dx * sp, p[1] + x.dy * sp]);
     d.push(Shape::Curve(pts, d.s.style.slur_w * sp), Some(Elem::Span { id: x.id }), false);
     for i in 0..12 {
         let (p, q) = (bezier(&pts, i as f32 / 12.0), bezier(&pts, (i + 1) as f32 / 12.0));
-        d.b.reserve([p[0], p[1].min(q[1]) - 0.1 * sp, q[0], p[1].max(q[1]) + 0.1 * sp]);
+        d.keep([p[0], p[1].min(q[1]) - 0.1 * sp, q[0], p[1].max(q[1]) + 0.1 * sp], Some(Elem::Span { id: x.id }));
     }
 }
 
@@ -1107,7 +1173,7 @@ fn glide(d: &mut D, a: [f32; 2], b: [f32; 2], g: &Span) {
     }
 }
 
-fn tuplets(d: &mut D, ps: &[P], quiet: bool) {
+fn tuplets(d: &mut D, ix: usize, ps: &[P], quiet: bool) {
     if quiet {
         return;
     }
@@ -1131,9 +1197,11 @@ fn tuplets(d: &mut D, ps: &[P], quiet: bool) {
         let w: f32 = gs.iter().map(|c| glyph(Font::Music, *c).adv * 4.0 * sp).sum();
         let mid = (x0 + x1) / 2.0;
         let y = if up { d.above(x0, x1, 0.55, 0.6) } else { d.below(x0, x1, 0.55, 0.6) + 1.35 * sp };
+        let (e, by) = (a.part(ix, What::Tup), d.by(&a.c.ev.moved, "tup"));
+        let (x0, x1, mid, y) = (x0 + by[0], x1 + by[0], mid + by[0], y + by[1]);
         let mut x = mid - w / 2.0;
         for c in gs {
-            d.g(c, x, y, 1.0, None);
+            d.g(c, x, y, 1.0, e);
             x += glyph(Font::Music, c).adv * 4.0 * sp;
         }
         if !joined {
@@ -1141,11 +1209,11 @@ fn tuplets(d: &mut D, ps: &[P], quiet: bool) {
             let hook = if up { 0.7 } else { -0.7 } * sp;
             for (p, q) in [(x0, mid - w / 2.0 - 0.3 * sp), (mid + w / 2.0 + 0.3 * sp, x1)] {
                 if q > p {
-                    d.line([p, by], [q, by], 0.13, None);
+                    d.line([p, by], [q, by], 0.13, e);
                 }
             }
-            d.line([x0, by], [x0, by + hook], 0.13, None);
-            d.line([x1, by], [x1, by + hook], 0.13, None);
+            d.line([x0, by], [x0, by + hook], 0.13, e);
+            d.line([x1, by], [x1, by + hook], 0.13, e);
         }
     }
 }
@@ -1234,8 +1302,9 @@ fn rows(d: &mut D, ix: usize, bars: &[&SysBar], ps: &[P], mine: &[&Span], ends: 
                 let h = (0.15 * (b - a) / sp).clamp(0.45, 0.65) * sp;
                 // A hairpin cut by a line break keeps a small opening.
                 let (l, r) = if x.kind == SpanKind::Cresc { (if st { 0.0 } else { h * 0.4 }, h) } else { (h, if en { 0.0 } else { h * 0.4 }) };
-                d.line([a, c - l], [b, c - r], 0.14, e);
-                d.line([a, c + l], [b, c + r], 0.14, e);
+                let (p, q) = (c + if st { x.bend.a[1] } else { 0.0 } * sp, c + if en { x.bend.b[1] } else { 0.0 } * sp);
+                d.line([a, p - l], [b, q - r], 0.14, e);
+                d.line([a, p + l], [b, q + r], 0.14, e);
             }
         }
     }
@@ -1275,7 +1344,9 @@ fn rows(d: &mut D, ix: usize, bars: &[&SysBar], ps: &[P], mine: &[&Span], ends: 
             let y = low + (1.6 + 2.5 * v as f32) * sp;
             for (i, (_, a, b, p, l)) in line.iter().enumerate() {
                 let e = Elem::Lyric { staff: ix, bar: p.bar, voice: p.c.v, ev: p.c.ev.id, verse: v };
-                d.text(f, &l.text, size, *a, y, Some(e));
+                let by = d.by(&p.c.ev.moved, &format!("lyric{v}"));
+                let (b, y) = (b + by[0], y + by[1]);
+                d.text(f, &l.text, size, *a + by[0], y, Some(e));
                 let next = line.get(i + 1);
                 let to = next.map_or(bars.last().unwrap().x1, |n| n.1);
                 if l.hyphen {
@@ -1306,7 +1377,8 @@ fn rows(d: &mut D, ix: usize, bars: &[&SysBar], ps: &[P], mine: &[&Span], ends: 
                 let (f, size, t) = (text_font(d.font, true, false), 2.2 * sp * ts, pretty(&format!("To {}", i.name)));
                 let x = sb.start;
                 let y = d.above(x, x + text_width(f, &t, size), 0.6, 1.0);
-                d.text(f, &t, size, x, y, None);
+                let by = d.by(&s.cell(ix, sb.bar).moved, "change");
+                d.text(f, &t, size, x + by[0], y + by[1], Some(Elem::Change { staff: ix, bar: sb.bar }));
             }
         }
     }
@@ -1484,16 +1556,17 @@ fn system_marks(d: &mut D, sys: &Sys, bars: &[&SysBar], ends: &dyn Fn(&Span) -> 
         let bar = &s.bars[b.bar];
         for (i, j) in bar.jumps.iter().enumerate() {
             let e = Some(Elem::Jump { bar: b.bar, ix: i });
+            let by = d.by(&bar.moved, &format!("jump{i}"));
             match j {
                 Jump::Segno | Jump::Coda => {
                     let g = if *j == Jump::Segno { '\u{E047}' } else { '\u{E048}' };
                     let y = d.above(b.x0, b.x0 + 3.0 * sp, 0.8, 1.4);
-                    d.g(g, b.x0 + 0.2 * sp, y, 1.0, e);
+                    d.g(g, b.x0 + 0.2 * sp + by[0], y + by[1], 1.0, e);
                 }
                 _ => {
                     let w = text_width(bold, j.text(), 2.2 * sp * ts);
                     let y = d.above(b.x1 - w, b.x1, 0.8, 1.4);
-                    d.text(bold, j.text(), 2.2 * sp * ts, b.x1 - w, y, e);
+                    d.text(bold, j.text(), 2.2 * sp * ts, b.x1 - w + by[0], y + by[1], e);
                 }
             }
         }
@@ -1792,7 +1865,8 @@ pub fn system_frame(s: &Score, v: &View, sys: &Sys, sp: f32, first: bool, out: &
             let (a, b) = (&st[of[0]], &st[*of.last().unwrap()]);
             let y = (a.y + b.y + b.height()) / 2.0 + size * 0.3;
             let x = sys.x0 - 2.2 * sp - text_width(nf, &t, size);
-            out.push(Item::new(Shape::Text { font: nf, s: t, size, x, y }, Some(Elem::Name { staff: st[r].ix })));
+            let by = moved(&s.meta.moved, &format!("name{}", is(r).id));
+            out.push(Item::new(Shape::Text { font: nf, s: t, size, x: x + by[0] * sp, y: y + by[1] * sp }, Some(Elem::Name { staff: st[r].ix })));
         }
     }
     if s.style.bar_numbers && sys.b0 > 0 && !st.is_empty() {
@@ -1800,7 +1874,8 @@ pub fn system_frame(s: &Score, v: &View, sys: &Sys, sp: f32, first: bool, out: &
         let f = text_font(&s.style.text_font, false, true);
         // A rehearsal mark takes the corner; the number moves out to its left.
         let x = sys.x0 - if s.bars[sys.b0].rehearsal.is_some() { text_width(f, &t, 1.9 * sp) + 0.8 * sp } else { 0.0 };
-        out.push(Item::new(Shape::Text { font: f, s: t, size: 1.9 * sp, x, y: st[main.first().copied().unwrap_or(0)].y - 1.9 * sp }, None));
+        let by = moved(&s.bars[sys.b0].moved, "number");
+        out.push(Item::new(Shape::Text { font: f, s: t, size: 1.9 * sp, x: x + by[0] * sp, y: st[main.first().copied().unwrap_or(0)].y + (by[1] - 1.9) * sp }, Some(Elem::Number { bar: sys.b0 })));
     }
 }
 /// Printed bar number; a pickup bar is not counted.
@@ -1837,9 +1912,11 @@ pub fn page_furniture(s: &Score, v: &View, pg: &mut Page, n: usize) {
     let fam = &s.style.text_font;
     let t = s.style.title_pt * PT;
     let (reg, bold, ital) = (text_font(fam, false, false), text_font(fam, true, false), text_font(fam, false, true));
+    let sp = su.staff_mm / 4.0;
     let mut put = |f: Font, s: &str, size: f32, ax: f32, x: f32, y: f32, e: Option<Elem>| {
         if !s.is_empty() {
-            let x = x - text_width(f, s, size) * ax;
+            let by = if let Some(Elem::Meta(i)) = e { moved(&m.moved, &i.to_string()) } else { [0.0; 2] };
+            let (x, y) = (x - text_width(f, s, size) * ax + by[0] * sp, y + by[1] * sp);
             pg.items.push(Item::new(Shape::Text { font: f, s: s.into(), size, x, y }, e));
         }
     };

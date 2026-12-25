@@ -70,7 +70,7 @@ pub fn busy() -> Score {
     s.cell_mut(v, 3).marks.push(Mark { id: new_id(), tick: 0, kind: MarkKind::Text("Café & <co>".into(), TextStyle::Boxed), dx: 1.0, dy: -0.5 });
     for (i, (k, _)) in SpanKind::ALL.iter().enumerate() {
         let st = s.staves[if i % 2 == 0 { v } else { 0 }].id;
-        s.spans.push(Span { id: new_id(), kind: *k, staff: st, b0: 4 + i % 8, t0: 0, b1: 5 + i % 8, t1: 0, voice: 0, text: if *k == SpanKind::Volta { "1.".into() } else { String::new() }, side: 0, dx: 0.0, dy: 0.0 });
+        s.spans.push(Span { id: new_id(), kind: *k, staff: st, b0: 4 + i % 8, t0: 0, b1: 5 + i % 8, t1: 0, voice: 0, text: if *k == SpanKind::Volta { "1.".into() } else { String::new() }, side: 0, dx: 0.0, dy: 0.0, bend: Bend::default() });
     }
     s.setup.breaks.insert(5, Break::System);
     check_sums(&s).unwrap();
@@ -471,6 +471,7 @@ fn random_editing() {
                     }
                 }
                 a.dialog = None;
+
                 trail.push(label);
                 if trail.len() > 12 {
                     trail.remove(0);
