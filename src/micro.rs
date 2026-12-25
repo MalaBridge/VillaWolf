@@ -467,6 +467,48 @@ mod tests {
         assert!(Feel::new(&Micro { split: 7, ..Default::default() }, TimeSig::new(4, 4), 4 * Q, false).is_none());
     }
     #[test]
+    fn the_panel_works_with_the_mouse() {
+        let mut a = App::new(Prefs::default(), true);
+        a.open_score(crate::sample::sample(), None, true);
+        a.run("play.micro");
+        assert_eq!(a.dialog, Some(Dialog::MicroRhythm));
+        a.select(Sel::Range(Range { s0: 0, s1: 0, a: (4, 0), b: (7, 4 * Q) }));
+        let ctx = Context::default();
+        look::install_fonts(&ctx);
+        let mut whole = false;
+        let mut frame = |a: &mut App, events: Vec<egui::Event>| -> Vec<(String, Rect)> {
+            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(560.0, 700.0))), events, ..Default::default() };
+            let out = ctx.run(raw, |ctx| {
+                CentralPanel::default().show(ctx, |ui| window(ui, a, &Theme::NIGHT, &mut whole));
+            });
+            out.shapes.iter().filter_map(|s| if let epaint::Shape::Text(t) = &s.shape { Some((t.galley.text().to_string(), t.visual_bounding_rect())) } else { None }).collect()
+        };
+        let find = |v: &[(String, Rect)], w: &str| v.iter().find(|x| x.0.starts_with(w)).unwrap_or_else(|| panic!("{w} is not there: {v:?}")).1;
+        let press = |pos: Pos2, pressed: bool| egui::Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        (0..3).for_each(|_| drop(frame(&mut a, vec![])));
+        for (word, slider, split) in [("4 (sixteenths)", "Amount", 4), ("3 (triplets)", "Long : short", 3)] {
+            let v = frame(&mut a, vec![]);
+            let p = find(&v, word).center();
+            frame(&mut a, vec![egui::Event::PointerMoved(p)]);
+            frame(&mut a, vec![press(p, true)]);
+            frame(&mut a, vec![press(p, false)]);
+            frame(&mut a, vec![]);
+            let v = frame(&mut a, vec![]);
+            let m = a.s().micros();
+            assert_eq!((m.len(), m[0].0, m[0].1, m[0].2.split), (1, 4, 8, split));
+            // Drag from the left end of the slider to about the middle.
+            let y = find(&v, slider).center().y;
+            let (p, q) = (pos2(112.0, y), pos2(240.0, y));
+            frame(&mut a, vec![egui::Event::PointerMoved(p)]);
+            frame(&mut a, vec![press(p, true)]);
+            frame(&mut a, vec![egui::Event::PointerMoved(q)]);
+            frame(&mut a, vec![press(q, false)]);
+            let m = a.s().micros()[0].2.clone();
+            let x = if split == 4 { m.amount } else { m.ratio - 2.0 };
+            assert!(x > 0.15 && x < 0.85, "{slider} is at {x}");
+        }
+    }
+    #[test]
     fn one_slider_drag_is_one_undo() {
         let mut a = App::new(Prefs::default(), true);
         a.open_score(crate::sample::sample(), None, true);
