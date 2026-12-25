@@ -21,6 +21,9 @@ To build without ALSA, add `--no-default-features`: everything works except live
 
 `sh packaging/install.sh` builds VillaWolf and adds it to your Linux application menu.
 
+On Windows, `tools\denigma\build.cmd` and then `packaging\windows\build.cmd` make one file, `villawolf-setup.exe`,
+that installs everything for the person who runs it.
+
 ## First steps
 
 - The comma key finds any command by name. The shortcuts follow Sibelius; **Customise keyboard shortcuts** in the File menu changes any of them.
@@ -32,7 +35,7 @@ To build without ALSA, add `--no-default-features`: everything works except live
 ## From a terminal
 
     villawolf score.vwolf
-    villawolf --export score.pdf score.vwolf        (pdf png svg musicxml mid wav vwolf)
+    villawolf --export score.pdf score.vwolf        (pdf png svg musicxml gp mid wav vwolf)
     villawolf --screenshot out.png
     villawolf --self-test out.json
 
@@ -45,8 +48,7 @@ and in `%APPDATA%\VillaWolf` on Windows. Set `VILLAWOLF_DATA` to use another fol
 
 - **Windows 10:** the automatic tests (`cargo test`), the scripted self-test, every export, and the PDF in Windows' own
   reader.
-- **Linux:** the complete program, sound and MIDI included, passes the compiler's check for 64-bit Linux. It has not been
-  run on a Linux computer yet, so its window, sound and file dialogs still need a first try there.
+- **Linux:** every version is built, installed and opened on Ubuntu by the release build. Used on Q4OS (Debian 13).
 - **Not tried with real equipment:** MIDI keyboards, screen readers, printers.
 
 More: [FORMAT.md](FORMAT.md) (project files), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (how the code is arranged),
