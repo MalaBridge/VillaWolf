@@ -259,7 +259,7 @@ fn check(ui: &mut Ui, r: &mut Review, t: &Theme, open: &mut bool) -> bool {
         let w = ui.available_width() - 216.0;
         ui.allocate_ui(vec2(w, h), |ui| page(ui, r, t));
         ui.add_space(8.0);
-        ui.vertical(|ui| side(ui, r, t));
+        ui.vertical(|ui| ScrollArea::vertical().id_salt("tab side").max_height(h).auto_shrink([false, false]).show(ui, |ui| side(ui, r, t)));
     });
     ui.add_space(6.0);
     ui.horizontal(|ui| {
@@ -564,6 +564,28 @@ mod tests {
         frame(&mut a, &ctx, vec![key(Key::Delete)]);
         let Stage::Ready(f) = &a.reading.as_ref().unwrap().stage else { panic!() };
         assert_eq!((f.count(), f.doubts()), (2, 0));
+    }
+    #[test]
+    fn the_button_opens_the_score() {
+        let mut a = App::new(Default::default(), true);
+        let ctx = Context::default();
+        crate::look::install_fonts(&ctx);
+        a.reading = Some(Review::with(made()));
+        frame(&mut a, &ctx, vec![]);
+        // Down the left side, where the page ends and the button is.
+        for y in (0..160).map(|i| 799.0 - 5.0 * i as f32) {
+            let at = pos2(40.0, y);
+            let press = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+            frame(&mut a, &ctx, vec![Event::PointerMoved(at)]);
+            frame(&mut a, &ctx, vec![press(true)]);
+            if frame(&mut a, &ctx, vec![press(false)]) {
+                break;
+            }
+        }
+        assert!(a.reading.is_none());
+        let s = a.score.as_ref().expect("the score is open");
+        crate::edit::check_sums(s).unwrap();
+        assert!(a.dirty() && s.bars.len() == 1);
     }
     #[test]
     fn a_missed_number_is_added() {
