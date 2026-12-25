@@ -77,9 +77,11 @@ pub enum Pane {
     Checks,
     Filter,
     Fretted,
+    Neck,
+    Practice,
 }
 impl Pane {
-    pub const ALL: [(Pane, &'static str); 8] = [
+    pub const ALL: [(Pane, &'static str); 10] = [
         (Pane::Keypad, "Keypad"),
         (Pane::Inspector, "Inspector"),
         (Pane::Mixer, "Mixer"),
@@ -88,6 +90,8 @@ impl Pane {
         (Pane::Checks, "Checks"),
         (Pane::Filter, "Filter"),
         (Pane::Fretted, "Fretted instruments"),
+        (Pane::Neck, "Fretboard"),
+        (Pane::Practice, "Practice"),
     ];
     pub fn name(&self) -> &'static str {
         Self::ALL.iter().find(|p| p.0 == *self).unwrap().1
@@ -128,6 +132,8 @@ pub struct Prefs {
     pub float_inspector: Float,
     pub float_filter: Float,
     pub float_fretted: Float,
+    pub float_neck: Float,
+    pub float_practice: Float,
     /// Widths of the two sides.
     pub left_w: f32,
     pub right_w: f32,
@@ -154,6 +160,8 @@ impl Default for Prefs {
             float_inspector: Float { x: 320.0, w: 290.0, left: false, ..Float::default() },
             float_filter: Float { x: 620.0, w: 260.0, left: false, ..Float::default() },
             float_fretted: Float { x: 260.0, y: 200.0, ..Float::default() },
+            float_neck: Float { x: 240.0, y: 520.0, w: 760.0, left: false, ..Float::default() },
+            float_practice: Float { x: 700.0, w: 250.0, left: false, ..Float::default() },
             left_w: 178.0,
             right_w: 232.0,
             recent: vec![],
@@ -175,6 +183,8 @@ impl Prefs {
             Pane::Inspector => Some(&self.float_inspector),
             Pane::Filter => Some(&self.float_filter),
             Pane::Fretted => Some(&self.float_fretted),
+            Pane::Neck => Some(&self.float_neck),
+            Pane::Practice => Some(&self.float_practice),
             _ => None,
         }
     }
@@ -184,6 +194,8 @@ impl Prefs {
             Pane::Inspector => Some(&mut self.float_inspector),
             Pane::Filter => Some(&mut self.float_filter),
             Pane::Fretted => Some(&mut self.float_fretted),
+            Pane::Neck => Some(&mut self.float_neck),
+            Pane::Practice => Some(&mut self.float_practice),
             _ => None,
         }
     }
@@ -326,6 +338,8 @@ pub struct App {
     pub fretted_page: usize,
     /// The number pad was given to the fretted instruments panel.
     pub fret_pad: bool,
+    pub neck: crate::neck::Neck,
+    pub practice: crate::practice::Practice,
     pub dialog: Option<Dialog>,
     pub palette: Option<String>,
     pub palette_ix: usize,
@@ -388,6 +402,8 @@ impl App {
             keypad_page: 0,
             fretted_page: 0,
             fret_pad: false,
+            neck: Default::default(),
+            practice: Default::default(),
             dialog: None,
             palette: None,
             palette_ix: 0,
@@ -444,6 +460,7 @@ impl App {
         self.showing = Showing::Full;
         self.dialog = None;
         self.opened += 1;
+        self.practice.new_score();
         self.changed();
         self.reveal = true;
         let missing = crate::fontui::missing(self);
@@ -1166,13 +1183,18 @@ impl App {
     // ------------------------------------------------------------ sound
 
     pub fn refresh_sound(&mut self) {
+        self.refresh_perf();
+        if self.score.is_some() {
+            self.send_mix();
+        }
+    }
+    pub fn refresh_perf(&mut self) {
         let Some(s) = self.score.clone() else { return };
         if self.perf_for != ptr(&s) {
             self.perf = Arc::new(perform(&s));
             self.perf_for = ptr(&s);
             self.speaker.load(self.perf.clone());
         }
-        self.send_mix();
     }
     pub fn channels(&self) -> Vec<Channel> {
         let s = self.s();
@@ -1182,12 +1204,23 @@ impl App {
     pub fn send_mix(&self) {
         self.speaker.send(Msg::Mix(self.channels(), self.prefs.volume));
     }
+    /// The time of the end of a passage. The start of a bar after a repeat isn't the end of the one
+    /// before, so ends are looked up in the bar they close.
+    fn end_of(&self, (bar, tick): (usize, Tick)) -> f64 {
+        if tick == 0 && bar > 0 {
+            return self.perf.time_of(bar - 1, self.s().bar_len(bar - 1));
+        }
+        self.perf.time_of(bar, tick)
+    }
     fn loop_span(&self) -> Option<(f64, f64)> {
         if !self.looping {
             return None;
         }
+        if let Some((a, b)) = self.practice.ab {
+            return Some((self.perf.time_of(a.0, a.1), self.end_of(b)));
+        }
         match self.as_range().filter(|r| r.a != r.b) {
-            Some(r) => Some((self.perf.time_of(r.a.0, r.a.1), self.perf.time_of(r.b.0, r.b.1))),
+            Some(r) => Some((self.perf.time_of(r.a.0, r.a.1), self.end_of(r.b))),
             None => Some((0.0, self.perf.len)),
         }
     }
@@ -1209,6 +1242,7 @@ impl App {
         self.refresh_sound();
         self.began = at;
         self.play_changed();
+        self.send_practice(at);
         self.speaker.play(at);
     }
     /// Pass on tempo, metronome and loop settings, also while playing.

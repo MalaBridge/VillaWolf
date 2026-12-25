@@ -935,6 +935,7 @@ pub struct Clip {
 /// New blank score.
 pub fn blank(title: &str, composer: &str, players: &[&str], bars: usize, ts: TimeSig, key: i8, bpm: f32) -> Score {
     let mut s = Score {
+        recording: Default::default(),
         meta: Meta { title: title.into(), composer: composer.into(), ..Default::default() },
         players: vec![],
         staves: vec![],

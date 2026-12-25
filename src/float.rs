@@ -14,6 +14,8 @@ fn ids(p: Pane) -> Option<(&'static str, &'static str)> {
         Pane::Inspector => Some(("pane.floatinsp", "pane.inspector")),
         Pane::Filter => Some(("pane.floatfilter", "pane.filter")),
         Pane::Fretted => Some(("pane.floatfretted", "pane.fretted")),
+        Pane::Neck => Some(("pane.floatneck", "pane.neck")),
+        Pane::Practice => Some(("pane.floatpractice", "pane.practice")),
         _ => None,
     }
 }
@@ -29,7 +31,7 @@ pub fn open(app: &App) -> Vec<Pane> {
 }
 /// The narrowest and widest a floating pane gets.
 fn widths(p: Pane) -> (f32, f32) {
-    if matches!(p, Pane::Keypad | Pane::Fretted) { (140.0, 520.0) } else { (170.0, 700.0) }
+    if matches!(p, Pane::Keypad | Pane::Fretted) { (140.0, 520.0) } else if p == Pane::Neck { (170.0, 1200.0) } else { (170.0, 700.0) }
 }
 pub fn id(p: Pane, part: &str) -> egui::Id {
     egui::Id::new(("float", p.name(), part))

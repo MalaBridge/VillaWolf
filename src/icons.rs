@@ -170,6 +170,8 @@ const LINE: &[(&str, &str)] = &[
     ("fade-out", include_str!("../assets/icons/villawolf/fade-out.svg")),
     ("swell", include_str!("../assets/icons/villawolf/swell.svg")),
     ("damp-all", include_str!("../assets/icons/villawolf/damp-all.svg")),
+    ("neck", include_str!("../assets/icons/villawolf/neck.svg")),
+    ("practice", include_str!("../assets/icons/villawolf/practice.svg")),
     ("tuning", include_str!("../assets/icons/villawolf/tuning.svg")),
     ("groups", include_str!("../assets/icons/villawolf/groups.svg")),
     ("hear", include_str!("../assets/icons/lucide/volume-2.svg")),

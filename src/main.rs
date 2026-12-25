@@ -4,6 +4,12 @@
 mod act;
 mod align;
 mod app;
+mod backing;
+mod fingering;
+mod neck;
+mod practice;
+mod scales;
+mod tuner;
 mod canvas;
 mod check;
 mod commands;

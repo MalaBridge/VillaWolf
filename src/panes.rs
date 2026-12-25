@@ -32,6 +32,8 @@ pub fn body(ui: &mut Ui, app: &mut App, t: &Theme, p: Pane) {
         Pane::Checks => checks(ui, app, t),
         Pane::Filter => filters(ui, app, t),
         Pane::Fretted => crate::fretpad::show(ui, app, t),
+        Pane::Neck => crate::neck::show(ui, app, t),
+        Pane::Practice => crate::practice::show(ui, app, t),
     }
 }
 /// The left or right side with its panes. Its inner edge can be dragged; the width is kept.

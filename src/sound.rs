@@ -1,6 +1,7 @@
 //! The built-in orchestra: a small synthesizer, so scores sound without any sample library.
 //! The same engine drives the speakers and writes WAV files.
 
+use crate::backing::{Backing, Stretch};
 use crate::perform::{Hit, Performance};
 use crate::strings::{Join, Tone};
 use std::collections::HashMap;
@@ -372,6 +373,14 @@ pub enum Msg {
     Speed(f64),
     Loop(Option<(f64, f64)>),
     Metronome(bool),
+    /// Metronome clicks before playing starts: how long before, and whether it is a first beat.
+    /// `true`: before every round of a loop too.
+    CountIn(Vec<(f64, bool)>, bool),
+    /// Faster by so much after every so many rounds of the loop, up to a limit.
+    Train(Option<(f64, u32, f64)>),
+    /// A recording to play along with, and whether the score itself is heard.
+    Backing(Option<Backing>),
+    Own(f32),
     Mix(Vec<Channel>, f32),
     /// Sound one note now, for note entry.
     Tap(Hit),
@@ -388,6 +397,15 @@ pub struct Engine {
     speed: f64,
     looped: Option<(f64, f64)>,
     metro: bool,
+    count_in: (Vec<(f64, bool)>, bool),
+    /// Clicks still to come before the music, by their time in the score, and where that begins.
+    lead: Vec<(f64, bool)>,
+    from: f64,
+    train: Option<(f64, u32, f64)>,
+    rounds: u32,
+    backing: Option<Backing>,
+    stretch: Stretch,
+    own: f32,
     mix: Vec<Channel>,
     master: f32,
     voices: Vec<Voice>,
@@ -410,6 +428,14 @@ impl Engine {
             speed: 1.0,
             looped: None,
             metro: false,
+            count_in: (vec![], false),
+            lead: vec![],
+            from: 0.0,
+            train: None,
+            rounds: 0,
+            backing: None,
+            stretch: Stretch::new(rate),
+            own: 1.0,
             mix: vec![],
             master: 0.8,
             voices: vec![],
@@ -428,7 +454,9 @@ impl Engine {
             Msg::Play(at) => {
                 self.voices.clear();
                 self.playing = true;
+                self.rounds = 0;
                 self.seek(at);
+                self.lead_in();
             }
             Msg::Stop => {
                 self.playing = false;
@@ -436,6 +464,22 @@ impl Engine {
             }
             Msg::Speed(s) => self.speed = s,
             Msg::Loop(l) => self.looped = l,
+            Msg::CountIn(c, every) => self.count_in = (c, every),
+            Msg::Train(t) => self.train = t,
+            Msg::Own(g) => self.own = g,
+            Msg::Backing(b) => {
+                // While playing, the recording goes on and the score finds its new place.
+                if let (true, Some(old), Some(new)) = (self.playing && self.lead.is_empty(), &self.backing, &b) {
+                    let at = new.sync.score(old.sync.recording(self.at));
+                    if (at - self.at).abs() > 0.02 {
+                        self.seek(at);
+                    }
+                }
+                if self.backing.as_ref().map(|b| Arc::as_ptr(&b.track)) != b.as_ref().map(|b| Arc::as_ptr(&b.track)) {
+                    self.stretch.restart();
+                }
+                self.backing = b;
+            }
             Msg::Metronome(m) => self.metro = m,
             Msg::Mix(m, g) => {
                 self.mix = m;
@@ -449,10 +493,24 @@ impl Engine {
             }
         }
     }
+    /// Go back a little for the count before the music.
+    fn lead_in(&mut self) {
+        let from = self.at;
+        self.lead = self.count_in.0.iter().map(|c| (from - c.0, c.1)).collect();
+        if let Some(c) = self.lead.first() {
+            self.at = c.0;
+        }
+    }
     fn seek(&mut self, at: f64) {
+        self.lead.clear();
+        self.from = at;
         self.at = at;
         self.next = self.perf.hits.partition_point(|h| h.at < at - 1e-6);
         self.next_click = self.perf.clicks.partition_point(|c| c.0 < at - 1e-6);
+    }
+    fn click(&mut self, first: bool) {
+        let h = Hit { at: 0.0, dur: 0.03, tick: 0, ticks: 0, key: 37, vel: if first { 1.0 } else { 0.55 }, player: usize::MAX, program: 128, ..Default::default() };
+        self.voices.push(Voice::new(&h, &self.tabs, self.rate, 3));
     }
     pub fn playing(&self) -> bool {
         self.playing
@@ -463,16 +521,29 @@ impl Engine {
         for chunk in out.chunks_mut(BLOCK * 2) {
             let n = chunk.len() / 2;
             if self.playing {
-                self.at += n as f64 / self.rate as f64 * self.speed;
+                let waits = !self.lead.is_empty() || self.at < self.from - 1e-6;
+                let pace = self.backing.as_ref().filter(|_| !waits).map_or(1.0, |b| b.sync.pace(self.at));
+                self.at += n as f64 / self.rate as f64 * self.speed * pace;
+                while let Some(c) = self.lead.first().copied().filter(|c| c.0 <= self.at) {
+                    self.click(c.1);
+                    self.lead.remove(0);
+                }
                 if let Some((a, b)) = self.looped.filter(|l| l.1 > l.0 + 0.05) {
                     if self.at >= b {
                         self.voices.iter_mut().for_each(|v| v.end = 0);
+                        self.rounds += 1;
+                        if let Some((step, _, most)) = self.train.filter(|t| self.rounds % t.1.max(1) == 0) {
+                            self.speed = (self.speed + step).min(most.max(self.speed));
+                        }
                         self.seek(a);
+                        if self.count_in.1 {
+                            self.lead_in();
+                        }
                     }
                 }
                 while let Some(h) = self.perf.hits.get(self.next).filter(|h| h.at <= self.at) {
                     self.count = self.count.wrapping_add(1);
-                    let h = Hit { dur: h.dur / self.speed, ..h.clone() };
+                    let h = Hit { dur: h.dur / self.speed / pace, ..h.clone() };
                     if h.join != Join::No {
                         if let Some(v) = self.voices.iter_mut().rev().find(|v| v.player == h.player && v.lane == h.lane) {
                             v.carry(&h, self.rate);
@@ -486,21 +557,22 @@ impl Engine {
                     self.voices.push(Voice::new(&h, &self.tabs, self.rate, self.count));
                     self.next += 1;
                 }
-                while let Some(c) = self.perf.clicks.get(self.next_click).filter(|c| c.0 <= self.at) {
-                    if self.metro {
-                        let h = Hit { at: 0.0, dur: 0.03, tick: 0, ticks: 0, key: 37, vel: if c.1 { 1.0 } else { 0.55 }, player: usize::MAX, program: 128, ..Default::default() };
-                        self.voices.push(Voice::new(&h, &self.tabs, self.rate, 3));
-                    }
+                while let Some(c) = self.perf.clicks.get(self.next_click).copied().filter(|c| c.0 <= self.at) {
                     self.next_click += 1;
+                    if self.metro {
+                        self.click(c.1);
+                    }
                 }
-                if self.at > self.perf.len + 2.0 {
+                let rest = self.backing.as_ref().map_or(0.0, |b| b.sync.score(b.track.secs()));
+                if self.at > (self.perf.len + 2.0).max(rest) {
                     self.playing = false;
                 }
             }
             let mut dry = [[0.0f32; 2]; BLOCK];
-            let (rate, mix) = (self.rate, &self.mix);
+            let (rate, mix, own) = (self.rate, &self.mix, self.own);
             self.voices.retain_mut(|v| {
                 let c = mix.get(v.player).copied().unwrap_or(Channel { gain: 1.0, pan: 0.0 });
+                let c = Channel { gain: if v.player < usize::MAX - 1 { c.gain * own } else { c.gain }, ..c };
                 let a = (c.pan + 1.0) * std::f32::consts::FRAC_PI_4;
                 let (l, r) = (a.cos() * c.gain, a.sin() * c.gain);
                 for d in dry.iter_mut().take(n) {
@@ -514,6 +586,13 @@ impl Engine {
                 }
                 true
             });
+            let mut band = [[0.0f32; 2]; BLOCK];
+            if let Some(b) = self.backing.as_ref().filter(|_| self.playing && self.at >= self.from) {
+                let to = b.sync.recording(self.at) * self.rate as f64;
+                for (i, x) in band.iter_mut().take(n).enumerate() {
+                    *x = self.stretch.next(&b.track, to - (n - i) as f64 * self.speed).map(|v| v * b.gain);
+                }
+            }
             for i in 0..n {
                 let send = (dry[i][0] + dry[i][1]) * 0.018;
                 for side in 0..2 {
@@ -533,7 +612,7 @@ impl Engine {
                         wet = y;
                     }
                     // Soft ceiling, so big tuttis never crackle.
-                    let x = (dry[i][side] * 0.34 + wet) * self.master * 1.4;
+                    let x = ((dry[i][side] * 0.34 + wet) * 1.4 + band[i][side]) * self.master;
                     chunk[i * 2 + side] = x / (1.0 + x.abs().max(0.6) - 0.6);
                 }
             }
@@ -580,7 +659,8 @@ pub struct Player {
     tx: Option<Sender<Msg>>,
     at: Arc<AtomicU64>,
     on: Arc<AtomicBool>,
-    rate: f32,
+    pace: Arc<AtomicU64>,
+    pub rate: f32,
     tabs: Tables,
     pub problem: Option<String>,
     #[cfg(feature = "audio")]
@@ -593,6 +673,7 @@ impl Player {
             tx: None,
             at: Default::default(),
             on: Default::default(),
+            pace: Default::default(),
             rate: 44100.0,
             tabs: Tables::new(),
             problem: Some("Sound is switched off.".into()),
@@ -607,7 +688,7 @@ impl Player {
     #[cfg(feature = "audio")]
     pub fn new() -> Player {
         let mut p = Player::silent();
-        match open(p.at.clone(), p.on.clone()) {
+        match open(p.at.clone(), p.on.clone(), p.pace.clone()) {
             Ok((s, tx, rate)) => {
                 p._stream = Some(s);
                 p.tx = Some(tx);
@@ -639,13 +720,17 @@ impl Player {
     pub fn playing(&self) -> bool {
         self.on.load(Ordering::Relaxed)
     }
+    /// The speed right now, which the speed trainer raises while playing.
+    pub fn speed(&self) -> Option<f64> {
+        Some(f64::from_bits(self.pace.load(Ordering::Relaxed))).filter(|v| *v > 0.0 && self.playing())
+    }
     pub fn at(&self) -> f64 {
         f64::from_bits(self.at.load(Ordering::Relaxed))
     }
 }
 
 #[cfg(feature = "audio")]
-fn open(at: Arc<AtomicU64>, on: Arc<AtomicBool>) -> Result<(cpal::Stream, Sender<Msg>, f32), String> {
+fn open(at: Arc<AtomicU64>, on: Arc<AtomicBool>, pace: Arc<AtomicU64>) -> Result<(cpal::Stream, Sender<Msg>, f32), String> {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     let dev = cpal::default_host().default_output_device().ok_or("no output device was found")?;
     let cfg = dev.default_output_config().map_err(|e| e.to_string())?;
@@ -655,7 +740,7 @@ fn open(at: Arc<AtomicU64>, on: Arc<AtomicBool>) -> Result<(cpal::Stream, Sender
     let rate = cfg.sample_rate().0 as f32;
     let ch = cfg.channels() as usize;
     let (tx, rx) = channel();
-    let mut run = runner(rate, rx, at, on);
+    let mut run = runner(rate, rx, at, on, pace);
     let err = |_| {};
     let stream = if cfg.sample_format() == cpal::SampleFormat::F32 {
         dev.build_output_stream(&cfg.config(), move |o: &mut [f32], _: &_| run(o.len() / ch, &mut |i, l, r| spread(&mut o[i * ch..(i + 1) * ch], l, r)), err, None)
@@ -677,7 +762,7 @@ fn spread<T: Copy + Default>(o: &mut [T], l: T, r: T) {
     }
 }
 #[cfg(feature = "audio")]
-fn runner(rate: f32, rx: Receiver<Msg>, at: Arc<AtomicU64>, on: Arc<AtomicBool>) -> impl FnMut(usize, &mut dyn FnMut(usize, f32, f32)) + Send {
+fn runner(rate: f32, rx: Receiver<Msg>, at: Arc<AtomicU64>, on: Arc<AtomicBool>, pace: Arc<AtomicU64>) -> impl FnMut(usize, &mut dyn FnMut(usize, f32, f32)) + Send {
     let mut e = Engine::new(rate);
     let mut buf = vec![];
     move |frames, put| {
@@ -688,7 +773,8 @@ fn runner(rate: f32, rx: Receiver<Msg>, at: Arc<AtomicU64>, on: Arc<AtomicBool>)
         let was = e.playing();
         e.render(&mut buf);
         if e.playing() {
-            at.store(e.at.to_bits(), Ordering::Relaxed);
+            at.store(e.at.max(e.from).to_bits(), Ordering::Relaxed);
+            pace.store(e.speed.to_bits(), Ordering::Relaxed);
         } else if was {
             on.store(false, Ordering::Relaxed);
         }
@@ -720,6 +806,60 @@ mod tests {
         let n = 10.0;
         let best = ((guess * n * 0.96) as usize..(guess * n * 1.04) as usize).max_by(|a, b| same(*a).total_cmp(&same(*b))).unwrap();
         12.0 * (guess * n / best as f32).log2()
+    }
+    /// Two seconds of clicks once a second and one note at 1 s.
+    fn engine() -> Engine {
+        let mut e = Engine::new(48000.0);
+        let hits = vec![Hit { at: 1.0, dur: 0.2, key: 60, vel: 0.8, ..Default::default() }];
+        let p = Arc::new(Performance { hits, clicks: vec![(0.0, true), (1.0, false)], len: 2.0, ..Default::default() });
+        let mut t = Tables::new();
+        tables(&p, 48000.0, &mut t);
+        e.handle(Msg::Load(p, t));
+        e
+    }
+    fn run(e: &mut Engine, secs: f32) -> f32 {
+        let mut b = vec![0.0; (secs * 48000.0) as usize * 2];
+        e.render(&mut b);
+        b.iter().fold(0.0, |a, x| a.max(x.abs()))
+    }
+    #[test]
+    fn a_count_comes_before_the_music() {
+        let mut e = engine();
+        e.handle(Msg::CountIn(vec![(1.0, true), (0.5, false)], false));
+        e.handle(Msg::Play(1.0));
+        assert!(run(&mut e, 0.1) > 0.01, "the first click");
+        assert_eq!((e.lead.len(), e.next), (1, 0));
+        run(&mut e, 0.85);
+        assert_eq!((e.lead.len(), e.next), (0, 0), "the note waits for its beat");
+        run(&mut e, 0.1);
+        assert_eq!(e.next, 1);
+    }
+    #[test]
+    fn the_trainer_speeds_up_after_some_rounds() {
+        let mut e = engine();
+        e.handle(Msg::Speed(0.5));
+        e.handle(Msg::Loop(Some((0.0, 0.5))));
+        e.handle(Msg::Train(Some((0.25, 2, 0.8))));
+        e.handle(Msg::Play(0.0));
+        run(&mut e, 1.5);
+        assert_eq!((e.rounds, e.speed), (1, 0.5));
+        run(&mut e, 0.7);
+        assert_eq!((e.rounds, e.speed), (2, 0.75));
+        run(&mut e, 5.0);
+        assert_eq!(e.speed, 0.8, "never beyond the goal");
+    }
+    #[test]
+    fn the_score_follows_the_recording() {
+        let mut e = engine();
+        let track = Arc::new(crate::backing::Track { samples: vec![[8000; 2]; 48000 * 6], rate: 48000.0 });
+        let sync = |p| crate::backing::Sync::new(p);
+        e.handle(Msg::Backing(Some(Backing { track: track.clone(), sync: sync(vec![(0.0, 1.0), (2.0, 5.0)]), gain: 1.0 })));
+        e.handle(Msg::Own(0.0));
+        e.handle(Msg::Play(0.0));
+        assert!(run(&mut e, 1.0) > 0.1, "the recording is heard");
+        assert!((e.at - 0.5).abs() < 0.01, "two seconds of recording are one of the score: {}", e.at);
+        e.handle(Msg::Backing(Some(Backing { track, sync: sync(vec![(0.0, 0.0), (6.0, 6.0)]), gain: 1.0 })));
+        assert!((e.at - 2.0).abs() < 0.01, "the recording stays where it is: {}", e.at);
     }
     #[test]
     fn strings_sound_in_tune_and_bend() {

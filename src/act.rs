@@ -398,6 +398,11 @@ impl App {
             }
         }
         self.fret_typed = Some((Instant::now(), f));
+        self.write_fret(f, dots);
+    }
+    /// A fret on the string at the caret. Other strings already there stay.
+    pub fn write_fret(&mut self, f: u8, dots: u8) {
+        let Some(c) = self.caret else { return };
         let tuning = self.s().staves[c.staff].open();
         let Some(open) = tuning.get(c.string as usize) else { return };
         let p = Pitch::from_midi((*open + f) as i32, self.s().key_at(c.bar));

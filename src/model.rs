@@ -1075,6 +1075,9 @@ pub struct Meta {
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Score {
+    /// Sound or video of this music, to practise with.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub recording: Recording,
     pub meta: Meta,
     pub players: Vec<Player>,
     pub staves: Vec<Staff>,
@@ -1090,6 +1093,17 @@ pub struct Score {
     /// Show sounding pitch instead of what transposing players read.
     #[serde(default)]
     pub concert: bool,
+}
+
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Recording {
+    /// The sound file; a name alone is beside the score.
+    pub path: String,
+    /// Address of a video.
+    pub link: String,
+    /// Where bars begin in it: the place of the bar in playing order, and seconds.
+    pub marks: Vec<(usize, f64)>,
 }
 
 impl Score {

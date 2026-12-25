@@ -109,14 +109,33 @@ pub fn tones(name: &str) -> Option<(i32, Vec<i32>, Vec<i32>)> {
 
 /// Fret per string from the lowest string, -1 for strings left out. `tuning` is highest first.
 pub fn voicing(name: &str, tuning: &[u8]) -> Option<Vec<i8>> {
+    ranked(name, tuning)?.into_iter().min_by_key(|b| b.0).map(|b| b.1)
+}
+/// The best shape at each place of the neck, the easiest first.
+pub fn shapes(name: &str, tuning: &[u8]) -> Vec<Vec<i8>> {
+    let mut v = ranked(name, tuning).unwrap_or_default();
+    let easiest = v.iter().map(|b| b.0).min();
+    // The rest in the order of the neck.
+    v.sort_by_key(|b| (Some(b.0) != easiest, b.1.iter().filter(|f| **f > 0).min().copied()));
+    let mut out: Vec<Vec<i8>> = vec![];
+    for (_, f) in v {
+        if !out.contains(&f) {
+            out.push(f);
+        }
+    }
+    out
+}
+/// The best shape for each place of the hand, and how hard it is.
+fn ranked(name: &str, tuning: &[u8]) -> Option<Vec<(i32, Vec<i8>)>> {
     let (bass, need, may) = tones(name)?;
     let open: Vec<i32> = tuning.iter().rev().map(|x| *x as i32).collect();
     let n = open.len();
     if n < 3 || need.len() > n {
         return None;
     }
-    let mut best: Option<(i32, Vec<i8>)> = None;
+    let mut all = vec![];
     for pos in 0..10i32 {
+        let mut best: Option<(i32, Vec<i8>)> = None;
         // Candidates per string: open, or within reach of four frets.
         let cand: Vec<Vec<i8>> = open
             .iter()
@@ -139,8 +158,9 @@ pub fn voicing(name: &str, tuning: &[u8]) -> Option<Vec<i8>> {
                 }
             }
         });
+        all.extend(best);
     }
-    best.map(|b| b.1)
+    Some(all)
 }
 fn search(i: usize, cand: &[Vec<i8>], cur: &mut Vec<i8>, f: &mut impl FnMut(&[i8])) {
     if i == cand.len() {
