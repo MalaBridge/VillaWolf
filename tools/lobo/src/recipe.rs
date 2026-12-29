@@ -29,6 +29,11 @@ pub struct Recipe {
     /// Other microphones that heard the same stroke: folder and beginning of the name instead of those of `mid`, how much of it.
     pub also: &'static [(&'static str, &'static str, f32)],
 }
+/// Recordings that don't sound like their neighbours. The two of this note are nearly as pure as a
+/// flute, which stands out in a quartet.
+pub const SKIP: &[(&str, &str)] = &[("real.violin", "_C5_")];
+/// Sets that get a stronger ground tone and less of the frets and the pick.
+pub const ROUND: &[&str] = &["real.bass"];
 pub fn recipes() -> Vec<Recipe> {
     let mut o = vec![];
     let v3 = || vec![("_v1", 0.25), ("_v2", 0.6), ("_v3", 0.92), ("_v4", 1.0)];

@@ -56,7 +56,7 @@ makers gave to the public domain ([CC0 1.0](https://creativecommons.org/publicdo
 The program that measures them is in `tools/lobo`. The banjo, harmonics, slaps and taps on fretted
 instruments, the breath of "breathy" and "air only", the voices, accordion, bagpipe, celesta and electric piano are calculated, without recordings. The engine is VillaWolf's own code. It
 follows published work: Karplus and Strong (1983) and Jaffe and Smith (1983) on plucked strings, Julius O. Smith's digital
-waveguides, Robert Bristow-Johnson's filter formulas, and Jot and Chaigne (1991) on reverberation.
+waveguides, Robert Bristow-Johnson's filter formulas, Jot and Chaigne (1991) on reverberation, and Parker, Zavalishin and Le Bivic (2016) on distortion without aliasing.
 
 ## Finale files
 

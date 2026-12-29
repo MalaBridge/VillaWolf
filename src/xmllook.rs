@@ -319,6 +319,7 @@ const SOUNDS: &[(&str, &[&str])] = &[
     ("pluck.guitar.electric", &["electric-guitar"]),
     ("pluck.guitar", &["guitar"]),
     ("pluck.bass.electric", &["bass-guitar"]),
+    ("pluck.bass.acoustic", &["upright-bass"]),
     ("pluck.ukulele", &["ukulele"]),
     ("pluck.banjo", &["banjo"]),
     ("pluck.mandolin", &["mandolin"]),

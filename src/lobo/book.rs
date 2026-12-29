@@ -284,7 +284,8 @@ fn blown(h: &Hit) -> Option<Plan> {
             return Some(Plan::Once { id, up, gain: 1.0, tint: 0.0, damp: 0.0 });
         }
     }
-    if m.vib > 0.5 && h.dur > 0.45 {
+    // A jazz player begins without vibrato.
+    if m.vib > 0.5 && h.dur > 0.45 && !(m.jazz && name.starts_with("sax")) {
         if let Some((id, up)) = find(format!("{base}.vib"), 4.5) {
             return Some(Plan::Blown { id, up, dark, alive: true });
         }
@@ -320,6 +321,8 @@ fn guitar(h: &Hit) -> Option<Plan> {
 pub fn plan(h: &Hit) -> Plan {
     let m = &h.manner;
     let key = h.key as f32;
+    // Loud drums that are turned down still sound loud: a soft stroke is a much lighter one.
+    let touch = if m.inst == Inst::Drums { h.vel.powf(1.6) } else { h.vel };
     let once = |set, key: f32, gain| nearest(set, key, h.vel, m.take, m.chair).map(|n| Plan::Once { id: Id::Once(set, n.0), up: key - n.1, gain, tint: 0.0, damp: 0.0 });
     if let Some(p) = short(m.inst, m.way).and_then(|s| once(s, key, 1.0)).or_else(|| blown(h)) {
         return p;
@@ -328,7 +331,7 @@ pub fn plan(h: &Hit) -> Plan {
         Family::Fretted => return guitar(h).unwrap_or(Plan::String),
         Family::Drums => {
             let (k, up, gain) = drum(h.key);
-            if let Some((i, _)) = nearest("real.kit", k, h.vel, m.take, 0) {
+            if let Some((i, _)) = nearest("real.kit", k, touch, m.take, 0) {
                 return Plan::Once { id: Id::Once("real.kit", i), up, gain, tint: 0.0, damp: 0.0 };
             }
         }

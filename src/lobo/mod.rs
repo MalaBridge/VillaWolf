@@ -3,6 +3,7 @@
 
 pub mod bank;
 pub mod book;
+pub mod amp;
 pub mod breath;
 pub mod forms;
 pub mod read;
@@ -116,6 +117,29 @@ mod tests {
             assert!(l.windows(2).all(|w| w[1].0 > w[0].0 * 1.3), "{i:?} {l:?}");
             assert!(l[3].1 > l[0].1, "{i:?} {l:?}");
         }
+    }
+    #[test]
+    fn breath_is_for_soft_notes() {
+        let play = |air: f32, vel: f32| {
+            let mut h = hit(Inst::Flute, 72, vel, 1.5);
+            h.manner.air = air;
+            alone(&h, 1.2, 32000.0)
+        };
+        // From mp on nothing of it is left.
+        assert_eq!(play(0.5, 0.51), play(0.0, 0.51));
+        assert_eq!(play(0.5, 0.88), play(0.0, 0.88));
+        assert_ne!(play(0.5, 0.39), play(0.0, 0.39));
+        // Air alone never gets louder than at p.
+        let (p, f) = (rms(&play(1.0, 0.39)), rms(&play(1.0, 0.88)));
+        assert!((f / p - 1.0).abs() < 0.05, "{p} {f}");
+    }
+    #[test]
+    fn jazz_words_change_the_player() {
+        let l = solos();
+        let of = |n: &str| perform_as(&l.iter().find(|x| x.0 == n).unwrap().1, true).hits;
+        assert!(of("upright bass").iter().all(|h| h.manner.way == super::read::Way::Pizz && h.manner.jazz && h.manner.inst == Inst::Contrabass));
+        assert!(of("jazz tenor sax").iter().all(|h| h.manner.jazz) && of("alto sax").iter().all(|h| !h.manner.jazz));
+        assert!(of("overdrive guitar").iter().all(|h| h.manner.drive > 0.5) && of("electric guitar").iter().all(|h| h.manner.drive == 0.0));
     }
     #[test]
     fn a_long_note_has_no_seam() {
@@ -248,6 +272,21 @@ mod tests {
             }
             s
         };
+        // Other dynamics than the usual ones.
+        let loud = |mut s: Score, l: &[(usize, &str)]| {
+            for b in 0..s.bars.len() {
+                s.cell_mut(0, b).marks.retain(|m| !matches!(m.kind, MarkKind::Dynamic(_)));
+            }
+            for (b, t) in l {
+                s.cell_mut(0, *b).marks.push(Mark { id: new_id(), tick: 0, kind: MarkKind::Dynamic((*t).into()), dx: 0.0, dy: 0.0, look: Default::default() });
+            }
+            s
+        };
+        let swing = |mut s: Score| {
+            let bpm = s.bars[0].tempos[0].bpm;
+            s.bar_mut(0).tempos[0] = Tempo { id: new_id(), tick: 0, text: "MEDIUM SWING".into(), bpm, beat: Dur::new(2, 0), show_bpm: true, capsule: true, dx: 0.0, dy: 0.0, look: Default::default() };
+            s
+        };
         let drums = {
             use crate::model::Pitch;
             let mut s = crate::edit::blank("", "VillaWolf", &["drum-kit"], 8, TimeSig::new(4, 4), 0, 104.0);
@@ -264,7 +303,7 @@ mod tests {
                     c.voices[1] = vec![hit(2, 0, &[(31, n)], -1, 0), hit(2, 0, &[(35, n)], -1, 0), hit(3, 0, &[(31, n)], -1, 0), hit(3, 0, &[(31, n)], -1, 0), hit(2, 0, &[(35, n)], -1, 0)];
                 }
             }
-            for (b, d) in [(0, "mp"), (3, "mf"), (4, "f")] {
+            for (b, d) in [(0, "p"), (3, "mf"), (4, "f"), (7, "ff")] {
                 s.cell_mut(0, b).marks.push(Mark { id: new_id(), tick: 0, kind: MarkKind::Dynamic(d.into()), dx: 0.0, dy: 0.0, look: Default::default() });
             }
             s
@@ -276,7 +315,10 @@ mod tests {
             ("acoustic guitar", one("guitar-tab", 0, 100.0, &[], &[picking])),
             ("electric guitar", one("electric-guitar", 0, 92.0, &[], &[picking])),
             ("electric bass", one("bass-guitar", 0, 100.0, &[], &["a1:q. a1:e c2:q e2 | f1:q. f1:e a1:q c2 | c2:q. c2:e e2:q g2 | g1:q. g1:e b1:q d2 | a1:e a1:! a2 a1:! g1 g1:! g2 g1:! | f1:e f1:! f2 f1:! g1 g1:! g2 g1:! | a1:q g1:e e1 d2:q c2:e b1 | a1:w"])),
-            ("breathy flute", say(one("flute", 0, 72.0, w, &["a4:q. b4:e c5:q e5 | d5:h. b4:q | e5:q. f5:e g5:q a5 | e5:w | a4:q. b4:e c5:q e5 | d5:h. b4:q | c5:h b4 | a4:w"]), &[(2, "breathy"), (6, "air only")])),
+            ("breathy flute", loud(say(one("flute", 0, 72.0, w, &["a4:q. b4:e c5:q e5 | d5:h. b4:q | e5:q. f5:e g5:q a5 | e5:w | a4:q. b4:e c5:q e5 | d5:h. b4:q | c5:h b4 | a4:w"]), &[(0, "breathy"), (6, "air only")]), &[(0, "p"), (2, "pp"), (4, "f"), (6, "pp")])),
+            ("overdrive guitar", loud(say(one("electric-guitar", 0, 112.0, &[], &["a2+e3+a3:q. a2+e3+a3:e r:q c3+g3+c4 | d3+a3+d4:q. d3+a3+d4:e r:q c3+g3 | a2+e3+a3:q. a2+e3+a3:e r:q c3+g3+c4 | g2+d3+g3:h a2+e3+a3 | a4:q. c5:e d5:q e5 | g5:e e5 d5 c5 a4:h | c5:q d5:e c5 a4:q g4 | a4:w"]), &[(0, "overdrive"), (4, "dist.")]), &[(0, "mf"), (4, "f")])),
+            ("jazz tenor sax", swing(loud(one("tenor-sax", 0, 112.0, &[], &["r:e d3 f3 a3 c4:q. a3:e | b3:e d4 a3 f3 g3:h | r:e e3 g3 b3 d4:q bb3:e g3 | e3:h. r:q | a3:e c4 e4 g4 f4:q d4 | b3:e g3 ab3 a3 b3:q d4 | c4:h. a3:q | g3:w"]), &[(0, "p"), (2, "mf"), (4, "f"), (6, "p")]))),
+            ("upright bass", swing(loud(one("upright-bass", 0, 120.0, &[], &["d2:q f2 a2 ab2 | g2:q b2 d3 db3 | c3:q g2 e2 g2 | a2:q g2 f2 e2 | d2:q e2 f2 a2 | g2:q f2 d2 db2 | c2:q e2 g2 b2 | c3:h c2"]), &[(0, "mf"), (6, "f")]))),
             ("string quartet", quartet()),
             ("flute", one("flute", 0, 88.0, w, &["a4:q. b4:e c5:q e5 | d5:h. b4:q | e5:q. f5:e g5:q a5 | e5:w | a5:e! g5:! e5:! c5:! a4:q! c5:! | b4:e! b4:! d5:! e5:! g5:q! e5:! | c6:q b5 a5 e5 | a5:w"])),
             ("oboe", one("oboe", 0, 76.0, w, &["e4:q. f4:e g4:q b4 | a4:h. e4:q | c5:q. b4:e a4:q d5 | b4:w | e5:e! d5:! c5:! b4:! a4:q! e4:! | f4:e! f4:! a4:! c5:! b4:q! g4:! | c5:q e5 d5 b4 | a4:w"])),
@@ -300,9 +342,16 @@ mod tests {
             let p = Arc::new(perform_as(&s, false));
             std::fs::write(dir.join(format!("{name}-midi.wav")), crate::sound::wav(p, mix(&s), 0.8, None)).unwrap();
         }
-        for (name, s) in solos() {
-            let m = vec![Channel { gain: 2.2, pan: 0.0 }];
-            std::fs::write(dir.join(format!("solo {name}.wav")), crate::sound::wav(Arc::new(perform_as(&s, true)), m, 0.8, Some(Default::default()))).unwrap();
-        }
+        // LOBO_ONLY: some of the solos, separated by commas.
+        let only = std::env::var("LOBO_ONLY").unwrap_or_default();
+        std::thread::scope(|t| {
+            for (name, s) in solos().into_iter().filter(|x| only.is_empty() || only.split(',').any(|o| o == x.0)) {
+                let dir = &dir;
+                t.spawn(move || {
+                    let m = vec![Channel { gain: 2.2, pan: 0.0 }];
+                    std::fs::write(dir.join(format!("solo {name}.wav")), crate::sound::wav(Arc::new(perform_as(&s, true)), m, 0.8, Some(Default::default()))).unwrap();
+                });
+            }
+        });
     }
 }

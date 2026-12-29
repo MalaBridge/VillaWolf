@@ -908,10 +908,13 @@ impl Canvas {
             Words::Rehearsal => ("Rehearsal mark", &[]),
             Words::Tempo => ("Tempo, such as Allegro q = 132", &["Largo", "Adagio", "Andante", "Moderato", "Allegro", "Presto"]),
             Words::Dynamic => ("Dynamic", &["pp", "p", "mp", "mf", "f", "ff", "sfz"]),
-            Words::Text(TextStyle::Technique) => ("Technique", match app.score.as_ref().and_then(|s| s.player(s.staves.get(ty.staff)?.player)).map(|p| Inst::of(&p.instr).family()) {
-                Some(Family::Wind) => &["breathy", "air only", "flutter", "non vib.", "ord."],
-                Some(Family::Brass) => &["con sord.", "open", "breathy", "air only", "flutter", "ord."],
-                Some(Family::Voice) => &["breathy", "air only", "non vib.", "solo", "tutti", "ord."],
+            Words::Text(TextStyle::Technique) => ("Technique", match app.score.as_ref().and_then(|s| s.player(s.staves.get(ty.staff)?.player)).map(|p| Inst::of(&p.instr)).map(|i| (i, i.family())) {
+                Some((Inst::ElectricGuitar | Inst::ElectricBass, _)) => &["overdrive", "dist.", "crunch", "clean", "sul pont.", "sul tasto", "ord."],
+                Some((_, Family::Fretted)) => &["sul pont.", "sul tasto", "dolce", "pizz.", "ord."],
+                Some((Inst::SopranoSax | Inst::AltoSax | Inst::TenorSax | Inst::BaritoneSax, _)) => &["jazz", "classical", "breathy", "air only", "flutter", "non vib.", "ord."],
+                Some((_, Family::Wind)) => &["breathy", "air only", "flutter", "non vib.", "ord."],
+                Some((_, Family::Brass)) => &["con sord.", "open", "breathy", "air only", "flutter", "ord."],
+                Some((_, Family::Voice)) => &["breathy", "air only", "non vib.", "solo", "tutti", "ord."],
                 _ => &["pizz.", "arco", "con sord.", "senza sord.", "solo", "tutti"],
             }),
             Words::Text(TextStyle::Expression) => ("Expression", &["dolce", "cantabile", "espressivo", "leggiero", "marcato"]),

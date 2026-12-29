@@ -1303,6 +1303,7 @@ pub static CATALOG: &[Def] = &[
     d("viola", "Viola", "Vla.", "Strings", 41, (0, 0), &[Alto], 48, 91),
     d("cello", "Cello", "Vc.", "Strings", 42, (0, 0), &[Bass], 36, 81),
     d("double-bass", "Double Bass", "Db.", "Strings", 43, (-7, -12), &[Bass], 28, 67),
+    d("upright-bass", "Upright Bass", "Bass", "Strings", 32, (-7, -12), &[Bass], 28, 67),
     d("harp", "Harp", "Hp.", "Strings", 46, (0, 0), &[Treble, Bass], 24, 103),
     d("lead", "Lead sheet", "", "Other", 0, (0, 0), &[Treble], 48, 96),
     d("bagpipe", "Bagpipe", "Bag.", "Other", 109, (0, 0), &[Treble], 67, 81),
@@ -1339,7 +1340,7 @@ pub enum FretView {
 /// Named sounds the built-in synthesizer offers, as General MIDI programs.
 pub const SOUNDS: &[(u8, &str)] = &[
     (0, "Piano"), (4, "Electric piano"), (6, "Harpsichord"), (8, "Celesta"), (9, "Glockenspiel"), (11, "Vibraphone"), (12, "Marimba"), (13, "Xylophone"), (14, "Tubular bells"),
-    (19, "Church organ"), (21, "Accordion"), (24, "Nylon guitar"), (25, "Steel guitar"), (27, "Electric guitar"), (33, "Electric bass"), (40, "Violin"), (41, "Viola"), (42, "Cello"),
+    (19, "Church organ"), (21, "Accordion"), (24, "Nylon guitar"), (25, "Steel guitar"), (27, "Electric guitar"), (29, "Overdriven guitar"), (32, "Upright bass"), (33, "Electric bass"), (40, "Violin"), (41, "Viola"), (42, "Cello"),
     (43, "Double bass"), (45, "Pizzicato strings"), (46, "Harp"), (47, "Timpani"), (48, "String section"), (52, "Choir"), (53, "Solo voice"), (56, "Trumpet"), (57, "Trombone"), (58, "Tuba"), (60, "Horn"),
     (64, "Soprano sax"), (65, "Alto sax"), (66, "Tenor sax"), (67, "Baritone sax"), (68, "Oboe"), (69, "Cor anglais"), (70, "Bassoon"), (71, "Clarinet"), (72, "Piccolo"), (73, "Flute"), (74, "Recorder"),
     (81, "Synth lead"), (105, "Banjo"), (109, "Bagpipe"), (128, "Drum kit"),

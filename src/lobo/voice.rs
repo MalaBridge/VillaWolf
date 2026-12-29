@@ -57,7 +57,19 @@ pub struct Voice {
     /// Audible breath, how much of it in the scale of the sound, and what is left of the tone.
     breath: Option<(Breath, f32)>,
     tone: f32,
+    /// The amplifier it goes through, and how strong the score wants it there.
+    pub drive: f32,
+    pub force: f32,
+    /// Seconds a glide takes.
+    slow: f32,
 }
+/// How much of the breath a loudness lets through: all of it at p, none at mp. Who blows harder
+/// has a full tone again.
+fn hush(level: f32) -> f32 {
+    ((0.48 - level) / 0.07).clamp(0.0, 1.0)
+}
+/// The loudness of air alone, which nobody can blow louder.
+const AIR: f32 = 0.39;
 fn line_at(c: &[(f32, f32)], t: f32) -> f32 {
     let i = c.partition_point(|p| p.0 <= t);
     match (i.checked_sub(1).map(|i| c[i]), c.get(i)) {
@@ -174,7 +186,11 @@ impl Voice {
             },
             breath: None,
             tone: 1.0,
+            drive: m.drive,
+            force: 0.1 * 10f32.powf((h.vel - 1.0) * 1.7),
+            slow: 0.022,
         };
+        let sax = matches!(m.inst, Inst::SopranoSax | Inst::AltoSax | Inst::TenorSax | Inst::BaritoneSax);
         let mut scale = 1.0;
         match plan(h) {
             Plan::String => {
@@ -186,7 +202,10 @@ impl Voice {
                 let s = book.get(&id)?;
                 let Some(Sound::Once(b)) = s.get() else { return None };
                 // Softer than it was recorded is duller too.
-                let d = h.vel - b.loud;
+                let d = if family == Family::Drums { h.vel.powf(1.6) } else { h.vel } - b.loud;
+                // A light stroke has less of a click and less sizzle than the same drum turned down.
+                let light = if family == Family::Drums { (0.62 - h.vel).max(0.0) } else { 0.0 };
+                let d = d - light * 1.4;
                 let cut = if d < -0.02 { 1.0 - (-TAU * (15000.0 * 2f32.powf(d * 5.0)) / rate).exp() } else { 1.0 };
                 let bowed = family == Family::Bowed;
                 let blown = matches!(family, Family::Wind | Family::Brass);
@@ -198,6 +217,10 @@ impl Voice {
                 };
                 v.rings = bowed || blown || matches!(m.inst, Inst::Drums | Inst::Marimba | Inst::Xylophone | Inst::Glockenspiel | Inst::TubularBells) || m.inst == Inst::Piano && h.key > 88;
                 (v.attack, v.vel, v.accent) = (1.0, 1.0, 0.0);
+                if light > 0.0 {
+                    v.attack = 1.0 / (1.0 + rate * 0.008 * light);
+                    v.gain *= 10f32.powf(-light * 0.5);
+                }
                 match m.way {
                     Way::Snap => v.tick = 0.9,
                     Way::Legno => {
@@ -240,7 +263,14 @@ impl Voice {
                 if m.inst != Inst::Trombone && family != Family::Bowed {
                     v.glide = 0.0;
                 }
-                let (deep, speed) = vibrato(m.inst);
+                let (mut deep, speed) = vibrato(m.inst);
+                if m.jazz && sax {
+                    deep = 0.26;
+                    // The longer notes are reached from below.
+                    if !legato && secs > 0.32 && m.way == Way::Ord && luck[1] > 0.3 {
+                        (v.glide, v.slow) = (-0.5 - 0.7 * luck[1], 0.05);
+                    }
+                }
                 v.gain *= b.gain;
                 scale = b.gain;
                 v.kind = Kind::Blown { s: s.clone(), at: at.max(0.0), up, lp: [0.0; 2], dark, deep: if alive { 0.0 } else { deep * m.vib * (0.85 + 0.3 * luck[1]) }, speed: speed * (0.95 + 0.1 * luck[2]), alive };
@@ -267,12 +297,17 @@ impl Voice {
                 v.kind = Kind::Held { s: s.clone(), at, deep: deep * m.vib * (0.85 + 0.3 * luck[1]), speed: speed * (0.95 + 0.1 * luck[2]) };
             }
         }
+        // A jazz saxophone always has some air in its soft tones.
+        v.manner.air = if m.jazz && sax { m.air.max(0.24) } else { m.air };
+        let m = &v.manner;
         if m.air > 0.0 && matches!(family, Family::Wind | Family::Brass | Family::Voice) {
             let odd = matches!(m.inst, Inst::Clarinet | Inst::BassClarinet);
             let f = 440.0 * 2f32.powf((h.key as f32 - 69.0) / 12.0);
             v.breath = Some((Breath::new(f, odd, rate, seed ^ 0x6D2B_79F5), 0.1 * m.air.powf(1.3) / scale));
             v.tone = 1.0 - 0.95 * m.air.powf(1.5);
-            v.attack = v.attack.min(1.0 / (rate * 0.05));
+            if m.air > 0.3 && (m.air > 0.98 || hush(m.swell.first().map_or(v.vel, |s| s.1)) > 0.0) {
+                v.attack = v.attack.min(1.0 / (rate * 0.05));
+            }
         }
         Some(v)
     }
@@ -322,7 +357,14 @@ impl Voice {
         }
         // ---- loudness
         let level = if self.manner.swell.is_empty() { self.vel } else { line_at(&self.manner.swell, along.min(1.0)) };
-        let level = (level + self.accent * (0.35 + 0.65 * (-secs / 0.14).exp())).clamp(0.0, 1.0);
+        let (hush, level, stress) = if self.breath.is_none() {
+            (0.0, level, self.accent)
+        } else if self.manner.air > 0.98 {
+            (1.0, level.min(AIR), 0.0)
+        } else {
+            (hush(level), level, self.accent)
+        };
+        let level = (level + stress * (0.35 + 0.65 * (-secs / 0.14).exp())).clamp(0.0, 1.0);
         let swell = match self.fade {
             0 => 1.0,
             1 => along.min(1.0),
@@ -332,7 +374,7 @@ impl Voice {
         // ---- pitch
         let mut bend = if self.curve.is_empty() { 0.0 } else { line_at(&self.curve, along) };
         if self.glide != 0.0 {
-            self.glide *= (-(n as f32) / (0.022 * rate)).exp();
+            self.glide *= (-(n as f32) / (self.slow * rate)).exp();
             bend += self.glide;
         }
         let mut wobble = 1.0;
@@ -411,7 +453,9 @@ impl Voice {
             }
             Kind::Blown { s, at, up, lp, dark, deep, speed, alive: own } => {
                 let Some(Sound::Once(b)) = s.get() else { return false };
-                let grow = ((secs - if self.manner.legato { 0.1 } else { 0.25 }) / 0.5).clamp(0.0, 1.0);
+                // In jazz it comes late, at the end of the longer notes, and goes further.
+                let from = if self.manner.jazz && !*own { (self.end as f32 / rate * 0.45).max(0.35) } else if self.manner.legato { 0.1 } else { 0.25 };
+                let grow = ((secs - from) / 0.5).clamp(0.0, 1.0);
                 self.vib = (self.vib + *speed * n as f32 / rate).fract();
                 let wave = (self.vib * TAU).sin() * grow;
                 // The recorded player wavers already.
@@ -425,7 +469,7 @@ impl Voice {
                     self.step = to;
                 }
                 // Softer than recorded is duller, louder is brighter.
-                let d = level * swell.max(0.3) - b.loud - self.manner.air * 0.25;
+                let d = level * swell.max(0.3) - b.loud - self.manner.air * hush * 0.25;
                 let (cut, more) = if d < 0.0 { (15000.0 * 2f32.powf(d * 4.5) * *dark, 0.0) } else if *dark < 1.0 { (15000.0 * *dark, 0.0) } else { (2000.0, (d * 1.5).min(0.8)) };
                 let cut = 1.0 - (-TAU * cut / rate).exp();
                 let mut run = Run::new(*at, self.step, to, b, n);
@@ -457,8 +501,11 @@ impl Voice {
             }
         }
         if let Some((b, much)) = &mut self.breath {
-            block.iter_mut().for_each(|o| *o *= self.tone);
-            b.run(block, *much, rate);
+            let tone = 1.0 - (1.0 - self.tone) * hush;
+            block.iter_mut().for_each(|o| *o *= tone);
+            if hush > 0.0 {
+                b.run(block, *much * hush, rate);
+            }
         }
         // ---- together
         let loud = if matches!(self.kind, Kind::Held { .. } | Kind::Blown { .. }) { 10f32.powf((level - 1.0) * 1.7) * (level / 0.08).min(1.0) } else { 1.0 };

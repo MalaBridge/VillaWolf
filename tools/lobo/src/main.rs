@@ -225,6 +225,21 @@ fn rough(u: &[f32], v: &[f32]) -> f64 {
     }
     (ab / (aa * bb).sqrt().max(1e-12)) as f64
 }
+/// Lifts the ground tone and takes most of what lies above 1500 Hz away.
+fn round(x: &mut [f32], f: f32, rate: f32) {
+    let k = |f: f32| 1.0 - (-std::f32::consts::TAU * f / rate).exp();
+    let (deep, top) = (k(f * 1.3), k(1500.0));
+    let (mut a, mut b, mut c, mut d) = (0.0, 0.0, 0.0, 0.0);
+    // Below 100 Hz a small string moves too little air.
+    let more = 3.2 * (90.0 / f).clamp(0.25, 2.0);
+    for v in x {
+        a += (*v - a) * deep;
+        b += (a - b) * deep;
+        c += (*v - c) * top;
+        d += (c - d) * top;
+        *v = d + 0.12 * (*v - d) + more * b;
+    }
+}
 fn shot(t: &Take, r: &Recipe, secs: f32, rate: f32, held: bool) -> Shot<'static> {
     let parts = sides(&t.wav, r.wide);
     let mono = Wav { rate: t.wav.rate, ch: vec![parts[0].clone()] };
@@ -237,6 +252,9 @@ fn shot(t: &Take, r: &Recipe, secs: f32, rate: f32, held: bool) -> Shot<'static>
         let mut lp = 0.0;
         x.iter_mut().for_each(|v| { lp += (*v - lp) * c; *v -= lp });
         x.truncate((secs * rate) as usize);
+        if recipe::ROUND.contains(&r.set) {
+            round(&mut x, hz(t.key), rate);
+        }
         let ramp = (0.003 * rate) as usize;
         for i in 0..ramp.min(x.len()) {
             x[i] *= i as f32 / ramp as f32;
@@ -390,6 +408,9 @@ fn build(r: &Recipe, root: &Path) -> Vec<Entry<'static>> {
         .into_iter()
         .filter_map(|f| {
             let name = f.file_name()?.to_str()?.to_string();
+            if recipe::SKIP.iter().any(|s| s.0 == r.set && name.contains(s.1)) {
+                return None;
+            }
             let loud = r.layers.iter().find(|l| name.contains(l.0))?.1;
             let wav = mixed(&f, r).or_else(|| { println!("! can't read {name}"); None })?;
             Some(Take { file: f, loud, name: named(&name), wav, key: 0.0, sure: 0.0 })
@@ -469,7 +490,7 @@ fn main() {
     let a: Vec<String> = std::env::args().collect();
     let (root, out) = (PathBuf::from(&a[1]), PathBuf::from(&a[2]));
     let only = a.get(3).cloned().unwrap_or_default();
-    let list: Vec<Recipe> = recipes().into_iter().filter(|r| r.set.contains(&only)).collect();
+    let list: Vec<Recipe> = recipes().into_iter().filter(|r| only.is_empty() || only.split(',').any(|o| o.strip_suffix('*').map_or(r.set == o, |o| r.set.starts_with(o)))).collect();
     let next = std::sync::atomic::AtomicUsize::new(0);
     let done = std::sync::Mutex::new(vec![]);
     std::thread::scope(|s| {
@@ -490,7 +511,13 @@ fn main() {
         sizes.push(format!("{} {}×, {} KB{}", list[*i].set, e.len(), write(e).len() / 1024, if secs > 0.0 { format!(", {secs:.0} s") } else { String::new() }));
     }
     println!("{}", sizes.join("\n"));
-    let all: Vec<Entry> = done.into_iter().flat_map(|d| d.1).collect();
+    let mut all: Vec<Entry> = done.into_iter().flat_map(|d| d.1).collect();
+    // Only some sets, separated by commas: the others stay as they are in the bank that is there.
+    let old = if only.is_empty() { vec![] } else { std::fs::read(&out).unwrap_or_default() };
+    if let Some(l) = read(&old) {
+        let fresh: std::collections::HashSet<String> = all.iter().map(|e| e.set.to_string()).collect();
+        all.extend(l.into_iter().filter(|e| !fresh.contains(&*e.set)));
+    }
     let b = write(&all);
     assert!(read(&b).is_some_and(|l| l.len() == all.len()));
     println!("{} entries, {:.2} MB", all.len(), b.len() as f32 / 1e6);

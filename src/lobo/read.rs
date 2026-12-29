@@ -130,7 +130,9 @@ impl Inst {
             24 => NylonGuitar,
             25 => SteelGuitar,
             26..=31 => ElectricGuitar,
-            32..=39 => ElectricBass,
+            33..=39 => ElectricBass,
+            // An upright bass; `perform` lets it be plucked.
+            32 => Contrabass,
             40 => Violin,
             41 => Viola,
             42 => Cello,
@@ -245,6 +247,10 @@ pub struct Manner {
     pub chair: u8,
     /// Breath in the tone: 0 as usual, 1 nothing but air.
     pub air: f32,
+    /// Electric guitar and bass: how far the amplifier is turned up, 0 clean.
+    pub drive: f32,
+    /// The way of a jazz player.
+    pub jazz: bool,
 }
 
 /// One thing that words above the staff change.
@@ -259,6 +265,9 @@ pub enum Say {
     Joined(bool),
     /// How much of the breath is heard.
     Air(f32),
+    /// The amplifier of an electric guitar.
+    Drive(f32),
+    Jazz(bool),
 }
 /// The state that words have brought about.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -270,10 +279,13 @@ pub struct State {
     pub tutti: Option<bool>,
     pub joined: bool,
     pub air: f32,
+    /// None as long as no words say it.
+    pub drive: Option<f32>,
+    pub jazz: Option<bool>,
 }
 impl Default for State {
     fn default() -> State {
-        State { way: Way::Ord, place: Place::Ord, mute: Mute::No, vib: 1.0, tutti: None, joined: false, air: 0.0 }
+        State { way: Way::Ord, place: Place::Ord, mute: Mute::No, vib: 1.0, tutti: None, joined: false, air: 0.0, drive: None, jazz: None }
     }
 }
 impl State {
@@ -287,6 +299,8 @@ impl State {
                 Say::Tutti(t) => self.tutti = Some(t),
                 Say::Joined(j) => self.joined = j,
                 Say::Air(a) => self.air = a,
+                Say::Drive(d) => self.drive = Some(d),
+                Say::Jazz(j) => self.jazz = Some(j),
             }
         }
     }
@@ -306,6 +320,19 @@ pub fn says(words: &str, f: Family) -> Vec<Say> {
         if blown {
             o.push(Air(0.0));
         }
+    }
+    if f == Family::Fretted {
+        if starts(&["overdriv", "overdrive", "distort", "verzerr", "satur"]) || word(&["dist", "drive", "crunch", "crunchy", "fuzz", "o.d"]) {
+            let much = if word(&["crunch", "crunchy", "light", "slight"]) { 0.3 } else if starts(&["distort", "verzerr"]) || word(&["dist", "fuzz", "heavy"]) { 0.95 } else { 0.6 };
+            o.push(Drive(if without { 0.0 } else { much }));
+        } else if word(&["clean"]) {
+            o.push(Drive(0.0));
+        }
+    }
+    if word(&["jazz", "jazzy", "subtone", "sub-tone"]) {
+        o.push(Jazz(!without));
+    } else if word(&["classical", "klassisch"]) {
+        o.push(Jazz(false));
     }
     if blown {
         // "Breath" alone only asks to breathe, and a scale can be called Aeolian.

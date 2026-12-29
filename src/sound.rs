@@ -2,7 +2,7 @@
 //! The same engine drives the speakers and writes WAV files.
 
 use crate::backing::{Backing, Stretch};
-use crate::lobo::{book::{Book, Id}, read::Way, room::{Reverb, Room}, voice::Voice as Lobo};
+use crate::lobo::{amp::Amp, book::{Book, Id}, read::Way, room::{Reverb, Room}, voice::Voice as Lobo};
 use crate::perform::{Hit, Performance};
 use crate::strings::{Join, Tone};
 use std::collections::HashMap;
@@ -416,6 +416,8 @@ pub struct Engine {
     count: u32,
     book: Option<Arc<Book>>,
     lobo: Vec<Lobo>,
+    /// The amplifiers of the electric guitars that need one.
+    amps: Vec<Amp>,
     room: Box<Reverb>,
     // Room: four combs and two all-passes per side.
     combs: [[(Vec<f32>, usize, f32); 4]; 2],
@@ -449,6 +451,7 @@ impl Engine {
             count: 0,
             book: None,
             lobo: vec![],
+            amps: vec![],
             room: Box::new(Reverb::new(Room::default(), rate)),
             combs: [0, 1].map(|s| [1557, 1617, 1491, 1422].map(|n| (vec![0.0; len(n, s)], 0, 0.0))),
             alls: [0, 1].map(|s| [556, 225].map(|n| (vec![0.0; len(n, s)], 0))),
@@ -466,6 +469,7 @@ impl Engine {
             Msg::Play(at) => {
                 self.voices.clear();
                 self.lobo.clear();
+                self.amps.clear();
                 self.playing = true;
                 self.rounds = 0;
                 self.seek(at);
@@ -644,7 +648,18 @@ impl Engine {
                 true
             });
             let mut lobo = [[0.0f32; 2]; BLOCK];
+            self.amps.iter_mut().for_each(Amp::clear);
+            let amps = &mut self.amps;
             self.lobo.retain_mut(|v| {
+                if v.drive > 0.0 {
+                    let i = amps.iter().position(|a| a.player == v.player).unwrap_or_else(|| {
+                        amps.push(Amp::new(v.player, rate));
+                        amps.len() - 1
+                    });
+                    let a = &mut amps[i];
+                    (a.on, a.drive, a.force) = (true, a.drive.max(v.drive), a.force.max(v.force));
+                    return v.render(&mut a.bus[..n], &mut [0.0; BLOCK][..n], rate);
+                }
                 let c = mix.get(v.player).copied().unwrap_or(Channel { gain: 1.0, pan: 0.0 });
                 let a = (c.pan + 1.0) * std::f32::consts::FRAC_PI_4;
                 let g = LOBO * c.gain * if v.player < usize::MAX - 1 { own } else { 1.0 };
@@ -654,6 +669,17 @@ impl Engine {
                 for (o, (x, y)) in lobo.iter_mut().zip(x[..n].iter().zip(&y)) {
                     o[0] += (x + y) * l;
                     o[1] += (x - y) * r;
+                }
+                on
+            });
+            self.amps.retain_mut(|v| {
+                let on = v.run(n, rate);
+                let c = mix.get(v.player).copied().unwrap_or(Channel { gain: 1.0, pan: 0.0 });
+                let a = (c.pan + 1.0) * std::f32::consts::FRAC_PI_4;
+                let g = LOBO * c.gain * if v.player < usize::MAX - 1 { own } else { 1.0 };
+                for (o, x) in lobo.iter_mut().zip(&v.bus[..n]) {
+                    o[0] += x * a.cos() * g;
+                    o[1] += x * a.sin() * g;
                 }
                 on
             });

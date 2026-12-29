@@ -206,6 +206,7 @@ pub fn perform(s: &Score) -> Performance {
 /// things are told with separate notes, which is all that MIDI sounds and MIDI files understand.
 pub fn perform_as(s: &Score, full: bool) -> Performance {
     let sections = full && read::sections(s);
+    let kit = s.players.iter().any(|p| p.instr.key == "drum-kit");
     let order = unroll(s);
     let starts: Vec<Tick> = {
         let mut t = 0;
@@ -395,7 +396,8 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
                     let vel = vel.clamp(0.04, 1.0);
                     let slurred = slurs.iter().any(|x| x.0 <= abs && abs < x.1);
                     let mut manner = reader.as_ref().map_or_else(Manner::default, |r| {
-                        let mut m = r.manner(inst, abs, e, sections);
+                        let program = if inst == Inst::ElectricGuitar || inst == Inst::Contrabass { program } else { 0 };
+                        let mut m = r.manner(inst, abs, e, sections && program != 32, program, (swung[k], kit));
                         m.accent = (vel - shape.level(s, (b, t))).max(0.0);
                         m.legato |= slurs.iter().any(|x| x.0 < abs && abs <= x.1);
                         m.line = (si * 4 + v) as u16 * 16;
@@ -614,6 +616,8 @@ struct Reader {
     family: Family,
     states: Vec<(Tick, State)>,
     lined: Vec<(Tick, Tick, Vec<Say>)>,
+    /// Where words about the bow stand, and whether they ask for it.
+    arco: Vec<(Tick, bool)>,
 }
 impl Reader {
     fn new(s: &Score, si: usize, starts: &[Tick]) -> Reader {
@@ -632,12 +636,17 @@ impl Reader {
         }
         list.sort_by_key(|x| x.0);
         let mut now = State::default();
+        let arco = list.iter().filter_map(|(t, x)| x.iter().rev().find_map(|s| if let Say::Way(w) = s { Some((*t, *w == Way::Ord)) } else { None })).collect();
         let states = list.into_iter().map(|(t, x)| {
             now.hear(&x);
             (t, now)
         }).collect();
         let lined = s.spans.iter().filter(|x| x.kind == SpanKind::Words && x.staff == st.id).map(|x| (starts[x.b0] + x.t0, starts[x.b1] + x.t1, read::says(&x.text, family))).filter(|x| !x.2.is_empty()).collect();
-        Reader { family, states, lined }
+        Reader { family, states, lined, arco }
+    }
+    /// "arco" was the last word about how to play.
+    fn bowed(&self, t: Tick) -> bool {
+        self.arco.iter().rev().find(|a| a.0 <= t).is_some_and(|a| a.1)
     }
     fn state(&self, t: Tick) -> State {
         let i = self.states.partition_point(|x| x.0 <= t);
@@ -647,9 +656,17 @@ impl Reader {
         }
         now
     }
-    fn manner(&self, inst: Inst, t: Tick, e: &Event, sections: bool) -> Manner {
-        let now = self.state(t);
-        let mut m = Manner { way: now.way, place: now.place, mute: now.mute, vib: now.vib, legato: now.joined, air: now.air, ..Default::default() };
+    /// `program`: the sound chosen in the mixer, where it matters; `style`: the bar swings, and
+    /// there is a drum kit.
+    fn manner(&self, inst: Inst, t: Tick, e: &Event, sections: bool, program: u8, style: (bool, bool)) -> Manner {
+        let mut now = self.state(t);
+        let jazz = now.jazz.unwrap_or(style.0 || program == 32);
+        // Beside a swinging drum kit nobody takes the bow unasked.
+        if inst == Inst::Contrabass && now.way == Way::Ord && !self.bowed(t) && (program == 32 || jazz && style.1) {
+            now.way = Way::Pizz;
+        }
+        let drive = if matches!(inst, Inst::ElectricGuitar | Inst::ElectricBass) { now.drive.unwrap_or(match program { 29 => 0.6, 30 => 0.95, _ => 0.0 }) } else { 0.0 };
+        let mut m = Manner { way: now.way, place: now.place, mute: now.mute, vib: now.vib, legato: now.joined, air: now.air, drive, jazz, ..Default::default() };
         // A choir is a section by its nature; one singer steps out of it with "solo".
         m.inst = match now.tutti.or((inst.family() == Family::Bowed).then_some(sections)) {
             Some(true) => inst.tutti(),
