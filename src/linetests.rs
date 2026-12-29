@@ -197,7 +197,7 @@ fn only_the_selected_staves_are_played() {
 }
 #[test]
 fn a_glissando_goes_from_number_to_number_on_the_tablature() {
-    // From the second string to the first, as in Jessika's picture.
+    // From the second string to the first.
     let mut a = open("guitar", "d5:q a5:q r:h");
     a.edit("s", |s| {
         let v = &mut s.cell_mut(0, 0).voices[0];

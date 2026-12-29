@@ -326,7 +326,7 @@ mod tests {
     #[test]
     fn notes_change_their_length_and_no_pitch_is_lost() {
         for (bars, which, id, want) in [
-            // Jessika's example.
+            // The plainest example.
             ("c4:q d4:q e4:q f4:q", &[0][..], "dur.dot", "c4. d8 e4 f4"),
             ("c4:q d4:q e4:q f4:q", &[1], "dur.dot", "c4 d4. e8 f4"),
             ("c4:q d4:q e4:q f4:q", &[0], "dur.dots2", "c4.. d16 e4 f4"),
