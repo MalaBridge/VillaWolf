@@ -1,6 +1,7 @@
 //! Reads the score the way a player would: follows repeats and jumps, shapes dynamics and
 //! tempo, realises ornaments. The result feeds the speakers, the MIDI file and the cursor.
 
+use crate::lobo::read::{self, Family, Inst, Manner, Mute, Place, Say, State, Way};
 use crate::micro::{Feel, Micro};
 use crate::model::*;
 use crate::strings::{tone_of, Join, Tone, Touch};
@@ -27,6 +28,8 @@ pub struct Hit {
     pub join: Join,
     /// Volume swell: 1 in, -1 out, 2 in and out.
     pub fade: i8,
+    /// Everything else Lobo Sounds wants to know. Only filled in by `perform_as(.., true)`.
+    pub manner: Manner,
 }
 /// One bar as it is played; a repeated bar appears several times.
 #[derive(Clone, Debug)]
@@ -177,6 +180,10 @@ impl Shape {
         ramps.sort_by_key(|r| r.0);
         Shape { points, ramps }
     }
+    /// Whether loudness changes gradually somewhere in a stretch.
+    fn moves(&self, s: &Score, a: Tick, z: Tick) -> bool {
+        self.ramps.iter().any(|r| s.bar_start(r.0 .0) + r.0 .1 < z && s.bar_start(r.1 .0) + r.1 .1 > a)
+    }
     fn level(&self, s: &Score, p: (usize, Tick)) -> f32 {
         let mark = self.points.iter().rev().find(|x| x.0 <= p);
         let ramp = self.ramps.iter().rev().find(|r| r.0 <= p);
@@ -193,6 +200,12 @@ impl Shape {
 }
 
 pub fn perform(s: &Score) -> Performance {
+    perform_as(s, false)
+}
+/// `full`: for an engine that can slide, swell and change its touch inside a note. Otherwise such
+/// things are told with separate notes, which is all that MIDI sounds and MIDI files understand.
+pub fn perform_as(s: &Score, full: bool) -> Performance {
+    let sections = full && read::sections(s);
     let order = unroll(s);
     let starts: Vec<Tick> = {
         let mut t = 0;
@@ -314,9 +327,15 @@ pub fn perform(s: &Score) -> Performance {
         words.sort_by_key(|w| w.0);
         let mut touches: Vec<Touch> = vec![];
         let mut stops: Vec<f64> = vec![];
+        let reader = full.then(|| Reader::new(s, si, &starts));
+        // Loudness inside notes: hit → moments.
+        let mut swells: HashMap<usize, Vec<(f64, f32)>> = HashMap::new();
         for v in 0..4 {
             // Notes still ringing because of a tie: key → index of the hit.
             let mut open: HashMap<u8, usize> = HashMap::new();
+            // Where the last note ended, for slurs, and where a slide arrives.
+            let mut was_until: Tick = -1;
+            let mut slid: Option<Tick> = None;
             for (k, pass) in p.passes.clone().iter().enumerate() {
                 let b = pass.bar;
                 let mut b_src = b;
@@ -325,6 +344,8 @@ pub fn perform(s: &Score) -> Performance {
                     b_src -= 1;
                 }
                 let program = s.instr_at(si, b).program;
+                let inst = Inst::of(s.instr_at(si, b));
+                let glides = full && (matches!(inst.family(), Family::Bowed | Family::Voice | Family::Fretted) || matches!(inst, Inst::Trombone | Inst::Timpani | Inst::Synth));
                 let grid = &grids[k];
                 let grids = pass.feel.as_ref().map(|f| (f, f.grids(st.cells[b_src].voices[v].iter().scan(0, |t, e| {
                     *t += e.ticks();
@@ -373,15 +394,43 @@ pub fn perform(s: &Score) -> Performance {
                     }
                     let vel = vel.clamp(0.04, 1.0);
                     let slurred = slurs.iter().any(|x| x.0 <= abs && abs < x.1);
-                    let mut gate = if slurred { 1.02 } else { 0.92 };
+                    let mut manner = reader.as_ref().map_or_else(Manner::default, |r| {
+                        let mut m = r.manner(inst, abs, e, sections);
+                        m.accent = (vel - shape.level(s, (b, t))).max(0.0);
+                        m.legato |= slurs.iter().any(|x| x.0 < abs && abs <= x.1);
+                        m.line = (si * 4 + v) as u16 * 16;
+                        m
+                    });
+                    let slurred = slurred || full && reader.as_ref().is_some_and(|r| r.state(abs).joined);
+                    // A bow or a breath can't go on from a note that has stopped.
+                    manner.legato &= was_until == t && t > 0 || was_until == abs - starts[b.saturating_sub(1)] && t == 0;
+                    was_until = end;
+                    manner.legato |= slid.take() == Some(abs);
+                    let mut gate: f64 = if slurred { 1.02 } else { 0.92 };
                     if e.art & art::STACCATO != 0 { gate = 0.5 }
                     if e.art & art::STACCATISSIMO != 0 { gate = 0.28 }
                     if e.art & art::MARCATO != 0 { gate = 0.75 }
                     if e.art & art::TENUTO != 0 { gate = 1.0 }
                     if within(&mutes).is_some() { gate = if tab.is_some() { 0.8 } else { 0.35 } }
+                    if full && tab.is_none() && manner.way == Way::Short && e.art & art::TENUTO == 0 { gate = gate.min(0.5) }
                     let (a, z) = (sec(t), sec(end));
+                    if full && e.art & (art::BREATH | art::CAESURA) != 0 { gate = gate.min(1.0 - 0.22 / (z - a).max(0.44)) }
                     let ring = within(&pedals).map(|x| (x.1 - starts[b]).max(end)).map(|t| sec(t.min(pass.len)));
-                    let keys: Vec<(u8, bool, &Note)> = e.notes.iter().map(|n| (if e.slash != Slash::No && st.kind == StaffKind::Percussion { 38 } else if st.kind == StaffKind::Percussion { drum_midi(&n.pitch, n.head) } else { n.pitch.midi().clamp(0, 127) as u8 }, n.tie, n)).collect();
+                    let mut keys: Vec<(u8, bool, &Note)> = e.notes.iter().map(|n| (if e.slash != Slash::No && st.kind == StaffKind::Percussion { 38 } else if st.kind == StaffKind::Percussion { drum_midi(&n.pitch, n.head) } else { n.pitch.midi().clamp(0, 127) as u8 }, n.tie, n)).collect();
+                    if full && inst.family() == Family::Bowed {
+                        // A diamond above a stopped note: the finger that only touches makes no note of its own.
+                        let touch = e.notes.iter().position(|n| n.head == Head::Diamond);
+                        let low = keys.iter().map(|k| k.0).min().unwrap_or(0);
+                        if let (Some(i), 2) = (touch, keys.len()) {
+                            if let Some(up) = read::touched(keys[i].0 as i32 - low as i32) {
+                                keys.retain(|k| k.0 == low);
+                                keys[0].0 = (low as i32 + up).min(120) as u8;
+                                manner.way = Way::Harm;
+                            }
+                        } else if touch.is_some() {
+                            manner.way = Way::Harm;
+                        }
+                    }
                     let around = if tab.is_none() {
                         Tone::Plain
                     } else if within(&mutes).is_some() {
@@ -405,9 +454,10 @@ pub fn perform(s: &Score) -> Performance {
                         _ if n.harm.kind != HarmKind::No => Tone::Harmonic,
                         _ => around,
                     };
+                    let swell: Vec<(f64, f32)> = if full && inst.sustains() { swell(s, &shape, si, b, abs, (t, end), a, &sec) } else { vec![] };
                     let frets = tab.as_ref().map(|(open, ..)| crate::staffdraw::tab_frets(&e.notes, open)).unwrap_or_default();
                     let push = |p: &mut Performance, at: f64, dur: f64, key: u8, vel: f32, tk: Tick, tks: Tick| {
-                        p.hits.push(Hit { at: at.max(0.0), dur: dur.max(0.02), tick: pass.tick + tk, ticks: tks.max(Q / 64), key, vel, player: pi, program, ..Default::default() });
+                        p.hits.push(Hit { at: at.max(0.0), dur: dur.max(0.02), tick: pass.tick + tk, ticks: tks.max(Q / 64), key, vel, player: pi, program, manner: manner.clone(), ..Default::default() });
                         p.hits.len() - 1
                     };
                     // Grace notes steal a little time before the beat.
@@ -454,6 +504,11 @@ pub fn perform(s: &Score) -> Performance {
                             let hit = &mut p.hits[h];
                             hit.dur = stop - hit.at;
                             hit.ticks = pass.tick + t + tks - hit.tick;
+                            if !swell.is_empty() || swells.contains_key(&h) {
+                                let now = shape.level(s, (b, t));
+                                let list = swells.entry(h).or_insert_with(|| vec![(hit.at, hit.vel), (a, now)]);
+                                list.extend(if swell.is_empty() { vec![(a, now)] } else { swell.clone() });
+                            }
                             touches.extend(touch(h, i, a));
                             if tied {
                                 open.insert(key, h);
@@ -472,6 +527,22 @@ pub fn perform(s: &Score) -> Performance {
                                 let ka = (key as i32 + off).clamp(0, 127) as u8;
                                 let h = push(&mut p, x, (y - x) * 0.96, ka, vel * if j == 0 { 1.0 } else { 0.9 }, t + len * j as i64 / n, len / n);
                                 p.hits[h].tone = tone(note);
+                                if full {
+                                    let trem = e.trem > 0 && fig.iter().all(|f| f.0 == 0);
+                                    let m = &mut p.hits[h].manner;
+                                    m.line += ord as u16;
+                                    if trem {
+                                        m.way = if matches!(m.way, Way::Pizz | Way::Legno | Way::Snap) { m.way } else { Way::Stroke };
+                                        m.legato = false;
+                                        p.hits[h].dur = (y - x).max(0.02);
+                                        // The strokes follow a swell, and no two are the same.
+                                        let now = swell_at(&swell, x).unwrap_or(vel);
+                                        p.hits[h].vel = (now * if j % 2 == 0 { 1.0 } else { 0.92 }).clamp(0.03, 1.0);
+                                    } else if j > 0 {
+                                        (m.legato, m.accent) = (true, 0.0);
+                                        p.hits[h].dur = (y - x) * 1.01;
+                                    }
+                                }
                             }
                             continue;
                         }
@@ -481,10 +552,26 @@ pub fn perform(s: &Score) -> Performance {
                         if tied {
                             open.insert(key, h);
                         }
+                        if full {
+                            p.hits[h].manner.line += ord as u16;
+                            if !swell.is_empty() {
+                                swells.insert(h, swell.clone());
+                            }
+                            if tab.is_none() {
+                                p.hits[h].curve = lean(e.art, p.hits[h].dur as f32);
+                            }
+                        }
                         // Slides run through the notes in between during the last third.
                         if let Some(g) = glisses.iter().find(|g| (g.b0, g.t0) == (b, t)) {
                             let to = s.cell(si, g.b1).voices[v].iter().scan(0, |q, e| { let r = (*q, e); *q += e.ticks(); Some(r) }).find(|x| x.0 == g.t1).and_then(|x| x.1.notes.first().map(|n| n.pitch.midi()));
-                            if let Some(to) = to {
+                            if let (Some(to), true) = (to, glides && tab.is_none()) {
+                                let hit = &mut p.hits[h];
+                                hit.dur = z - hit.at;
+                                hit.curve.push((0.45, 0.0));
+                                hit.curve.push((0.98, (to - key as i32) as f32));
+                                // The note it arrives at grows out of it.
+                                slid = Some(s.bar_start(g.b1) + g.t1);
+                            } else if let Some(to) = to {
                                 let from = key as i32;
                                 let n = (to - from).abs().max(1);
                                 let begin = a + (z - a) * 0.55;
@@ -500,10 +587,126 @@ pub fn perform(s: &Score) -> Performance {
                 }
             }
         }
+        for (h, list) in swells {
+            let hit = &mut p.hits[h];
+            hit.manner.swell = list.iter().map(|x| (((x.0 - hit.at) / hit.dur) as f32, x.1)).filter(|x| x.0 <= 1.001).collect();
+        }
         crate::strings::play(&mut p.hits, &mut touches, &stops);
     }
     p.hits.sort_by(|a, b| a.at.total_cmp(&b.at));
     p
+}
+
+/// Words above one staff, for instruments that change their sound with them.
+struct Reader {
+    family: Family,
+    states: Vec<(Tick, State)>,
+    lined: Vec<(Tick, Tick, Vec<Say>)>,
+}
+impl Reader {
+    fn new(s: &Score, si: usize, starts: &[Tick]) -> Reader {
+        let st = &s.staves[si];
+        let family = Inst::of(&s.players.iter().find(|p| p.id == st.player).unwrap().instr).family();
+        let mut list: Vec<(Tick, Vec<Say>)> = vec![];
+        for (b, c) in st.cells.iter().enumerate() {
+            for m in &c.marks {
+                if let MarkKind::Text(t, _) = &m.kind {
+                    let x = read::says(t, family);
+                    if !x.is_empty() {
+                        list.push((starts[b] + m.tick, x));
+                    }
+                }
+            }
+        }
+        list.sort_by_key(|x| x.0);
+        let mut now = State::default();
+        let states = list.into_iter().map(|(t, x)| {
+            now.hear(&x);
+            (t, now)
+        }).collect();
+        let lined = s.spans.iter().filter(|x| x.kind == SpanKind::Words && x.staff == st.id).map(|x| (starts[x.b0] + x.t0, starts[x.b1] + x.t1, read::says(&x.text, family))).filter(|x| !x.2.is_empty()).collect();
+        Reader { family, states, lined }
+    }
+    fn state(&self, t: Tick) -> State {
+        let i = self.states.partition_point(|x| x.0 <= t);
+        let mut now = i.checked_sub(1).map_or_else(State::default, |i| self.states[i].1);
+        for l in self.lined.iter().filter(|l| l.0 <= t && t <= l.1) {
+            now.hear(&l.2);
+        }
+        now
+    }
+    fn manner(&self, inst: Inst, t: Tick, e: &Event, sections: bool) -> Manner {
+        let now = self.state(t);
+        let mut m = Manner { way: now.way, place: now.place, mute: now.mute, vib: now.vib, legato: now.joined, ..Default::default() };
+        // A choir is a section by its nature; one singer steps out of it with "solo".
+        m.inst = match now.tutti.or((inst.family() == Family::Bowed).then_some(sections)) {
+            Some(true) => inst.tutti(),
+            Some(false) => inst.solo(),
+            None => inst,
+        };
+        if e.art & (art::STACCATO | art::STACCATISSIMO) != 0 && m.way == Way::Ord {
+            m.way = Way::Short;
+        }
+        match self.family {
+            Family::Bowed => {
+                if e.art & art::SNAP != 0 {
+                    m.way = Way::Snap;
+                } else if e.art & art::PIZZ_LH != 0 {
+                    m.way = Way::Pizz;
+                } else if e.art & art::HARMONIC != 0 {
+                    m.way = Way::Harm;
+                }
+            }
+            Family::Brass if e.art & art::PIZZ_LH != 0 => m.mute = Mute::Stopped,
+            _ => {}
+        }
+        if m.way == Way::Harm && m.place == Place::Ord {
+            m.vib = m.vib.min(0.3);
+        }
+        m
+    }
+}
+/// Loudness at some moments of a note that doesn't stay the same, else nothing.
+fn swell(s: &Score, shape: &Shape, si: usize, b: usize, abs: Tick, (t, end): (Tick, Tick), a: f64, sec: &dyn Fn(Tick) -> f64) -> Vec<(f64, f32)> {
+    let sudden = s.cell(si, b).marks.iter().find_map(|m| match &m.kind {
+        MarkKind::Dynamic(d) if m.tick == t && d.ends_with("fp") => Some(()),
+        _ => None,
+    });
+    if sudden.is_some() {
+        let z = sec(end);
+        let q = shape.level(s, (b, t));
+        return [(a, 0.8), (a + 0.12, 0.78), (a + 0.35, q), (z, q)].into_iter().filter(|x| x.0 <= z).collect();
+    }
+    let later = s.cell(si, b).marks.iter().any(|m| m.tick > t && m.tick < end && matches!(m.kind, MarkKind::Dynamic(_)));
+    if !later && !shape.moves(s, abs, abs + end - t) {
+        return vec![];
+    }
+    let n = ((end - t) / (Q / 4)).clamp(2, 64);
+    (0..=n).map(|i| t + (end - t) * i / n).map(|x| (sec(x), shape.level(s, (b, x)))).collect()
+}
+fn swell_at(c: &[(f64, f32)], t: f64) -> Option<f32> {
+    let i = c.partition_point(|p| p.0 <= t);
+    match (i.checked_sub(1).map(|i| c[i]), c.get(i)) {
+        (Some(a), Some(b)) => Some(a.1 + (b.1 - a.1) * ((t - a.0) / (b.0 - a.0).max(1e-6)) as f32),
+        (Some(a), None) => Some(a.1),
+        (None, b) => b.map(|b| b.1),
+    }
+}
+/// Jazz ways into and out of a note.
+fn lean(a: u32, dur: f32) -> Vec<(f32, f32)> {
+    let part = |secs: f32, most: f32| (secs / dur.max(0.02)).min(most);
+    let mut c = vec![];
+    if a & art::SCOOP != 0 {
+        c.extend([(0.0, -1.6), (part(0.16, 0.45), 0.0)]);
+    } else if a & art::PLOP != 0 {
+        c.extend([(0.0, 4.0), (part(0.12, 0.4), 0.0)]);
+    }
+    if a & (art::FALL | art::DOIT) != 0 {
+        let to = if a & art::FALL != 0 { -7.0 } else { 7.0 };
+        let from = 1.0 - part(0.4, 0.55);
+        c.extend([(from, 0.0), (from + (1.0 - from) * 0.4, to * 0.25), (1.0, to)]);
+    }
+    c
 }
 
 fn lookup(grid: &[(Tick, f64)], t: Tick) -> f64 {

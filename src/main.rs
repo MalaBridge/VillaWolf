@@ -34,6 +34,7 @@ mod help;
 mod icons;
 mod jazz;
 mod keypad;
+mod lobo;
 mod look;
 mod micro;
 mod midi_in;
