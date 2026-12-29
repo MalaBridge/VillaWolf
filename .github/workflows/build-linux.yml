@@ -53,6 +53,8 @@ jobs:
         run: |
           set -eu
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          # A test version sorts before the release it leads to.
+          version=$(echo "$version" | tr - '~')
           mkdir -p dist
           strip -o villawolf-stripped target/release/villawolf
 
