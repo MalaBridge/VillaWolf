@@ -3,6 +3,7 @@
 
 pub mod bank;
 pub mod book;
+pub mod breath;
 pub mod forms;
 pub mod read;
 pub mod room;
@@ -105,17 +106,20 @@ mod tests {
                 .iter()
                 .map(|v| {
                     let x = alone(&hit(i, k, *v, 1.0), 0.6, 32000.0);
-                    let s: Vec<f64> = (1..=8).map(|n| bin(&x[3200..], hz(k as f64) * n as f64, 32000.0)).collect();
-                    (rms(&x), s[3..].iter().sum::<f64>() / s.iter().sum::<f64>())
+                    // The part above the third harmonic. Single harmonics of a section swell and fade by chance.
+                    let mut cut = [0; 2].map(|_| super::room::Biquad::high(hz(k as f64) as f32 * 3.5, 0.7, 32000.0));
+                    let top: Vec<f32> = x.iter().map(|x| cut.iter_mut().fold(*x, |x, c| c.run(x))).collect();
+                    (rms(&x), (rms(&top) / rms(&x)) as f64)
                 })
                 .collect();
+            println!("{i:?} {k} {l:.3?}");
             assert!(l.windows(2).all(|w| w[1].0 > w[0].0 * 1.3), "{i:?} {l:?}");
             assert!(l[3].1 > l[0].1, "{i:?} {l:?}");
         }
     }
     #[test]
     fn a_long_note_has_no_seam() {
-        for i in [Inst::Violin, Inst::Violins, Inst::Horn, Inst::Organ, Inst::Accordion, Inst::Choir] {
+        for i in [Inst::Violin, Inst::Violins, Inst::Cello, Inst::Horn, Inst::Organ, Inst::Accordion, Inst::Choir] {
             let x = alone(&hit(i, 60, 0.63, 6.0), 5.5, 32000.0);
             // A click stands out in how sharply the wave bends.
             let bend: Vec<f32> = x.windows(3).map(|w| (w[0] - 2.0 * w[1] + w[2]).abs()).collect();
@@ -199,6 +203,24 @@ mod tests {
             println!("peak {peak:.2} rms {:.1} dB", 20.0 * rms(&x).log10());
         }
     }
+    fn quartet() -> Score {
+        let mut s = crate::edit::blank("", "VillaWolf", &["violin", "violin", "viola", "cello"], 8, TimeSig::new(4, 4), -1, 72.0);
+        for (st, t) in [
+            "a4:h d5 | c#5:h. d5:q | f5:h e5:q d5 | c#5:w | d5:q. e5:e f5:q a5 | g5:q. f5:e d5:h | e5:h c#5 | d5:w",
+            "f4:h a4 | a4:h. a4:q | d5:h a4:q a4 | a4:w | d5:q. c5:e a4:q f5 | d5:q. d5:e bb4:h | bb4:h a4 | a4:w",
+            "d4:h f4 | e4:h. f4:q | a4:h g4:q f4 | e4:w | f4:h a4 | bb4:h g4 | g4:h e4 | f#4:w",
+            "d3:h d3 | a2:h. d3:q | d3:h e3:q f3 | a2:w | bb2:h f3 | g2:h g3 | a2:h a2 | d3:w",
+        ].iter().enumerate() {
+            put_bars(&mut s, st, 0, 0, t);
+            let id = s.staves[st].id;
+            for (a, b) in [(0, 1), (2, 3), (4, 5), (6, 7)] {
+                let last: Vec<Tick> = s.cell(st, b).voices[0].iter().map(|e| e.ticks()).collect();
+                let t1 = last[..last.len() - 1].iter().sum();
+                s.spans.push(Span { id: new_id(), kind: SpanKind::Slur, staff: id, b0: a, t0: 0, b1: b, t1, voice: 0, text: String::new(), side: 0, dx: 0.0, dy: 0.0, bend: Bend::default() });
+            }
+        }
+        s
+    }
     /// Instruments one after another, each alone.
     fn solos() -> Vec<(&'static str, Score)> {
         let one = |key: &str, key_sig: i8, bpm: f32, slur: &[(usize, usize)], hands: &[&str]| {
@@ -220,7 +242,42 @@ mod tests {
             s
         };
         let w = &[(0, 1), (2, 3), (6, 7)];
+        let say = |mut s: Score, l: &[(usize, &str)]| {
+            for (b, t) in l {
+                s.cell_mut(0, *b).marks.push(Mark { id: new_id(), tick: 0, kind: MarkKind::Text((*t).into(), TextStyle::Technique), dx: 0.0, dy: 0.0, look: Default::default() });
+            }
+            s
+        };
+        let drums = {
+            use crate::model::Pitch;
+            let mut s = crate::edit::blank("", "VillaWolf", &["drum-kit"], 8, TimeSig::new(4, 4), 0, 104.0);
+            let hit = |base: i8, dots: u8, d: &[(i32, Head)], stem: i8, art: u32| Event { stem, art, ..Event::new(Dur::new(base, dots), d.iter().map(|d| Note { head: d.1, ..Note::new(Pitch::from_diatonic(d.0, 0)) }).collect()) };
+            for b in 0..8 {
+                let c = s.cell_mut(0, b);
+                // Hats, later the ride; the last bar a fill on snare and toms that ends on the crash.
+                if b == 3 || b == 7 {
+                    c.voices[0] = [35, 35, 35, 35, 37, 37, 34, 34].iter().map(|d| hit(3, 0, &[(*d, Head::default())], 1, if d % 2 == 0 { 0 } else { art::ACCENT })).collect();
+                } else {
+                    let top = if b < 4 { 39 } else { 38 };
+                    c.voices[0] = (0..8).map(|i| hit(3, 0, &[(if b % 4 == 0 && i == 0 { 40 } else { top }, Head::Cross)], 1, if i % 2 == 0 { art::ACCENT } else { 0 })).collect();
+                    let n = Head::default();
+                    c.voices[1] = vec![hit(2, 0, &[(31, n)], -1, 0), hit(2, 0, &[(35, n)], -1, 0), hit(3, 0, &[(31, n)], -1, 0), hit(3, 0, &[(31, n)], -1, 0), hit(2, 0, &[(35, n)], -1, 0)];
+                }
+            }
+            for (b, d) in [(0, "mp"), (3, "mf"), (4, "f")] {
+                s.cell_mut(0, b).marks.push(Mark { id: new_id(), tick: 0, kind: MarkKind::Dynamic(d.into()), dx: 0.0, dy: 0.0, look: Default::default() });
+            }
+            s
+        };
+        let picking = "a2:e e3 a3 c4 e4 c4 a3 e3 | f2:e c3 f3 a3 c4 a3 f3 c3 | c3:e g3 c4 e4 g4 e4 c4 g3 | g2:e d3 g3 b3 d4 b3 g3 d3 | a2+e3+a3+c4+e4:h g2+d3+g3+b3+d4 | f2+c3+f3+a3+c4:h g2+d3+g3+b3+d4 | a4:q g4:e e4 d4:q c4:e a3 | a2+e3+a3+c4+e4:w";
         vec![
+            ("drums", drums),
+            ("classical guitar", one("guitar", 0, 88.0, &[], &[picking])),
+            ("acoustic guitar", one("guitar-tab", 0, 100.0, &[], &[picking])),
+            ("electric guitar", one("electric-guitar", 0, 92.0, &[], &[picking])),
+            ("electric bass", one("bass-guitar", 0, 100.0, &[], &["a1:q. a1:e c2:q e2 | f1:q. f1:e a1:q c2 | c2:q. c2:e e2:q g2 | g1:q. g1:e b1:q d2 | a1:e a1:! a2 a1:! g1 g1:! g2 g1:! | f1:e f1:! f2 f1:! g1 g1:! g2 g1:! | a1:q g1:e e1 d2:q c2:e b1 | a1:w"])),
+            ("breathy flute", say(one("flute", 0, 72.0, w, &["a4:q. b4:e c5:q e5 | d5:h. b4:q | e5:q. f5:e g5:q a5 | e5:w | a4:q. b4:e c5:q e5 | d5:h. b4:q | c5:h b4 | a4:w"]), &[(2, "breathy"), (6, "air only")])),
+            ("string quartet", quartet()),
             ("flute", one("flute", 0, 88.0, w, &["a4:q. b4:e c5:q e5 | d5:h. b4:q | e5:q. f5:e g5:q a5 | e5:w | a5:e! g5:! e5:! c5:! a4:q! c5:! | b4:e! b4:! d5:! e5:! g5:q! e5:! | c6:q b5 a5 e5 | a5:w"])),
             ("oboe", one("oboe", 0, 76.0, w, &["e4:q. f4:e g4:q b4 | a4:h. e4:q | c5:q. b4:e a4:q d5 | b4:w | e5:e! d5:! c5:! b4:! a4:q! e4:! | f4:e! f4:! a4:! c5:! b4:q! g4:! | c5:q e5 d5 b4 | a4:w"])),
             ("clarinet", one("clarinet-bb", 0, 84.0, w, &["d4:q. e4:e f4:q a4 | g4:h. e4:q | a4:q. bb4:e c5:q f5 | e5:w | d5:e! c5:! a4:! f4:! d4:q! f4:! | e4:e! e4:! g4:! bb4:! a4:q! e4:! | f4:q a4 g4 e4 | d4:w"])),

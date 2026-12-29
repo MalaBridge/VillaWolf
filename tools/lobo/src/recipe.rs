@@ -26,14 +26,14 @@ pub struct Recipe {
     pub peak: Option<f32>,
     /// Keep left and right.
     pub wide: bool,
+    /// Other microphones that heard the same stroke: folder and beginning of the name instead of those of `mid`, how much of it.
+    pub also: &'static [(&'static str, &'static str, f32)],
 }
 pub fn recipes() -> Vec<Recipe> {
     let mut o = vec![];
     let v3 = || vec![("_v1", 0.25), ("_v2", 0.6), ("_v3", 0.92), ("_v4", 1.0)];
     let v2 = || vec![("_v1", 0.35), ("_v2", 0.9), ("_v3", 1.0)];
-    let mut tone = |set, dir, layers, spread| o.push(Recipe { set, dir, layers, make: Make::Tone, spread, turns: false, every: 0.0, octave: None, peak: None, wide: false });
-    const S: &str = "VSCO-2-CE/Strings/";
-    let _ = S;
+    let mut tone = |set, dir, layers, spread| o.push(Recipe { set, dir, layers, make: Make::Tone, spread, turns: false, every: 0.0, octave: None, peak: None, wide: false, also: &[] });
     tone("violin", "VSCO-2-CE/Strings/Solo Violin/Arco Vib", vec![("_p.", 0.35), ("_f.", 0.9)], 0.018);
     tone("violins", "VSCO-2-CE/Strings/Violin Section/susVib", v2(), 0.02);
     tone("violas", "VSCO-2-CE/Strings/Viola Section/susvib", v2(), 0.02);
@@ -48,7 +48,7 @@ pub fn recipes() -> Vec<Recipe> {
     tone("tuba", "VSCO-2-CE/Brass/Tuba/sus", v3(), 0.006);
     tone("organ", "VCSL/Aerophones/Edge-blown Aerophones/Pipe Organ/Loud", vec![("Man3Open", 1.0)], 0.004);
     tone("organ", "VCSL/Aerophones/Edge-blown Aerophones/Pipe Organ/Quiet", vec![("Man3Quiet", 0.3)], 0.004);
-    let mut shot = |set, dir, layers, secs, rate, turns, every| o.push(Recipe { set, dir, layers, make: Make::Shot { secs, rate }, spread: 0.0, turns, every, octave: None, peak: None, wide: set == "real.piano" });
+    let mut shot = |set, dir, layers, secs, rate, turns, every| o.push(Recipe { set, dir, layers, make: Make::Shot { secs, rate }, spread: 0.0, turns, every, octave: None, peak: None, wide: set == "real.piano", also: &[] });
     shot("real.piano", "VCSL/Chordophones/Zithers/Grand Piano, Steinway B/Sus", vec![("vl2", 0.35), ("vl3", 0.65), ("vl4", 0.95)], 4.2, 32000.0, true, 2.0);
     for (set, dir, layers) in [
         ("real.flute.short", "VSCO-2-CE/Woodwinds/Flute/stac", v3()),
@@ -116,42 +116,81 @@ pub fn recipes() -> Vec<Recipe> {
         ("real.trumpet.harmon", "VSCO-2-CE/Brass/Trumpet/harmonM-sus", v3(), 0.0),
         ("real.trombone", "VSCO-2-CE/Brass/Tenor Trombone/sus", v3(), 0.0),
         ("real.tuba", "VSCO-2-CE/Brass/Tuba/sus", v3(), 0.0),
+        // Strings, with the vibrato and the bow noise of the players themselves.
+        ("real.violin", "VSCO-2-CE/Strings/Solo Violin/Arco Vib", vec![("_p.", 0.35), ("_f.", 0.9)], 0.0),
+        ("real.violins", "VSCO-2-CE/Strings/Violin Section/susVib", v2(), 0.0),
+        ("real.violas", "VSCO-2-CE/Strings/Viola Section/susvib", v2(), 0.0),
+        ("real.cellos", "VSCO-2-CE/Strings/Cello Section/susvib", vec![("_v1", 0.35), ("_v3", 0.9)], 0.0),
+        ("real.contrabass", "VSCO-2-CE/Strings/Solo Contrabass/SusVib", vec![("_v1", 0.35), ("_v3", 0.9)], 0.0),
     ] {
-        o.push(Recipe { set, dir, layers, make: Make::Held { secs: 3.4, rate: 32000.0 }, spread: 0.0, turns: true, every, octave: None, peak: None, wide: false });
+        o.push(Recipe { set, dir, layers, make: Make::Held { secs: 3.4, rate: 32000.0 }, spread: 0.0, turns: true, every, octave: None, peak: None, wide: false, also: &[] });
+    }
+    // Guitars, note by note.
+    for (set, dir, layers, secs, every) in [
+        ("real.guitar.steel", "Shinyguitar/Samples/acoustic", vec![("_vl1_rr1", 0.25), ("_vl1_rr2", 0.25), ("_vl2_rr1", 0.5), ("_vl2_rr2", 0.5), ("_vl3_rr1", 0.75), ("_vl3_rr2", 0.75), ("_vl4_rr1", 1.0)], 3.6, 0.0),
+        ("real.guitar.electric", "BlackGreen/Samples/green/ord", vec![("_p_rr1", 0.3), ("_mf_rr1", 0.6), ("_f_rr1", 0.95)], 3.6, 2.0),
+        ("real.guitar.nylon", "SpanishGuitar/samples", vec![(".flac", 0.7)], 3.0, 0.0),
+        ("real.bass", "Growlybass/sustain", vec![("_p_rr1", 0.4), ("_p_rr2", 0.4), ("_f_rr1", 0.85), ("_f_rr2", 0.85)], 3.0, 0.0),
+    ] {
+        o.push(Recipe { set, dir, layers, make: Make::Shot { secs, rate: 32000.0 }, spread: 0.0, turns: true, every, octave: None, peak: None, wide: false, also: &[] });
     }
     // Drums, by their General MIDI key.
-    let mut kit = |keys: f32, dir, layers, secs| o.push(Recipe { set: "kit", dir, layers, make: Make::Kit { keys, secs, rate: 32000.0 }, spread: 0.0, turns: false, every: 0.0, octave: None, peak: None, wide: false });
-    const M: &str = "VCSL/Membranophones/Struck Membranophones/";
-    const I: &str = "VCSL/Idiophones/Struck Idiophones/";
-    macro_rules! at { ($a:expr, $b:literal) => { Box::leak(format!("{}{}", $a, $b).into_boxed_str()) as &'static str } }
-    kit(36.0, at!(M, "Bass Drum 1"), vec![("_v2", 0.3), ("_v5", 0.75), ("_v7", 1.0)], 0.9);
-    kit(37.0, at!(M, "Tom 1"), vec![("TomH_rimS_v4", 0.9)], 0.3);
-    kit(38.0, at!(M, "Snare Drum, Modern 1"), vec![("HitSN_v3", 0.25), ("HitSN_v6", 0.65), ("HitSN_v9", 1.0)], 0.5);
-    kit(40.0, at!(M, "Snare Drum, Modern 1"), vec![("HitNS_v6", 1.0), ("HitNS_v4", 0.6)], 0.5);
-    kit(39.0, at!(I, "Claps"), vec![("Clap_rr1", 0.9)], 0.35);
-    kit(41.0, at!(M, "Tom 2/Stick"), vec![("HitS_v2", 0.4), ("HitS_v4", 0.95)], 0.9);
-    kit(48.0, at!(M, "Tom 1/Stick"), vec![("HitS_v2", 0.4), ("HitS_v4", 0.95)], 0.8);
-    kit(42.0, at!(I, "Hi-Hat Cymbal"), vec![("HitC_v1", 0.25), ("HitC_v3", 0.7), ("HitC_v4", 1.0)], 0.25);
-    kit(44.0, at!(I, "Hi-Hat Cymbal"), vec![("HiHat_Close", 0.7)], 0.3);
-    kit(46.0, at!(I, "Hi-Hat Cymbal"), vec![("HitO", 0.8)], 1.3);
-    kit(49.0, at!(I, "Suspended Cymbal 1"), vec![("hit_f1", 0.7), ("hit_fff1", 1.0)], 2.6);
-    kit(51.0, at!(I, "Suspended Cymbal 1"), vec![("stick_mp1", 0.4), ("stick_f1", 0.9)], 1.6);
-    kit(53.0, at!(I, "Suspended Cymbal 1"), vec![("bell_mf1", 0.7)], 1.6);
-    kit(57.0, at!(I, "Clash Cymbals 1"), vec![("mp1", 0.4), ("ff2", 0.95)], 2.6);
-    kit(54.0, at!(I, "Tambourine 1"), vec![("Hit_v2", 0.8)], 0.5);
-    kit(56.0, at!(I, "Cowbells"), vec![("Cowbell1_Normal_v3", 0.9)], 0.6);
-    kit(60.0, at!(M, "Bongos"), vec![("BongoH_Hit1_v3", 0.9), ("BongoH_Hit1_v1", 0.35)], 0.45);
-    kit(61.0, at!(M, "Bongos"), vec![("BongoL_Hit1_v3", 0.9), ("BongoL_Hit1_v1", 0.35)], 0.5);
-    kit(62.0, at!(M, "Bongos"), vec![("BongoH_HitMuted1_v3", 0.9)], 0.3);
-    kit(63.0, at!(M, "Conga"), vec![("Conga_HitN_v3", 0.9), ("Conga_HitN_v1", 0.35)], 0.6);
-    kit(64.0, at!(M, "Conga"), vec![("Tumba_HitN_v4", 0.9), ("Tumba_HitN_v1", 0.35)], 0.7);
-    kit(67.0, at!(I, "Agogo Bells"), vec![("Agogo_High_v3", 0.9)], 0.6);
-    kit(68.0, at!(I, "Agogo Bells"), vec![("Agogo_Low_v2", 0.9)], 0.6);
-    kit(70.0, at!(I, "Shaker, Small"), vec![("ShakerDouble_Down", 0.7)], 0.25);
-    kit(75.0, at!(I, "Claves"), vec![("Claves1_Hit_v3", 0.9)], 0.25);
-    kit(76.0, at!(I, "Woodblock"), vec![("click_ff", 0.95)], 0.25);
-    kit(77.0, at!(I, "Woodblock"), vec![("click3_vl2", 0.9)], 0.3);
-    kit(80.0, at!(I, "Triangles"), vec![("Triangle1_HitM", 0.8), ("Triangle3_HitM_v2", 0.8)], 0.4);
-    kit(81.0, at!(I, "Triangles"), vec![("Triangle3_Hit_v2", 0.8)], 2.2);
+    let mut kit = |keys: f32, dir: &'static str, layers, secs| o.push(Recipe {
+        set: "real.kit",
+        dir,
+        layers,
+        make: Make::Kit { keys, secs, rate: 32000.0 },
+        spread: 0.0,
+        turns: false,
+        every: 0.0,
+        octave: None,
+        peak: None,
+        wide: true,
+        also: if dir.starts_with("Virt") { &[("oh", "oh_", 0.8), ("kickmic", "kickmic_", 0.7), ("snaremic", "snaremic_", 0.5)] } else { &[] },
+    });
+    // Strokes of growing strength, two or three of about the same.
+    kit(36.0, "Virtuosity/Samples/mid/kick", vec![("snoff_vl1_rr1", 0.25), ("snoff_vl1_rr2", 0.25), ("snoff_vl2_rr1", 0.5), ("snoff_vl2_rr2", 0.5), ("snoff_vl3_rr1", 0.75), ("snoff_vl3_rr2", 0.75), ("snoff_vl3_rr3", 0.75), ("snoff_vl4_rr1", 1.0), ("snoff_vl4_rr2", 1.0)], 0.9);
+    kit(37.0, "Virtuosity/Samples/mid/snare", vec![("crossstick_vl4.", 0.4), ("crossstick_vl5.", 0.4), ("crossstick_vl9.", 0.7), ("crossstick_vl10.", 0.7), ("crossstick_vl14.", 1.0), ("crossstick_vl15.", 1.0)], 0.5);
+    kit(38.0, "Virtuosity/Samples/mid/snare", vec![
+        ("center_vl3.", 0.1), ("center_vl4.", 0.1), ("center_vl9.", 0.28), ("center_vl10.", 0.28), ("center_vl11.", 0.28), ("center_vl16.", 0.48), ("center_vl17.", 0.48), ("center_vl18.", 0.48),
+        ("center_vl23.", 0.68), ("center_vl24.", 0.68), ("center_vl25.", 0.68), ("center_vl29.", 0.85), ("center_vl30.", 0.85), ("center_vl31.", 0.85), ("center_vl35.", 1.0), ("center_vl36.", 1.0),
+    ], 0.8);
+    kit(40.0, "Virtuosity/Samples/mid/snare", vec![("rimshot_vl4.", 0.4), ("rimshot_vl5.", 0.4), ("rimshot_vl8.", 0.7), ("rimshot_vl9.", 0.7), ("rimshot_vl11.", 1.0), ("rimshot_vl12.", 1.0)], 0.8);
+    for (k, dir) in [(41.0, "Virtuosity/Samples/mid/ltom"), (48.0, "Virtuosity/Samples/mid/htom")] {
+        kit(k, dir, vec![("center_vl3.", 0.25), ("center_vl4.", 0.25), ("center_vl8.", 0.55), ("center_vl9.", 0.55), ("center_vl12.", 0.78), ("center_vl13.", 0.78), ("center_vl15.", 1.0), ("center_vl16.", 1.0)], 1.5);
+    }
+    kit(42.0, "Virtuosity/Samples/mid/hh", vec![("closed_vl1_rr1", 0.25), ("closed_vl1_rr2", 0.25), ("closed_vl1_rr3", 0.25), ("closed_vl2_rr1", 0.5), ("closed_vl2_rr2", 0.5), ("closed_vl2_rr3", 0.5), ("closed_vl3", 0.75), ("closed_vl4_rr1", 1.0), ("closed_vl4_rr2", 1.0)], 0.4);
+    kit(44.0, "Virtuosity/Samples/mid/hh", vec![("pedal_vl1_rr1", 0.4), ("pedal_vl2_rr1", 0.7), ("pedal_vl2_rr2", 0.7), ("pedal_vl3_rr1", 1.0)], 0.5);
+    kit(46.0, "Virtuosity/Samples/mid/hh", vec![("open_vl1_rr1", 0.3), ("open_vl2_rr1", 0.55), ("open_vl2_rr2", 0.55), ("open_vl3_rr1", 0.8), ("open_vl3_rr2", 0.8), ("open_vl4_rr1", 1.0)], 2.6);
+    kit(49.0, "Virtuosity/Samples/mid/crash", vec![("crash_vl1_rr1", 0.4), ("crash_vl2_rr1", 0.7), ("crash_vl2_rr2", 0.7), ("crash_vl3_rr1", 1.0), ("crash_vl3_rr2", 1.0)], 4.5);
+    kit(51.0, "Virtuosity/Samples/mid/ride", vec![("ride_ride_vl1_rr1", 0.35), ("ride_ride_vl1_rr2", 0.35), ("ride_ride_vl1_rr3", 0.35), ("ride_ride_vl2_rr1", 0.65), ("ride_ride_vl2_rr2", 0.65), ("ride_ride_vl2_rr3", 0.65), ("ride_ride_vl3_rr1", 1.0), ("ride_ride_vl3_rr2", 1.0)], 3.2);
+    kit(53.0, "Virtuosity/Samples/mid/ride", vec![("bell_vl1_rr1", 0.4), ("bell_vl2_rr1", 0.7), ("bell_vl2_rr2", 0.7), ("bell_vl3_rr1", 1.0)], 3.2);
+    kit(55.0, "Virtuosity/Samples/mid/hh", vec![("splash_rr1", 0.8), ("splash_rr2", 0.8)], 2.0);
+    kit(54.0, "Virtuosity/Samples/perc/mid/tambourine", vec![("Shake_rr1", 0.7), ("Shake_rr2", 0.7), ("Shake_rr3", 0.7)], 0.6);
+    kit(56.0, "Virtuosity/Samples/perc/mid/cowbell", vec![("v1_rr1", 0.4), ("v2_rr1", 0.7), ("v2_rr2", 0.7), ("v3_rr1", 1.0), ("v3_rr2", 1.0)], 0.7);
+    for (k, dir) in [(60.0, "Virtuosity/Samples/perc/mid/bongoh"), (61.0, "Virtuosity/Samples/perc/mid/bongol")] {
+        kit(k, dir, vec![("v1_rr1", 0.35), ("v1_rr2", 0.35), ("v2_rr1", 0.65), ("v2_rr2", 0.65), ("v3_rr1", 1.0), ("v3_rr2", 1.0)], 0.5);
+    }
+    kit(62.0, "Virtuosity/Samples/perc/mid/conga", vec![("HitHM1_1_70_rr1", 0.4), ("HitHM1_1_70_rr2", 0.4), ("HitHM1_71_127_rr1", 0.9), ("HitHM1_71_127_rr2", 0.9)], 0.4);
+    kit(63.0, "Virtuosity/Samples/perc/mid/conga", vec![("HitN_1_50_rr1", 0.35), ("HitN_1_50_rr2", 0.35), ("HitN_51_100_rr1", 0.65), ("HitN_51_100_rr2", 0.65), ("HitN_101_127_rr1", 1.0), ("HitN_101_127_rr2", 1.0)], 0.7);
+    kit(64.0, "Virtuosity/Samples/perc/mid/tumba", vec![("HitN_1_40_rr1", 0.3), ("HitN_41_70_rr1", 0.55), ("HitN_41_70_rr2", 0.55), ("HitN_71_100_rr1", 0.78), ("HitN_71_100_rr2", 0.78), ("HitN_101_127_rr1", 1.0)], 0.8);
+    kit(65.0, "Virtuosity/Samples/perc/oh/timbales", vec![("timb13_vl2_rr1", 0.4), ("timb13_vl3_rr1", 0.7), ("timb13_vl3_rr2", 0.7), ("timb13_vl5_rr1", 1.0)], 0.9);
+    kit(66.0, "Virtuosity/Samples/perc/oh/timbales", vec![("timb14_vl1_rr1", 0.4), ("timb14_vl2_rr1", 0.7), ("timb14_vl2_rr2", 0.7), ("timb14_vl4_rr1", 1.0)], 0.9);
+    kit(67.0, "Virtuosity/Samples/perc/mid/agogo", vec![("High_v1_rr1", 0.4), ("High_v2_rr1", 0.7), ("High_v3_rr1", 1.0)], 0.9);
+    kit(68.0, "Virtuosity/Samples/perc/mid/agogo", vec![("Low_v1_rr1", 0.5), ("Low_v2_rr1", 0.9), ("Low_v2_rr2", 0.9)], 0.9);
+    kit(69.0, "Virtuosity/Samples/perc/mid/cabasa", vec![("v1_rr1", 0.4), ("v2_rr1", 0.9), ("v2_rr2", 0.9)], 0.4);
+    kit(70.0, "Virtuosity/Samples/perc/mid/shaker", vec![("Shake1D_rr1", 0.7), ("Shake1U_rr1", 0.7), ("Shake1D_rr2", 0.7), ("Shake1U_rr2", 0.7)], 0.3);
+    kit(71.0, "Virtuosity/Samples/perc/mid/whistle", vec![("Short-001", 0.8), ("Short-002", 0.8)], 0.5);
+    kit(72.0, "Virtuosity/Samples/perc/mid/whistle", vec![("Long-001", 0.8)], 1.4);
+    kit(73.0, "Virtuosity/Samples/perc/mid/guiro", vec![("Fast_rr1", 0.8), ("Fast_rr2", 0.8)], 0.5);
+    kit(74.0, "Virtuosity/Samples/perc/mid/guiro", vec![("Med_rr1", 0.8), ("Med_rr2", 0.8)], 1.0);
+    kit(75.0, "Virtuosity/Samples/perc/mid/claves", vec![("v1_rr1", 0.4), ("v2_rr1", 0.7), ("v2_rr2", 0.7), ("v3_rr1", 1.0)], 0.3);
+    kit(76.0, "Virtuosity/Samples/perc/oh/woodblock", vec![("hi_vl2_rr1", 0.4), ("hi_vl4_rr1", 0.7), ("hi_vl4_rr2", 0.7), ("hi_vl6_rr1", 1.0)], 0.3);
+    kit(77.0, "Virtuosity/Samples/perc/oh/woodblock", vec![("lo_vl2_rr1", 0.4), ("lo_vl4_rr1", 0.7), ("lo_vl4_rr2", 0.7), ("lo_vl6_rr1", 1.0)], 0.3);
+    kit(58.0, "Virtuosity/Samples/perc/mid/vibraslap", vec![("Hit_1_70_rr1", 0.5), ("Hit_71_127_rr1", 1.0)], 1.8);
+    kit(80.0, "Virtuosity/Samples/perc/mid/triangle", vec![("HitM_v1_rr1", 0.8), ("HitM_v1_rr2", 0.8)], 0.5);
+    kit(81.0, "Virtuosity/Samples/perc/mid/triangle", vec![("Hit_v1_rr1", 0.5), ("Hit_v2_rr1", 1.0), ("Hit_v2_rr2", 1.0)], 3.0);
+    kit(39.0, "VCSL/Idiophones/Struck Idiophones/Claps", vec![("Clap_rr1", 0.9), ("Clap_rr2", 0.9)], 0.35);
+    kit(57.0, "VCSL/Idiophones/Struck Idiophones/Clash Cymbals 1", vec![("mp1", 0.4), ("ff2", 0.95)], 3.5);
     o
 }

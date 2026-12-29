@@ -600,6 +600,11 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
             let n = takes.entry((h.player, h.key)).or_default();
             (h.manner.take, *n) = (*n, n.wrapping_add(1));
         }
+        // Players of the same kind sit side by side.
+        let kinds: Vec<Inst> = s.players.iter().map(|p| Inst::of(&p.instr).tutti()).collect();
+        for h in &mut p.hits {
+            h.manner.chair = kinds.get(h.player).map_or(0, |k| kinds[..h.player].iter().filter(|x| *x == k).count() as u8);
+        }
     }
     p
 }
@@ -644,7 +649,7 @@ impl Reader {
     }
     fn manner(&self, inst: Inst, t: Tick, e: &Event, sections: bool) -> Manner {
         let now = self.state(t);
-        let mut m = Manner { way: now.way, place: now.place, mute: now.mute, vib: now.vib, legato: now.joined, ..Default::default() };
+        let mut m = Manner { way: now.way, place: now.place, mute: now.mute, vib: now.vib, legato: now.joined, air: now.air, ..Default::default() };
         // A choir is a section by its nature; one singer steps out of it with "solo".
         m.inst = match now.tutti.or((inst.family() == Family::Bowed).then_some(sections)) {
             Some(true) => inst.tutti(),

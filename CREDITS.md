@@ -40,16 +40,21 @@ in its `VILLAWOLF.md`.
 
 ## Lobo Sounds
 
-The tones, short notes and drums in `assets/lobo/lobo.bank` were measured or cut from these recordings, which their
+The notes, tones and drums in `assets/lobo/lobo.bank` were measured or cut from these recordings, which their
 makers gave to the public domain ([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)). Thank you.
 
 | Library | By |
 | --- | --- |
 | [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE) | Versilian Studios: recorded by Sam Gossner and Simon Dalzell, cut by Elan Hickler (Soundemote) |
 | [Versilian Community Sample Library](https://github.com/sgossner/VCSL) | Versilian Studios and contributors |
+| [Shinyguitar](https://github.com/sfzinstruments/karoryfer.shinyguitar) (steel strings) | Karoryfer Samples |
+| [Black And Green Guitars](https://github.com/sfzinstruments/karoryfer.black-and-green-guitars) (electric) | Karoryfer Samples |
+| [Growlybass](https://github.com/sfzinstruments/karoryfer.growlybass) (electric bass) | Karoryfer Samples |
+| [Spanish Classical Guitar](https://github.com/freepats/spanish-classical-guitar) | roberto.org, for the FreePats project |
+| [Virtuosity Drums](https://github.com/sfzinstruments/virtuosity_drums) | Versilian Studios; played by Austin McMahon at Virtuosity Musical Instruments, Boston |
 
-The program that measures them is in `tools/lobo`. Guitars, basses and the other fretted instruments, the voices,
-accordion, bagpipe, celesta and electric piano are calculated, without recordings. The engine is VillaWolf's own code. It
+The program that measures them is in `tools/lobo`. The banjo, harmonics, slaps and taps on fretted
+instruments, the breath of "breathy" and "air only", the voices, accordion, bagpipe, celesta and electric piano are calculated, without recordings. The engine is VillaWolf's own code. It
 follows published work: Karplus and Strong (1983) and Jaffe and Smith (1983) on plucked strings, Julius O. Smith's digital
 waveguides, Robert Bristow-Johnson's filter formulas, and Jot and Chaigne (1991) on reverberation.
 

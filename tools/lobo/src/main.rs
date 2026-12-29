@@ -15,15 +15,37 @@ use std::path::{Path, PathBuf};
 fn db(p: f64) -> f32 {
     (10.0 * p.max(1e-20).log10()) as f32
 }
-/// "…_A#3_…" → 58, where C4 is 60.
+/// "…_A#3_…" or "gb3_…" → the key, where C4 is 60.
 fn named(file: &str) -> Option<i32> {
-    file.trim_end_matches(".wav").split('_').find_map(|w| {
+    file.trim_end_matches(".wav").trim_end_matches(".flac").split('_').find_map(|w| {
         let b = w.as_bytes();
-        let pc = [9, 11, 0, 2, 4, 5, 7].get(b.first()?.checked_sub(b'A')? as usize)?;
-        let sharp = b.get(1) == Some(&b'#');
-        let o: i32 = w[1 + sharp as usize..].parse().ok()?;
-        Some(12 * (o + 1) + pc + sharp as i32)
+        let pc = [9, 11, 0, 2, 4, 5, 7].get(b.first()?.to_ascii_uppercase().checked_sub(b'A')? as usize)?;
+        let by = match b.get(1) { Some(b'#') => 1, Some(b'b') => -1, _ => 0 };
+        let o: i32 = w[1 + (by != 0) as usize..].parse().ok()?;
+        Some(12 * (o + 1) + pc + by)
     })
+}
+fn sound(p: &Path) -> Option<Wav> {
+    let b = std::fs::read(p).ok()?;
+    if b.starts_with(b"fLaC") { flac(b) } else { wav(&b) }
+}
+/// The same stroke through the other microphones, where there were any.
+fn mixed(p: &Path, r: &Recipe) -> Option<Wav> {
+    let mut w = sound(p)?;
+    if w.ch.len() == 1 && r.wide {
+        w.ch.push(w.ch[0].clone());
+    }
+    for (dir, begins, much) in r.also {
+        let q = p.to_str()?.replace('\\', "/").replace("/mid/", &format!("/{dir}/")).replace("/mid_", &format!("/{begins}")).replace("_Mid.", "_Overhead.");
+        let Some(o) = (Path::new(&q) != p && !q.contains("/mid/")).then(|| sound(Path::new(&q))).flatten().filter(|o| o.rate == w.rate) else { continue };
+        if q == p.to_str()?.replace('\\', "/") {
+            continue;
+        }
+        for (i, c) in w.ch.iter_mut().enumerate() {
+            c.iter_mut().zip(&o.ch[i % o.ch.len()]).for_each(|(a, b)| *a += b * much);
+        }
+    }
+    Some(w)
 }
 fn key_of(f: f32) -> f32 {
     69.0 + 12.0 * (f / 440.0).log2()
@@ -357,7 +379,7 @@ fn shot(t: &Take, r: &Recipe, secs: f32, rate: f32, held: bool) -> Shot<'static>
 fn list(dir: &Path, o: &mut Vec<PathBuf>) {
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let p = e.path();
-        if p.is_dir() { list(&p, o) } else if p.extension().is_some_and(|x| x == "wav") { o.push(p) }
+        if p.is_dir() { list(&p, o) } else if p.extension().is_some_and(|x| x == "wav" || x == "flac") { o.push(p) }
     }
 }
 fn build(r: &Recipe, root: &Path) -> Vec<Entry<'static>> {
@@ -369,7 +391,7 @@ fn build(r: &Recipe, root: &Path) -> Vec<Entry<'static>> {
         .filter_map(|f| {
             let name = f.file_name()?.to_str()?.to_string();
             let loud = r.layers.iter().find(|l| name.contains(l.0))?.1;
-            let wav = wav(&std::fs::read(&f).ok()?).or_else(|| { println!("! can't read {name}"); None })?;
+            let wav = mixed(&f, r).or_else(|| { println!("! can't read {name}"); None })?;
             Some(Take { file: f, loud, name: named(&name), wav, key: 0.0, sure: 0.0 })
         })
         .collect();

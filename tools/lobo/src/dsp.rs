@@ -147,3 +147,20 @@ pub fn resample(x: &[f32], from: f32, to: f32) -> Vec<f32> {
         })
         .collect()
 }
+pub fn flac(b: Vec<u8>) -> Option<Wav> {
+    use symphonia::core::{audio::SampleBuffer, codecs::DecoderOptions, io::MediaSourceStream, probe::Hint};
+    let s = MediaSourceStream::new(Box::new(std::io::Cursor::new(b)), Default::default());
+    let mut f = symphonia::default::get_probe().format(&Hint::new(), s, &Default::default(), &Default::default()).ok()?.format;
+    let mut d = symphonia::default::get_codecs().make(&f.default_track()?.codec_params, &DecoderOptions::default()).ok()?;
+    let mut o: Option<Wav> = None;
+    while let Ok(p) = f.next_packet() {
+        let a = d.decode(&p).ok()?;
+        let spec = *a.spec();
+        let n = spec.channels.count();
+        let mut b = SampleBuffer::<f32>::new(a.capacity() as u64, spec);
+        b.copy_interleaved_ref(a);
+        let w = o.get_or_insert_with(|| Wav { rate: spec.rate as f32, ch: vec![vec![]; n] });
+        b.samples().chunks(n).for_each(|f| f.iter().zip(&mut w.ch).for_each(|(v, c)| c.push(*v)));
+    }
+    o
+}

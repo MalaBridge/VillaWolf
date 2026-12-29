@@ -241,6 +241,10 @@ pub struct Manner {
     pub line: u16,
     /// Counts how often a player has played this key, so that no two notes are quite the same.
     pub take: u8,
+    /// Players of the same instrument, counted from 0: no two of them play from the same one.
+    pub chair: u8,
+    /// Breath in the tone: 0 as usual, 1 nothing but air.
+    pub air: f32,
 }
 
 /// One thing that words above the staff change.
@@ -253,6 +257,8 @@ pub enum Say {
     Tutti(bool),
     /// Every note slurred to the next, or not.
     Joined(bool),
+    /// How much of the breath is heard.
+    Air(f32),
 }
 /// The state that words have brought about.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -263,10 +269,11 @@ pub struct State {
     pub vib: f32,
     pub tutti: Option<bool>,
     pub joined: bool,
+    pub air: f32,
 }
 impl Default for State {
     fn default() -> State {
-        State { way: Way::Ord, place: Place::Ord, mute: Mute::No, vib: 1.0, tutti: None, joined: false }
+        State { way: Way::Ord, place: Place::Ord, mute: Mute::No, vib: 1.0, tutti: None, joined: false, air: 0.0 }
     }
 }
 impl State {
@@ -279,6 +286,7 @@ impl State {
                 Say::Vib(v) => self.vib = v,
                 Say::Tutti(t) => self.tutti = Some(t),
                 Say::Joined(j) => self.joined = j,
+                Say::Air(a) => self.air = a,
             }
         }
     }
@@ -291,9 +299,23 @@ pub fn says(words: &str, f: Family) -> Vec<Say> {
     let word = |l: &[&str]| tokens.iter().any(|w| l.contains(w));
     let starts = |l: &[&str]| tokens.iter().any(|w| l.iter().any(|p| w.starts_with(p)));
     let mut o = vec![];
+    let blown = matches!(f, Family::Wind | Family::Brass | Family::Voice);
     let without = word(&["senza", "without", "ohne", "sans", "via", "off", "non", "no", "remove"]);
     if starts(&["ordin"]) || word(&["ord", "nat", "norm", "normal", "naturale", "modo"]) {
         o.extend([Way(self::Way::Ord), Place(self::Place::Ord)]);
+        if blown {
+            o.push(Air(0.0));
+        }
+    }
+    if blown {
+        // "Breath" alone only asks to breathe, and a scale can be called Aeolian.
+        let kind = starts(&["breath", "air", "luft", "souffle", "soffi"]);
+        let sound = word(&["sound", "sounds", "tone", "tones", "noise", "only", "nur", "seul", "solo"]) || starts(&["geräusch"]);
+        let only = word(&["only", "nur", "seul", "solo", "noise", "tonlos", "toneless"]) || starts(&["luftger", "luftkl"]) || starts(&["aeolian", "eolian", "äolisch"]) && (sound || tokens.len() == 1);
+        if word(&["breathy", "airy", "soffiato", "luftig", "soufflé", "détimbré"]) || starts(&["luftger", "luftkl"]) || only && (kind || !word(&["only", "nur", "seul", "solo", "noise"])) || kind && sound {
+            let half = word(&["half", "1", "halb", "mezzo", "moitié"]);
+            o.push(Air(if without { 0.0 } else if only && !half { 1.0 } else { 0.5 }));
+        }
     }
     if starts(&["vibr"]) || word(&["vib"]) {
         let much = word(&["molto", "much", "espr", "wide", "poco"]);
@@ -390,6 +412,10 @@ mod tests {
         assert_eq!(says("open", Brass), [Say::Mute(Mute::No)]);
         assert_eq!(says("molto vib.", Wind), [Say::Vib(1.8)]);
         assert_eq!(says("non vib.", Wind), [Say::Vib(0.0)]);
+        for (t, a) in [("breathy", 0.5), ("airy tone", 0.5), ("half air, half tone", 0.5), ("air only", 1.0), ("aeolian sound", 1.0), ("not breathy", 0.5)] {
+            assert_eq!(says(t, Wind), [Say::Air(a)], "{t}");
+        }
+        assert!(says("D aeolian", Wind).is_empty() && says("breath", Wind).is_empty() && says("breathy", Bowed).is_empty() && says("Air on the G string", Wind).is_empty());
         assert!(says("con fuoco", Bowed).is_empty() && says("Allegro", Wind).is_empty());
         let mut s = State::default();
         s.hear(&says("col legno battuto", Bowed));

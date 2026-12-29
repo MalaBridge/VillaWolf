@@ -56,6 +56,8 @@ pub struct Look {
     place: Place,
     harm: bool,
     still: bool,
+    /// Two players never have the very same sound: they would cancel each other here and there.
+    chair: u8,
 }
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Id {
@@ -72,7 +74,9 @@ pub enum Sound {
 pub enum Plan {
     Held(Id),
     /// The sound, how many half steps to move it, and how strong it is.
-    Once { id: Id, up: f32, gain: f32 },
+    /// `tint`: struck nearer to the bridge (up to 1) or over the fingerboard (down to -1); `damp`:
+    /// how much faster it dies away, dB a second.
+    Once { id: Id, up: f32, gain: f32, tint: f32, damp: f32 },
     /// A recorded player who holds the note: how many half steps to move it, how much duller the
     /// instrument is than the recorded one, whether the player's own vibrato is in it.
     Blown { id: Id, up: f32, dark: f32, alive: bool },
@@ -88,6 +92,7 @@ fn look(m: &Manner) -> Look {
         place: if bowed { m.place } else { Place::Ord },
         harm: bowed && m.way == Way::Harm,
         still: m.vib < 0.25 && crowd(m.inst) > 2,
+        chair: m.chair % 3,
     }
 }
 /// Players that sit together.
@@ -147,27 +152,44 @@ fn drum(key: u8) -> (f32, f32, f32) {
     match key {
         27..=34 => (37.0, 3.0, 0.7),
         35 => (36.0, -2.0, 1.0),
-        43 => (41.0, 1.5, 1.0),
-        45 => (41.0, 3.5, 1.0),
-        47 => (48.0, -2.0, 1.0),
-        50 => (48.0, 2.5, 1.0),
-        52 => (57.0, 2.0, 0.9),
-        55 => (49.0, 5.0, 0.7),
+        41 => (41.0, 0.0, 1.3),
+        43 => (41.0, 1.5, 1.3),
+        45 => (41.0, 3.5, 1.3),
+        47 => (48.0, -2.0, 1.4),
+        48 => (48.0, 0.0, 1.4),
+        // Crashes are meant to be heard over everything.
+        49 => (49.0, 0.0, 1.8),
+        55 => (55.0, 0.0, 1.5),
+        57 => (57.0, 0.0, 1.4),
+        50 => (48.0, 2.5, 1.4),
+        52 => (57.0, 2.0, 1.3),
         59 => (51.0, -1.0, 1.0),
-        58 => (54.0, -4.0, 0.8),
-        65 => (60.0, 1.0, 1.0),
-        66 => (61.0, -3.0, 1.0),
-        69 | 82 => (70.0, 1.0, 0.8),
-        71..=74 => (70.0, 4.0, 0.6),
+        82 => (70.0, 1.0, 0.8),
         78 | 79 => (62.0, 5.0, 0.8),
         83..=87 => (81.0, 5.0, 0.6),
-        36..=42 | 44 | 46 | 48 | 49 | 51 | 53 | 54 | 56 | 57 | 60..=64 | 67 | 68 | 70 | 75..=77 | 80 | 81 => (k, 0.0, 1.0),
+        36..=40 | 42 | 44 | 46 | 51 | 53 | 54 | 56 | 58 | 60..=77 | 80 | 81 => (k, 0.0, 1.0),
         _ => (37.0, 0.0, 0.7),
     }
 }
 /// The recording nearest to a key and a strength. A note that comes again (`take`) gets another
 /// recording, or that of a neighbour, because nobody plays a note twice in exactly the same way.
-fn nearest(set: &str, key: f32, loud: f32, take: u8) -> Option<(usize, f32)> {
+fn nearest(set: &str, key: f32, loud: f32, take: u8, chair: u8) -> Option<(usize, f32)> {
+    let l = library().get(set)?;
+    if chair > 0 {
+        // The first player has the two best; the others share what is left close by.
+        let first = [first(set, key, loud, 0)?.0, first(set, key, loud, 1)?.0];
+        let cost = |i: &usize| (l[*i].key - key).abs() + 5.0 * (l[*i].loud - loud).abs();
+        let mut rest: Vec<usize> = (0..l.len()).filter(|i| !first.contains(i) && (l[*i].key - key).abs() < 4.6).collect();
+        rest.sort_by(|a, b| cost(a).total_cmp(&cost(b)));
+        rest.truncate(4);
+        if !rest.is_empty() {
+            let i = rest[((chair as usize - 1) * 2 + take as usize % 2) % rest.len()];
+            return Some((i, l[i].key));
+        }
+    }
+    first(set, key, loud, take.wrapping_add(chair % 2))
+}
+fn first(set: &str, key: f32, loud: f32, take: u8) -> Option<(usize, f32)> {
     let l = library().get(set)?;
     let mut near = l.iter().map(|e| (e.key - key).abs()).fold(f32::MAX, f32::min);
     let best = |near: f32| -> Vec<usize> {
@@ -176,7 +198,7 @@ fn nearest(set: &str, key: f32, loud: f32, take: u8) -> Option<(usize, f32)> {
         same.into_iter().filter(|i| (l[*i].loud - loud).abs() < d + 0.001).collect()
     };
     let mut takes = best(near);
-    if takes.len() == 1 && take % 2 == 1 && near + 0.3 < REACH && set != "kit" {
+    if takes.len() == 1 && take % 2 == 1 && near + 0.3 < REACH && set != "real.kit" {
         let other = l.iter().map(|e| (e.key - key).abs()).filter(|d| *d > near + 0.3).fold(f32::MAX, f32::min);
         if other <= REACH {
             near = other;
@@ -192,11 +214,18 @@ const REACH: f32 = 2.6;
 fn set(name: &str) -> Option<&'static str> {
     library().get_key_value(name).map(|k| k.0.as_str())
 }
-/// Wind and brass players that were recorded: the set, how many keys lower to look, how dull it
+/// Players that were recorded: the set, how many keys lower to look, how dull it
 /// is next to the recorded instrument.
 fn player(i: Inst) -> Option<(&'static str, f32, f32)> {
     use Inst::*;
     Some(match i {
+        Violin => ("violin", 0.0, 1.0),
+        // A violin a fourth lower: its body is bigger by as much.
+        Viola => ("violin", -5.0, 1.0),
+        Violins => ("violins", 0.0, 1.0),
+        Violas => ("violas", 0.0, 1.0),
+        Cellos => ("cellos", 0.0, 1.0),
+        Contrabass | Contrabasses => ("contrabass", 0.0, 1.0),
         Flute => ("flute", 0.0, 1.0),
         Piccolo => ("piccolo", 0.0, 1.0),
         Oboe => ("oboe", 0.0, 1.0),
@@ -228,6 +257,10 @@ fn blown(h: &Hit) -> Option<Plan> {
     let m = &h.manner;
     let (name, down, mut dark) = player(m.inst)?;
     let key = h.key as f32 - down;
+    let bowed = m.inst.family() == Family::Bowed;
+    if bowed && (m.mute != Mute::No || m.place != Place::Ord || m.vib < 0.25 || !matches!(m.way, Way::Ord | Way::Stroke | Way::Short)) {
+        return None;
+    }
     let mut base = format!("real.{name}");
     if m.mute != Mute::No && m.inst.family() == Family::Brass {
         base = match (m.inst, m.mute) {
@@ -243,12 +276,12 @@ fn blown(h: &Hit) -> Option<Plan> {
     }
     let find = |s: String, far: f32| -> Option<(Id, f32)> {
         let s = set(&s)?;
-        let (i, k) = nearest(s, key, top(h), m.take)?;
+        let (i, k) = nearest(s, key, top(h), m.take, m.chair)?;
         ((key - k).abs() < far).then_some((Id::Once(s, i), h.key as f32 - k))
     };
-    if m.way != Way::Flutter && (m.way == Way::Short || !m.legato && h.dur < 0.2) {
+    if !bowed && m.way != Way::Flutter && (m.way == Way::Short || !m.legato && h.dur < 0.2) {
         if let Some((id, up)) = find(format!("{base}.short"), 4.5) {
-            return Some(Plan::Once { id, up, gain: 1.0 });
+            return Some(Plan::Once { id, up, gain: 1.0, tint: 0.0, damp: 0.0 });
         }
     }
     if m.vib > 0.5 && h.dur > 0.45 {
@@ -256,31 +289,38 @@ fn blown(h: &Hit) -> Option<Plan> {
             return Some(Plan::Blown { id, up, dark, alive: true });
         }
     }
-    find(base, 12.0).map(|(id, up)| Plan::Blown { id, up, dark, alive: false })
+    find(base, if bowed { 4.5 } else { 12.0 }).map(|(id, up)| Plan::Blown { id, up, dark, alive: bowed })
 }
 /// The recorded guitar for a way of touching the string.
 fn guitar(h: &Hit) -> Option<Plan> {
     use crate::strings::Tone;
-    let name = match h.manner.inst {
-        Inst::NylonGuitar => "real.guitar.nylon",
-        Inst::SteelGuitar => "real.guitar.steel",
-        Inst::ElectricGuitar => "real.guitar.electric",
-        Inst::ElectricBass => "real.bass",
+    // The small ones are a guitar that is played faster than it was recorded.
+    let (name, down) = match h.manner.inst {
+        Inst::NylonGuitar => ("real.guitar.nylon", 0.0),
+        Inst::Ukulele => ("real.guitar.nylon", 5.0),
+        Inst::SteelGuitar => ("real.guitar.steel", 0.0),
+        Inst::Mandolin => ("real.guitar.steel", 7.0),
+        Inst::ElectricGuitar => ("real.guitar.electric", 0.0),
+        Inst::ElectricBass => ("real.bass", 0.0),
         _ => return None,
     };
-    let s = match h.tone {
-        Tone::Plain | Tone::Bright | Tone::Dark => set(name)?,
-        Tone::Mute => set(&format!("{name}.mute")).or_else(|| set(name))?,
+    // The hand on the bridge takes the top away and lets nothing ring.
+    let (tint, damp, gain) = match h.tone {
+        Tone::Plain => (0.0, 0.0, 1.0),
+        Tone::Bright => (1.0, 4.0, 0.9),
+        Tone::Dark => (-0.6, 0.0, 1.1),
+        Tone::Mute => (-1.0, 38.0 + (h.key as f32 - 40.0).max(0.0) * 0.8, 1.3),
         _ => return None,
     };
-    let (i, k) = nearest(s, h.key as f32, h.vel, h.manner.take)?;
-    Some(Plan::Once { id: Id::Once(s, i), up: h.key as f32 - k, gain: 1.0 })
+    let s = set(name)?;
+    let (i, k) = nearest(s, h.key as f32 - down, h.vel, h.manner.take, h.manner.chair)?;
+    Some(Plan::Once { id: Id::Once(s, i), up: h.key as f32 - k, gain, tint, damp })
 }
 
 pub fn plan(h: &Hit) -> Plan {
     let m = &h.manner;
     let key = h.key as f32;
-    let once = |set, key: f32, gain| nearest(set, key, h.vel, m.take).map(|n| Plan::Once { id: Id::Once(set, n.0), up: key - n.1, gain });
+    let once = |set, key: f32, gain| nearest(set, key, h.vel, m.take, m.chair).map(|n| Plan::Once { id: Id::Once(set, n.0), up: key - n.1, gain, tint: 0.0, damp: 0.0 });
     if let Some(p) = short(m.inst, m.way).and_then(|s| once(s, key, 1.0)).or_else(|| blown(h)) {
         return p;
     }
@@ -288,8 +328,8 @@ pub fn plan(h: &Hit) -> Plan {
         Family::Fretted => return guitar(h).unwrap_or(Plan::String),
         Family::Drums => {
             let (k, up, gain) = drum(h.key);
-            if let Some((i, _)) = nearest("kit", k, h.vel, m.take) {
-                return Plan::Once { id: Id::Once("kit", i), up, gain };
+            if let Some((i, _)) = nearest("real.kit", k, h.vel, m.take, 0) {
+                return Plan::Once { id: Id::Once("real.kit", i), up, gain, tint: 0.0, damp: 0.0 };
             }
         }
         Family::Struck => {
@@ -311,7 +351,7 @@ pub fn plan(h: &Hit) -> Plan {
             }
             let k = (h.key as i32 + STEP / 2).div_euclid(STEP) * STEP;
             let layer = (h.vel * 2.99) as u8;
-            return Plan::Once { id: Id::Struck(m.inst, k, layer), up: key - k as f32, gain: 1.0 };
+            return Plan::Once { id: Id::Struck(m.inst, k, layer), up: key - k as f32, gain: 1.0, tint: 0.0, damp: 0.0 };
         }
         _ => {}
     }
@@ -607,9 +647,8 @@ fn render(l: Look, t: &Tone, key: f32, loud: f32) -> Buf {
     let f = (hz(key) * round as f32 / RATE).round().max(1.0) * RATE / round as f32;
     let most = ((RATE * 0.46 / f) as usize).clamp(1, TABLE / 2 - 1);
     // The same phases at every strength, scattered so that the peaks stay low.
-    let mut r = Rng(0x9E37_79B9 ^ (key as u32).wrapping_mul(7919) ^ ((l.inst as u32) << 9));
-    let phases: Vec<f32> = (0..TABLE / 2).map(|_| r.next() * TAU).collect();
-    let wave = |f: &Frame| -> Vec<f32> {
+    let mut r = Rng(0x9E37_79B9 ^ (key as u32).wrapping_mul(7919) ^ ((l.inst as u32) << 9) ^ (l.chair as u32).wrapping_mul(0x5BD1_E995));
+    let wave = |f: &Frame, phases: &[f32]| -> Vec<f32> {
         let (mut re, mut im) = (vec![0.0f32; TABLE], vec![0.0f32; TABLE]);
         for (k, v) in f.harm.iter().enumerate().take(most) {
             let a = amp(*v);
@@ -621,7 +660,6 @@ fn render(l: Look, t: &Tone, key: f32, loud: f32) -> Buf {
     };
     let frames: Vec<&Frame> = t.onset.iter().chain(&t.hold).collect();
     let (on, all) = (t.onset.len(), frames.len());
-    let waves: Vec<Vec<f32>> = frames.iter().map(|f| wave(f)).collect();
     // Which two frames sound at a moment.
     let hold = t.hold.len();
     let at = |i: usize| -> (usize, usize, f32) {
@@ -643,17 +681,25 @@ fn render(l: Look, t: &Tone, key: f32, loud: f32) -> Buf {
         (on + k, on + (k + 1).min(hold - 1), q - k as f32)
     };
     let total = start + round;
-    // One player, and the breath or the hair apart from the tone.
-    let mut x = vec![0.0f32; total];
+    // One player, and the breath or the hair apart from the tone. Every player has phases of his
+    // own: copies of one wave that drift against each other would sweep like a flanger.
     let step = f as f64 / RATE as f64;
-    for (i, x) in x.iter_mut().enumerate() {
-        let (a, b, r) = at(i);
-        let q = (i as f64 * step).fract() as f32 * TABLE as f32;
-        let (k, p) = (q as usize, q.fract());
-        let v = |w: &Vec<f32>| w[k] + (w[k + 1] - w[k]) * p;
-        *x = v(&waves[a]) * (1.0 - r) + v(&waves[b]) * r;
-    }
-    let (mut o, turn) = if players == 1 { (x, start) } else { together(&x, start, round, players, l, f, &mut r) };
+    let mut one = || -> Vec<f32> {
+        let phases: Vec<f32> = (0..TABLE / 2).map(|_| r.next() * TAU).collect();
+        let waves: Vec<Vec<f32>> = frames.iter().map(|f| wave(f, &phases)).collect();
+        (0..total).map(|i| {
+            let (a, b, r) = at(i);
+            let q = (i as f64 * step).fract() as f32 * TABLE as f32;
+            let (k, p) = (q as usize, q.fract());
+            let v = |w: &Vec<f32>| w[k] + (w[k + 1] - w[k]) * p;
+            v(&waves[a]) * (1.0 - r) + v(&waves[b]) * r
+        }).collect()
+    };
+    let xs: Vec<Vec<f32>> = (0..players).map(|_| one()).collect();
+    let shift = r.next();
+    let (mut o, turn) = if players == 1 { (xs.into_iter().next().unwrap(), start) } else { together(&xs, start, round, l, f, &mut r) };
+    // The hiss of one player must not be that of another either.
+    let shift = (shift * NOISE as f32) as usize;
     // Loudness of the tone when it has settled.
     let w: f32 = {
         let h = t.hold.iter().map(|f| f.harm.iter().enumerate().map(|(k, v)| amp(*v).powi(2) * 0.5 * heard(hz(key) * (k + 1) as f32)).sum::<f32>()).sum::<f32>() / hold as f32;
@@ -673,11 +719,11 @@ fn render(l: Look, t: &Tone, key: f32, loud: f32) -> Buf {
         }
         for (i, o) in o.iter_mut().enumerate() {
             let (a, b, r) = (blocks[i / 64][n], blocks[i / 64 + 1][n], (i % 64) as f32 / 64.0);
-            let mut v = band[(i + 977 * n) % NOISE];
+            let mut v = band[(i + 977 * n + shift) % NOISE];
             // The end of the round melts into what came before it.
             if i + lap >= len {
                 let q = (i + lap - len) as f32 / lap as f32 * std::f32::consts::FRAC_PI_2;
-                v = v * q.cos() + band[(i + 977 * n - (len - turn)) % NOISE] * q.sin();
+                v = v * q.cos() + band[(i + 977 * n + shift + NOISE * 8 - (len - turn)) % NOISE] * q.sin();
             }
             *o += v * (a + (b - a) * r);
         }
@@ -691,14 +737,14 @@ fn render(l: Look, t: &Tone, key: f32, loud: f32) -> Buf {
     let quick = (0..turn).step_by(win).find(|a| e(*a) > settled * 0.42).unwrap_or(0);
     Buf { y: vec![], x: o.iter().map(|v| (v * full * 32767.0) as i16).collect(), key: 69.0 + 12.0 * (f / 440.0).log2(), rate: RATE, turn, fall: 0.0, gain: 0.1 / w / full, quick, loud }
 }
-/// Several players from one: each comes in a little apart, wavers in its own way and has its own vibrato.
-fn together(x: &[f32], start: usize, round: usize, players: usize, l: Look, f: f32, r: &mut Rng) -> (Vec<f32>, usize) {
+/// Several players: each comes in a little apart, wavers in its own way and has its own vibrato.
+fn together(xs: &[Vec<f32>], start: usize, round: usize, l: Look, f: f32, r: &mut Rng) -> (Vec<f32>, usize) {
     let late = (0.03 * RATE) as usize;
     let turn = start + late;
     let mut o = vec![0.0f32; turn + round];
     let reeds = matches!(l.inst, Inst::Accordion | Inst::Synth);
     let secs = round as f32 / RATE;
-    for p in 0..players {
+    for (p, x) in xs.iter().enumerate() {
         let lag = if reeds { 0.0 } else { r.next() * late as f32 * 0.8 };
         // Shifts in time: slow wandering, and vibrato at a rate that fits into the round.
         let cents = |c: f32, k: f32| c / 1731.0 * secs * RATE / (TAU * k);
@@ -743,12 +789,12 @@ pub mod tests {
     fn the_sound_file_has_everything() {
         let l = library();
 
-        for set in ["violins.short", "violins.pizz", "real.piano", "real.horn", "real.flute.short", "real.oboe.vib", "kit", "timpani", "bells", "trumpet.harmon", "horn.stopped"] {
+        for set in ["violins.short", "violins.pizz", "real.piano", "real.horn", "real.flute.short", "real.oboe.vib", "real.violins", "real.guitar.steel", "real.guitar.nylon", "real.guitar.electric", "real.bass", "real.kit", "timpani", "bells", "trumpet.harmon", "horn.stopped"] {
             assert!(l.get(set).is_some_and(|l| l.len() >= 3), "{set}");
         }
         for k in 27..88 {
             let (key, _, _) = drum(k);
-            assert!(l["kit"].iter().any(|e| e.key == key), "drum {k} → {key}");
+            assert!(l["real.kit"].iter().any(|e| e.key == key), "drum {k} → {key}");
         }
     }
 }

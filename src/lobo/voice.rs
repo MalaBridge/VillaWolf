@@ -1,5 +1,6 @@
 //! One note while it sounds.
 
+use super::breath::Breath;
 use super::book::{plan, Book, Buf, Plan, Sound, LAYERS};
 use super::read::{Family, Inst, Manner, Way};
 use super::string::Plucked;
@@ -11,7 +12,7 @@ enum Kind {
     Nothing,
     /// Keeps sounding; the place is the same in all three layers.
     Held { s: Arc<OnceLock<Sound>>, at: f64, deep: f32, speed: f32 },
-    Once { s: Arc<OnceLock<Sound>>, at: f64, up: f32, fell: f32, lp: [f32; 2], cut: f32 },
+    Once { s: Arc<OnceLock<Sound>>, at: f64, up: f32, fell: f32, lp: [f32; 2], cut: f32, tint: f32, damp: f32, low: f32 },
     /// A recorded player; `alive` when the vibrato is the player's own.
     Blown { s: Arc<OnceLock<Sound>>, at: f64, up: f32, lp: [f32; 2], dark: f32, deep: f32, speed: f32, alive: bool },
     String(Box<Plucked>),
@@ -53,6 +54,9 @@ pub struct Voice {
     seed: u32,
     /// Samples to wait: no two players, and no two fingers, begin at the very same moment.
     wait: u32,
+    /// Audible breath, how much of it in the scale of the sound, and what is left of the tone.
+    breath: Option<(Breath, f32)>,
+    tone: f32,
 }
 fn line_at(c: &[(f32, f32)], t: f32) -> f32 {
     let i = c.partition_point(|p| p.0 <= t);
@@ -168,14 +172,17 @@ impl Voice {
                 Family::Drums => (luck[1] * 0.004 * rate) as u32,
                 _ => 0,
             },
+            breath: None,
+            tone: 1.0,
         };
+        let mut scale = 1.0;
         match plan(h) {
             Plan::String => {
                 v.kind = Kind::String(Box::new(Plucked::new(m.inst, h.key, h.vel, h.tone, seed, rate)));
                 v.gain *= 10f32.powf((h.vel - 1.0) * 1.3);
                 (v.attack, v.vel, v.accent) = (1.0, 1.0, 0.0);
             }
-            Plan::Once { id, up, gain } => {
+            Plan::Once { id, up, gain, tint, damp } => {
                 let s = book.get(&id)?;
                 let Some(Sound::Once(b)) = s.get() else { return None };
                 // Softer than it was recorded is duller too.
@@ -205,13 +212,17 @@ impl Voice {
                 if at > 0.0 {
                     v.attack = 1.0 / (rate * 0.006);
                 }
-                v.kind = Kind::Once { s: s.clone(), at, up, fell: 1.0, lp: [0.0; 2], cut };
+                v.kind = Kind::Once { s: s.clone(), at, up, fell: 1.0, lp: [0.0; 2], cut, tint, damp, low: 0.0 };
+                scale = b.gain;
             }
             Plan::Blown { id, up, dark, alive } => {
                 let s = book.get(&id)?;
                 let Some(Sound::Once(b)) = s.get() else { return None };
                 let (quick, r) = (b.quick as f64, b.rate as f64);
-                let at = if legato {
+                let at = if m.way == Way::Stroke && family == Family::Bowed {
+                    // Every stroke of a tremolo is another one.
+                    quick + luck[2] as f64 * 0.8 * r
+                } else if legato {
                     // Somewhere in the held part, never twice the same.
                     (quick + (0.12 + 0.25 * luck[2] as f64) * r).min(b.turn as f64)
                 } else if m.way == Way::Stroke {
@@ -221,16 +232,17 @@ impl Voice {
                 } else {
                     quick - 0.055 * r
                 };
-                v.attack = 1.0 / (rate * if legato { 0.035 } else { 0.008 });
+                v.attack = 1.0 / (rate * if legato && family == Family::Bowed { 0.05 } else if legato { 0.035 } else { 0.008 });
                 if m.way == Way::Stroke {
                     (v.attack, v.release) = (1.0 / (rate * 0.012), (-4.6 / (0.07 * rate)).exp());
                 }
                 // Keys and valves change the note at once; only a slide has to travel.
-                if m.inst != Inst::Trombone {
+                if m.inst != Inst::Trombone && family != Family::Bowed {
                     v.glide = 0.0;
                 }
                 let (deep, speed) = vibrato(m.inst);
                 v.gain *= b.gain;
+                scale = b.gain;
                 v.kind = Kind::Blown { s: s.clone(), at: at.max(0.0), up, lp: [0.0; 2], dark, deep: if alive { 0.0 } else { deep * m.vib * (0.85 + 0.3 * luck[1]) }, speed: speed * (0.95 + 0.1 * luck[2]), alive };
             }
             Plan::Held(id) => {
@@ -255,6 +267,13 @@ impl Voice {
                 v.kind = Kind::Held { s: s.clone(), at, deep: deep * m.vib * (0.85 + 0.3 * luck[1]), speed: speed * (0.95 + 0.1 * luck[2]) };
             }
         }
+        if m.air > 0.0 && matches!(family, Family::Wind | Family::Brass | Family::Voice) {
+            let odd = matches!(m.inst, Inst::Clarinet | Inst::BassClarinet);
+            let f = 440.0 * 2f32.powf((h.key as f32 - 69.0) / 12.0);
+            v.breath = Some((Breath::new(f, odd, rate, seed ^ 0x6D2B_79F5), 0.1 * m.air.powf(1.3) / scale));
+            v.tone = 1.0 - 0.95 * m.air.powf(1.5);
+            v.attack = v.attack.min(1.0 / (rate * 0.05));
+        }
         Some(v)
     }
     /// The left hand goes on with a string that sounds already.
@@ -267,6 +286,9 @@ impl Voice {
         (self.t, self.end, self.fade) = (0, (h.dur as f32 * rate) as u32, h.fade);
         if let Kind::String(s) = &mut self.kind {
             s.carry(h.join, h.vel);
+        } else if h.join == crate::strings::Join::Hammer {
+            // The finger falling on the fret gives it a little new life.
+            (self.tick, self.gain) = (0.05, self.gain * 1.1);
         }
     }
     pub fn sounds_on(&self) -> bool {
@@ -356,12 +378,13 @@ impl Voice {
                 *at = run.at();
                 self.step = to;
             }
-            Kind::Once { s, at, up, fell, lp, cut } => {
+            Kind::Once { s, at, up, fell, lp, cut, tint, damp, low } => {
                 let Some(Sound::Once(b)) = s.get() else { return false };
                 let step = (b.rate / rate * 2f32.powf((*up + bend) / 12.0)) as f64;
                 let round = b.turn < b.x.len();
                 let falls = *fell < 1.0 || round && *at > b.turn as f64;
-                let fall = if falls { 10f32.powf(b.fall * step as f32 / b.rate / 20.0) } else { 1.0 };
+                let fall = if falls { 10f32.powf(b.fall * step as f32 / b.rate / 20.0) } else { 1.0 } * if *damp > 0.0 { 10f32.powf(-*damp / rate / 20.0) } else { 1.0 };
+                let edge = 1.0 - (-TAU * 900.0 / rate).exp();
                 let mut run = Run::new(*at, step, step, b, n);
                 is_wide = !b.y.is_empty();
                 for (o, y) in block.iter_mut().zip(&mut wide) {
@@ -372,6 +395,11 @@ impl Voice {
                     }
                     lp[0] += (pick(b, &b.x, k, w) * (*fell / 32768.0) - lp[0]) * *cut + 1e-18;
                     *o = lp[0];
+                    if *tint != 0.0 {
+                        // More or less of what lies above the ground of the tone.
+                        *low += (*o - *low) * edge;
+                        *o = *low * (1.0 - 0.45 * tint.max(0.0)) + (*o - *low) * if *tint > 0.0 { 1.0 + 0.6 * *tint } else { 1.0 + 0.8 * *tint };
+                    }
                     if is_wide {
                         lp[1] += (pick(b, &b.y, k, w) * (*fell / 32768.0) - lp[1]) * *cut + 1e-18;
                         *y = lp[1];
@@ -397,7 +425,7 @@ impl Voice {
                     self.step = to;
                 }
                 // Softer than recorded is duller, louder is brighter.
-                let d = level * swell.max(0.3) - b.loud;
+                let d = level * swell.max(0.3) - b.loud - self.manner.air * 0.25;
                 let (cut, more) = if d < 0.0 { (15000.0 * 2f32.powf(d * 4.5) * *dark, 0.0) } else if *dark < 1.0 { (15000.0 * *dark, 0.0) } else { (2000.0, (d * 1.5).min(0.8)) };
                 let cut = 1.0 - (-TAU * cut / rate).exp();
                 let mut run = Run::new(*at, self.step, to, b, n);
@@ -427,6 +455,10 @@ impl Voice {
                 *o += self.tick_lp * self.tick;
                 self.tick *= d;
             }
+        }
+        if let Some((b, much)) = &mut self.breath {
+            block.iter_mut().for_each(|o| *o *= self.tone);
+            b.run(block, *much, rate);
         }
         // ---- together
         let loud = if matches!(self.kind, Kind::Held { .. } | Kind::Blown { .. }) { 10f32.powf((level - 1.0) * 1.7) * (level / 0.08).min(1.0) } else { 1.0 };

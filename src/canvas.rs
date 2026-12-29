@@ -6,6 +6,7 @@ use crate::app::*;
 use crate::commands::Ask;
 use crate::draw::*;
 use crate::engrave::*;
+use crate::lobo::read::{Family, Inst};
 use crate::look::{self, narrow, Theme};
 use crate::model::*;
 use crate::place::{self, Grip};
@@ -907,7 +908,12 @@ impl Canvas {
             Words::Rehearsal => ("Rehearsal mark", &[]),
             Words::Tempo => ("Tempo, such as Allegro q = 132", &["Largo", "Adagio", "Andante", "Moderato", "Allegro", "Presto"]),
             Words::Dynamic => ("Dynamic", &["pp", "p", "mp", "mf", "f", "ff", "sfz"]),
-            Words::Text(TextStyle::Technique) => ("Technique", &["pizz.", "arco", "con sord.", "senza sord.", "solo", "tutti"]),
+            Words::Text(TextStyle::Technique) => ("Technique", match app.score.as_ref().and_then(|s| s.player(s.staves.get(ty.staff)?.player)).map(|p| Inst::of(&p.instr).family()) {
+                Some(Family::Wind) => &["breathy", "air only", "flutter", "non vib.", "ord."],
+                Some(Family::Brass) => &["con sord.", "open", "breathy", "air only", "flutter", "ord."],
+                Some(Family::Voice) => &["breathy", "air only", "non vib.", "solo", "tutti", "ord."],
+                _ => &["pizz.", "arco", "con sord.", "senza sord.", "solo", "tutti"],
+            }),
             Words::Text(TextStyle::Expression) => ("Expression", &["dolce", "cantabile", "espressivo", "leggiero", "marcato"]),
             Words::Text(TextStyle::Capsule) => ("Style or cue", &["SWING", "LATIN", "FUNK", "TIME", "FILL", "SOLO"]),
             Words::Text(_) => ("Text", &[]),

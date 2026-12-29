@@ -36,10 +36,12 @@ printed page use the same list, so they agree.
 - **A drag is worked out from its beginning.** Each moment starts again from the score as it was when the button went
   down, so a drag is one step to undo and never adds up rounding.
 - **Every command is in one list** (`commands.rs`). Ribbon, search, shortcuts and tests all read it.
-- **Lobo Sounds plays recordings where the player is heard**, and rebuilt tones elsewhere. Winds, brass and piano (sets
-  that begin with `real.`) are recordings of whole notes: the real attack, the player's own vibrato, short notes played
+- **Lobo Sounds plays recordings where the player is heard**, and rebuilt tones elsewhere. Winds, brass, piano, bowed strings, guitars,
+  bass and drums (sets that begin with `real.`) are recordings of whole notes: the real attack, the player's own vibrato, short notes played
   short, and an end that goes round. Loudness inside a note changes their level and brightness, never the recording.
-  Bowed strings are stored as the strength of their harmonics over time, which lets them slide and join. Only what a
+  Other bowing (muted, near the bridge, without vibrato) is rebuilt from the strength of the harmonics over time. No two
+  players ever sound from the same recording or the same wave at once (`Manner::chair`): copies that drift against each
+  other sweep like a flanger. Only what a
   score needs is prepared, on a thread of its own, in the order in which it is played.
 - **MIDI sounds stay as they were.** `perform` gives them and the MIDI file separate notes for slides and swells;
   `perform_as(…, true)` keeps those inside the note for Lobo Sounds.
