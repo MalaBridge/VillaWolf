@@ -37,9 +37,17 @@ pub struct Shot<'a> {
     pub turn: u32,
     /// How fast the round part dies away, in dB a second.
     pub fall: f32,
-    /// Loudest sample of the original, to keep soft and loud apart.
-    pub peak: f32,
+    /// How loud it seems as it is stored, see `heard`.
+    pub level: f32,
     pub data: Cow<'a, [u8]>,
+    /// Half the difference between left and right; empty for one microphone.
+    pub side: Cow<'a, [u8]>,
+}
+/// How loud a frequency seems next to 1 kHz, halfway to the A curve: a tuba isn't as soft as that says.
+pub fn heard(f: f32) -> f32 {
+    let q = (f * f) as f64;
+    let a = 12194f64.powi(2) * q * q / ((q + 20.6f64.powi(2)) * ((q + 107.7f64.powi(2)) * (q + 737.9f64.powi(2))).sqrt() * (q + 12194f64.powi(2)));
+    ((a * 1.2589) as f32).max(1e-4)
 }
 #[derive(Clone, Debug)]
 pub enum Body<'a> {
@@ -84,7 +92,7 @@ impl Out {
     }
 }
 pub fn write(list: &[Entry]) -> Vec<u8> {
-    let mut o = Out(b"LOBO1\0".to_vec());
+    let mut o = Out(b"LOBO2\0".to_vec());
     o.u32(list.len() as u32);
     for e in list {
         o.u8(e.set.len() as u8);
@@ -99,12 +107,13 @@ pub fn write(list: &[Entry]) -> Vec<u8> {
             }
             Body::Shot(s) => {
                 o.u8(1);
-                for v in [s.rate, s.len, s.turn, s.data.len() as u32] {
+                for v in [s.rate, s.len, s.turn, s.data.len() as u32, s.side.len() as u32] {
                     o.u32(v);
                 }
                 o.f32(s.fall);
-                o.f32(s.peak);
+                o.f32(s.level);
                 o.0.extend(s.data.iter());
+                o.0.extend(s.side.iter());
             }
         }
     }
@@ -146,7 +155,7 @@ impl<'a> In<'a> {
 }
 pub fn read(b: &[u8]) -> Option<Vec<Entry<'_>>> {
     let mut i = In(b);
-    if i.take(6)? != b"LOBO1\0" {
+    if i.take(6)? != b"LOBO2\0" {
         return None;
     }
     (0..i.u32()?)
@@ -157,8 +166,8 @@ pub fn read(b: &[u8]) -> Option<Vec<Entry<'_>>> {
             let body = if i.u8()? == 0 {
                 Body::Tone(Tone { onset: i.frames()?, hold: i.frames()? })
             } else {
-                let [rate, len, turn, size] = [i.u32()?, i.u32()?, i.u32()?, i.u32()?];
-                Body::Shot(Shot { rate, len, turn, fall: i.f32()?, peak: i.f32()?, data: i.take(size as usize)?.into() })
+                let [rate, len, turn, size, side] = [i.u32()?, i.u32()?, i.u32()?, i.u32()?, i.u32()?];
+                Body::Shot(Shot { rate, len, turn, fall: i.f32()?, level: i.f32()?, data: i.take(size as usize)?.into(), side: i.take(side as usize)?.into() })
             };
             Some(Entry { set, key, loud, body })
         })
@@ -295,7 +304,7 @@ mod tests {
         let f = Frame { harm: vec![0.0, -20.0, -47.0], noise: [-60.0; BANDS.len()] };
         let list = vec![
             Entry { set: "flute".into(), key: 60.1, loud: 0.5, body: Body::Tone(Tone { onset: vec![f.clone()], hold: vec![f.clone(), f] }) },
-            Entry { set: "harp".into(), key: 40.0, loud: 1.0, body: Body::Shot(Shot { rate: 32000, len: 20000, turn: 20000, fall: 0.0, peak: 0.4, data: d.clone().into() }) },
+            Entry { set: "harp".into(), key: 40.0, loud: 1.0, body: Body::Shot(Shot { rate: 32000, len: 20000, turn: 20000, fall: 0.0, level: 0.4, data: d.clone().into(), side: d[..500].to_vec().into() }) },
         ];
         let file = write(&list);
         let back = read(&file).unwrap();
@@ -303,7 +312,7 @@ mod tests {
         let Body::Tone(t) = &back[0].body else { panic!() };
         assert!((t.hold[1].harm[2] + 47.0).abs() < 0.3 && t.onset.len() == 1);
         let Body::Shot(s) = &back[1].body else { panic!() };
-        assert_eq!((s.data == d, s.len), (true, 20000));
+        assert_eq!((s.data == d, *s.side == d[..500], s.len), (true, true, 20000));
         assert!(read(&write(&list)[..100]).is_none(), "a broken file isn't read");
     }
 }

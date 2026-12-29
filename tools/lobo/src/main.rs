@@ -164,91 +164,194 @@ fn tone(t: &Take, r: &Recipe) -> Tone {
     Tone { onset: fit(onset, keep), hold: fit(hold, keep) }
 }
 
-fn shot(t: &Take, r: &Recipe, secs: f32, rate: f32) -> Shot<'static> {
-    let w = &t.wav;
-    // Two microphones of one instrument are added only where they agree.
+/// Left and right as what they share and, where wanted, half of what they don't.
+fn sides(w: &Wav, wide: bool) -> Vec<Vec<f32>> {
     let e = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(x, y)| (x * y) as f64).sum::<f64>();
-    let x: Vec<f32> = match w.ch.len() {
-        1 => w.ch[0].clone(),
-        _ => {
-            let (a, b) = (&w.ch[0], &w.ch[1]);
-            let (aa, bb, ab) = (e(a, a), e(b, b), e(a, b));
-            if ab > 0.6 * (aa * bb).sqrt() {
-                a.iter().zip(b).map(|(x, y)| (x + y) * 0.5).collect()
-            } else if aa > bb { a.clone() } else { b.clone() }
-        }
-    };
-    let mono = Wav { rate: w.rate, ch: vec![x] };
+    if w.ch.len() < 2 {
+        return vec![w.ch[0].clone()];
+    }
+    let (a, b) = (&w.ch[0], &w.ch[1]);
+    let mix = |s: f32| a.iter().zip(b).map(|(x, y)| (x + y * s) * 0.5).collect::<Vec<f32>>();
+    if wide {
+        return vec![mix(1.0), mix(-1.0)];
+    }
+    // Two microphones of one instrument are added only where they agree.
+    let (aa, bb) = (e(a, a), e(b, b));
+    vec![if e(a, b) > 0.6 * (aa * bb).sqrt() { mix(1.0) } else if aa > bb { a.clone() } else { b.clone() }]
+}
+/// How loud a stretch seems.
+fn seems(x: &[f32], rate: f32, from: usize, to: usize) -> f32 {
+    let len = ((0.15 * rate) as usize).min(to.saturating_sub(from)).max(256);
+    let mut l: Vec<f64> = (from..=to.saturating_sub(len).max(from)).step_by(len).map(|a| {
+        let (p, df, _) = power(&[x[a..(a + len).min(x.len())].to_vec()], rate, len / 2, len);
+        p.iter().enumerate().map(|(i, p)| p * 0.5 * heard((i as f64 * df) as f32) as f64).sum()
+    }).collect();
+    l.sort_by(f64::total_cmp);
+    (l[l.len() / 2] as f32).sqrt()
+}
+fn agree(u: &[f32], v: &[f32]) -> f64 {
+    let e = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f32>() as f64;
+    e(u, v) / (e(u, u) * e(v, v)).sqrt().max(1e-12)
+}
+/// The same from every fifth sample, for a first look.
+fn rough(u: &[f32], v: &[f32]) -> f64 {
+    let (mut ab, mut aa, mut bb) = (0.0f32, 0.0f32, 0.0f32);
+    for i in (0..u.len()).step_by(5) {
+        ab += u[i] * v[i];
+        aa += u[i] * u[i];
+        bb += v[i] * v[i];
+    }
+    (ab / (aa * bb).sqrt().max(1e-12)) as f64
+}
+fn shot(t: &Take, r: &Recipe, secs: f32, rate: f32, held: bool) -> Shot<'static> {
+    let parts = sides(&t.wav, r.wide);
+    let mono = Wav { rate: t.wav.rate, ch: vec![parts[0].clone()] };
     let (from, _) = begin(&mono, 40.0);
     let from = from.saturating_sub((mono.rate * 0.003) as usize);
-    let mut x = resample(&mono.ch[0][from..(from + (mono.rate * (secs + 0.1)) as usize).min(mono.ch[0].len())], mono.rate, rate);
-    // Rumble below the lowest tone.
-    let c = 1.0 - (-std::f32::consts::TAU * 18.0 / rate).exp();
-    let mut lp = 0.0;
-    x.iter_mut().for_each(|v| { lp += (*v - lp) * c; *v -= lp });
-    x.truncate((secs * rate) as usize);
-    let ramp = (0.003 * rate) as usize;
-    for i in 0..ramp.min(x.len()) {
-        x[i] *= i as f32 / ramp as f32;
-    }
+    let mut xs: Vec<Vec<f32>> = parts.iter().map(|c| {
+        let mut x = resample(&c[from..(from + (mono.rate * (secs + 0.1)) as usize).min(c.len())], mono.rate, rate);
+        // Rumble below the lowest tone.
+        let c = 1.0 - (-std::f32::consts::TAU * 18.0 / rate).exp();
+        let mut lp = 0.0;
+        x.iter_mut().for_each(|v| { lp += (*v - lp) * c; *v -= lp });
+        x.truncate((secs * rate) as usize);
+        let ramp = (0.003 * rate) as usize;
+        for i in 0..ramp.min(x.len()) {
+            x[i] *= i as f32 / ramp as f32;
+        }
+        x
+    }).collect();
     let win = (0.1 * rate) as usize;
     let rms = |x: &[f32], a: usize| (x[a..(a + win).min(x.len())].iter().map(|v| v * v).sum::<f32>() / win as f32).sqrt().max(1e-7);
-    let peak = x.iter().fold(0.0f32, |a, v| a.max(v.abs()));
-    // Cut where it has died away.
-    let mut z = x.len();
-    while z > win * 2 && rms(&x, z - win) < peak * 10f32.powf(-62.0 / 20.0) {
-        z -= win / 2;
-    }
-    x.truncate(z);
-    let (mut turn, mut fall) = (x.len(), 0.0);
-    let n = x.len();
-    let last = rms(&x, n - win) / peak;
-    if r.turns && n > (rate * 1.2) as usize && last > 10f32.powf(-50.0 / 20.0) {
-        // The end goes round: a stretch made equally loud throughout, melted into what came before it.
-        let f = hz(t.key);
-        let look = (0.6 * rate) as usize;
-        let a = n - look - win;
-        fall = (20.0 * (rms(&x, n - win) / rms(&x, a)).log10() / ((n - win - a) as f32 / rate)).clamp(-40.0, -1.0);
-        let xf = (0.2 * rate) as usize;
-        let mut best = (-2.0f64, 0usize);
-        let periods = (0.35 * f) as usize;
-        for p in periods..periods + ((0.12 * f) as usize).max(3) {
-            let len = (p as f32 * rate / f).round() as usize;
-            for len in len.saturating_sub(2)..=len + 2 {
-                if len + xf + 10 > n {
-                    continue;
-                }
-                let (u, v) = (&x[n - xf..], &x[n - xf - len..n - len]);
-                let c = e(u, v) / (e(u, u) * e(v, v)).sqrt().max(1e-12);
+    let peak = xs[0].iter().fold(0.0f32, |a, v| a.max(v.abs()));
+    let mut z = xs[0].len();
+    let mut melt = None;
+    if held && z > (rate * 0.9) as usize {
+        // Up to where the player stops.
+        let l: Vec<f32> = (0..z / win).map(|i| rms(&xs[0], i * win)).collect();
+        let mut s = l.clone();
+        s.sort_by(f32::total_cmp);
+        let mid = s[s.len() / 2];
+        let stop = l.iter().rposition(|v| *v > mid * 0.6).unwrap() * win;
+        z = stop.saturating_sub(win / 2).max((0.8 * rate) as usize).min(z);
+        // Slow swells belong to the piece and not to the sound; everything quicker is the player.
+        let l = &l[..(z / win).max(1)];
+        let slow: Vec<f32> = (0..l.len()).map(|i| {
+            let r = &l[i.saturating_sub(4)..(i + 5).min(l.len())];
+            (r.iter().map(|v| v * v).sum::<f32>() / r.len() as f32).sqrt()
+        }).collect();
+        let to = |i: usize| (mid / slow[i.min(slow.len() - 1)]).clamp(0.45, 2.2);
+        for x in &mut xs {
+            x.truncate(z);
+            for (i, v) in x.iter_mut().enumerate() {
+                let p = (i as f32 / win as f32 - 0.5).max(0.0);
+                let g = to(p as usize) + (to(p as usize + 1) - to(p as usize)) * p.fract();
+                let k = ((i as f32 / rate - 0.15) / 0.35).clamp(0.0, 1.0);
+                *v *= 1.0 + (g - 1.0) * k;
+            }
+        }
+        // The best pair of places to go round between.
+        let (f, xf) = (hz(t.key), (0.12 * rate) as usize);
+        let x = &xs[0];
+        let first = (0.45 * rate) as usize;
+        let mut best = (-2.0f64, 0usize, 0usize);
+        for back in 0..8 {
+            let n = z - back * (0.06 * rate) as usize;
+            let most = n.saturating_sub(first + xf) as f32 / rate;
+            let least = (most * 0.55).min(0.9);
+            let u = &x[n - xf..n];
+            for p in (least * f) as usize..(most * f) as usize {
+                let len = (p as f32 * rate / f).round() as usize;
+                // A longer way round is worth a little.
+                let c = rough(u, &x[n - xf - len..n - len]) + 0.03 * (len as f32 / rate) as f64;
                 if c > best.0 {
-                    best = (c, len);
+                    best = (c, n, len);
                 }
             }
         }
-        let len = best.1;
+        let (_, n, len) = best;
+        best.0 = -2.0;
         if len > 0 {
-            turn = n - len;
-            let g = |i: i64| 10f32.powf(-fall * i as f32 / rate / 20.0);
+            for l in len.saturating_sub((rate / f * 0.5) as usize).max(1)..=len + (rate / f * 0.5) as usize {
+                if l + xf < n {
+                    let c = agree(&x[n - xf..n], &x[n - xf - l..n - l]);
+                    if c > best.0 {
+                        best = (c, n, l);
+                    }
+                }
+            }
+            println!("     {} {:.1}: goes round after {:.2} s of {:.2} ({:.3})", r.set, t.key, best.2 as f32 / rate, n as f32 / rate, best.0);
+            xs.iter_mut().for_each(|x| x.truncate(n));
+            melt = Some((best.2, xf, best.0, 0.0));
+        }
+    } else {
+        // Cut where it has died away.
+        while z > win * 2 && rms(&xs[0], z - win) < peak * 10f32.powf(-62.0 / 20.0) {
+            z -= win / 2;
+        }
+        xs.iter_mut().for_each(|x| x.truncate(z));
+        let x = &xs[0];
+        let n = x.len();
+        if r.turns && n > (rate * 1.2) as usize && rms(x, n - win) / peak > 10f32.powf(-50.0 / 20.0) {
+            // The end goes round: a stretch made equally loud throughout, melted into what came before it.
+            let f = hz(t.key);
+            let a = n - (0.6 * rate) as usize - win;
+            let fall = (20.0 * (rms(x, n - win) / rms(x, a)).log10() / ((n - win - a) as f32 / rate)).clamp(-40.0, -1.0);
+            let xf = (0.2 * rate) as usize;
+            let mut best = (-2.0f64, 0usize);
+            // The longer the stretch, the less one hears that it comes again.
+            let least = if secs > 2.5 { 0.8 } else { 0.35 };
+            let periods = (least * f) as usize;
+            for p in periods..periods + ((0.12 * f) as usize).max(3) {
+                let len = (p as f32 * rate / f).round() as usize;
+                for len in len.saturating_sub(2)..=len + 2 {
+                    if len + xf + 10 <= n {
+                        let c = agree(&x[n - xf..], &x[n - xf - len..n - len]);
+                        if c > best.0 {
+                            best = (c, len);
+                        }
+                    }
+                }
+            }
+            if best.1 > 0 {
+                melt = Some((best.1, xf, best.0, fall));
+            }
+        }
+    }
+    let n = xs[0].len();
+    let (mut turn, mut fall) = (n, 0.0);
+    if let Some((len, xf, c, down)) = melt {
+        (turn, fall) = (n - len, down);
+        let g = |i: i64| 10f32.powf(-fall * i as f32 / rate / 20.0);
+        for x in &mut xs {
             let flat: Vec<f32> = (0..len).map(|i| x[turn + i] * g(i as i64)).collect();
             for i in 0..len {
-                let q = (i as i64 - (len - xf) as i64).max(0) as f32 / xf as f32;
+                if i + xf < len {
+                    x[turn + i] = flat[i];
+                    continue;
+                }
+                let q = (i as i64 - (len - xf.min(len)) as i64).max(0) as f32 / xf as f32;
                 let q = 0.5 - 0.5 * (q * std::f32::consts::PI).cos();
                 // Power is kept whether the two agree or not.
-                let c = best.0.clamp(0.0, 1.0) as f32;
+                let c = c.clamp(0.0, 1.0) as f32;
                 let norm = ((1.0 - q) * (1.0 - q) + q * q + 2.0 * q * (1.0 - q) * c).sqrt();
                 let before = x[turn + i - len] * g(i as i64 - len as i64);
                 x[turn + i] = (flat[i] * (1.0 - q) + before * q) / norm;
             }
         }
     } else {
-        let f = (0.08 * rate) as usize;
-        for i in 0..f.min(n) {
-            x[n - 1 - i] *= i as f32 / f as f32;
+        let f = ((0.08 * rate) as usize).min(n);
+        for x in &mut xs {
+            for i in 0..f {
+                x[n - 1 - i] *= i as f32 / f as f32;
+            }
         }
     }
-    let g = 0.9 / x.iter().fold(1e-6f32, |a, v| a.max(v.abs()));
-    x.iter_mut().for_each(|v| *v *= g);
-    Shot { rate: rate as u32, len: x.len() as u32, turn: turn as u32, fall, peak, data: pack(&x).into() }
+    let g = 0.9 / xs.iter().flatten().fold(1e-6f32, |a, v| a.max(v.abs()));
+    xs.iter_mut().flatten().for_each(|v| *v *= g);
+    let s = |x: f32| (x * rate) as usize;
+    let level = if held { seems(&xs[0], rate, s(0.3).min(n / 3), n) } else { seems(&xs[0], rate, 0, s(0.3).min(n)) };
+    Shot { rate: rate as u32, len: n as u32, turn: turn as u32, fall, level, data: pack(&xs[0]).into(), side: xs.get(1).map_or(vec![], |y| pack(y)).into() }
 }
 
 fn list(dir: &Path, o: &mut Vec<PathBuf>) {
@@ -321,9 +424,10 @@ fn build(r: &Recipe, root: &Path) -> Vec<Entry<'static>> {
                 Make::Shot { secs, rate } => {
                     // Low strings ring longer than high ones.
                     let k = (1.0 - (t.key - 60.0) / 60.0).clamp(0.45, 1.35);
-                    Body::Shot(shot(t, r, secs * k, rate))
+                    Body::Shot(shot(t, r, secs * k, rate, false))
                 }
-                Make::Kit { secs, rate, .. } => Body::Shot(shot(t, r, secs, rate)),
+                Make::Kit { secs, rate, .. } => Body::Shot(shot(t, r, secs, rate, false)),
+                Make::Held { secs, rate } => Body::Shot(shot(t, r, secs, rate, true)),
             },
         })
         .collect();

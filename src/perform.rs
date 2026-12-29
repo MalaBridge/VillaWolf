@@ -594,6 +594,13 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
         crate::strings::play(&mut p.hits, &mut touches, &stops);
     }
     p.hits.sort_by(|a, b| a.at.total_cmp(&b.at));
+    if full {
+        let mut takes: HashMap<(usize, u8), u8> = HashMap::new();
+        for h in &mut p.hits {
+            let n = takes.entry((h.player, h.key)).or_default();
+            (h.manner.take, *n) = (*n, n.wrapping_add(1));
+        }
+    }
     p
 }
 

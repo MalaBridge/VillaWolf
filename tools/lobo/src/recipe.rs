@@ -4,6 +4,8 @@
 pub enum Make {
     Tone,
     Shot { secs: f32, rate: f32 },
+    /// A wind or brass player who holds the note; goes round without end.
+    Held { secs: f32, rate: f32 },
     /// Drums: the key of the kit it is played with.
     Kit { keys: f32, secs: f32, rate: f32 },
 }
@@ -22,12 +24,14 @@ pub struct Recipe {
     pub octave: Option<i32>,
     /// Bars and drums: the tone that tells the pitch lies so many keys above it.
     pub peak: Option<f32>,
+    /// Keep left and right.
+    pub wide: bool,
 }
 pub fn recipes() -> Vec<Recipe> {
     let mut o = vec![];
     let v3 = || vec![("_v1", 0.25), ("_v2", 0.6), ("_v3", 0.92), ("_v4", 1.0)];
     let v2 = || vec![("_v1", 0.35), ("_v2", 0.9), ("_v3", 1.0)];
-    let mut tone = |set, dir, layers, spread| o.push(Recipe { set, dir, layers, make: Make::Tone, spread, turns: false, every: 0.0, octave: None, peak: None });
+    let mut tone = |set, dir, layers, spread| o.push(Recipe { set, dir, layers, make: Make::Tone, spread, turns: false, every: 0.0, octave: None, peak: None, wide: false });
     const S: &str = "VSCO-2-CE/Strings/";
     let _ = S;
     tone("violin", "VSCO-2-CE/Strings/Solo Violin/Arco Vib", vec![("_p.", 0.35), ("_f.", 0.9)], 0.018);
@@ -35,15 +39,6 @@ pub fn recipes() -> Vec<Recipe> {
     tone("violas", "VSCO-2-CE/Strings/Viola Section/susvib", v2(), 0.02);
     tone("cellos", "VSCO-2-CE/Strings/Cello Section/susvib", v3(), 0.02);
     tone("contrabass", "VSCO-2-CE/Strings/Solo Contrabass/SusNV", v3(), 0.008);
-    tone("flute", "VSCO-2-CE/Woodwinds/Flute/susNV", v3(), 0.006);
-    tone("piccolo", "VSCO-2-CE/Woodwinds/Piccolo/Sus", vec![("sustain", 0.8)], 0.006);
-    tone("oboe", "VSCO-2-CE/Woodwinds/Oboe/Sus", v3(), 0.006);
-    tone("clarinet", "VSCO-2-CE/Woodwinds/Clarinet/susLong", v3(), 0.006);
-    tone("bassoon", "VSCO-2-CE/Woodwinds/Bassoon/sus", v2(), 0.006);
-    tone("sax.soprano", "VCSL/Aerophones/Reed Aerophones/Saxello/Non-Vibrato", vec![("vl1", 0.25), ("vl2", 0.6), ("vl3", 0.95)], 0.006);
-    tone("sax.tenor", "VCSL/Aerophones/Reed Aerophones/Tenor Saxophone/Non-Vibrato", vec![("vl1", 0.25), ("vl2", 0.6), ("vl3", 0.95)], 0.006);
-    tone("recorder", "VCSL/Aerophones/Edge-blown Aerophones/Baroque Alto Recorder/Sustain", vec![("Sus", 0.8)], 0.006);
-    tone("recorder", "VCSL/Aerophones/Edge-blown Aerophones/Baroque Soprano Recorder/Sustain", vec![("A#5", 0.8), ("G5", 0.8), ("C6", 0.8)], 0.006);
     tone("horn", "VSCO-2-CE/Brass/F Horn/sus", v3(), 0.006);
     tone("horn.stopped", "VSCO-2-CE/Brass/F Horn/mute", v3(), 0.006);
     tone("trumpet", "VSCO-2-CE/Brass/Trumpet/sus", v3(), 0.006);
@@ -53,8 +48,24 @@ pub fn recipes() -> Vec<Recipe> {
     tone("tuba", "VSCO-2-CE/Brass/Tuba/sus", v3(), 0.006);
     tone("organ", "VCSL/Aerophones/Edge-blown Aerophones/Pipe Organ/Loud", vec![("Man3Open", 1.0)], 0.004);
     tone("organ", "VCSL/Aerophones/Edge-blown Aerophones/Pipe Organ/Quiet", vec![("Man3Quiet", 0.3)], 0.004);
-    let mut shot = |set, dir, layers, secs, rate, turns, every| o.push(Recipe { set, dir, layers, make: Make::Shot { secs, rate }, spread: 0.0, turns, every, octave: None, peak: None });
-    shot("piano", "VCSL/Chordophones/Zithers/Grand Piano, Steinway B/Sus", vec![("vl2", 0.35), ("vl3", 0.65), ("vl4", 0.95)], 2.3, 32000.0, true, 4.0);
+    let mut shot = |set, dir, layers, secs, rate, turns, every| o.push(Recipe { set, dir, layers, make: Make::Shot { secs, rate }, spread: 0.0, turns, every, octave: None, peak: None, wide: set == "real.piano" });
+    shot("real.piano", "VCSL/Chordophones/Zithers/Grand Piano, Steinway B/Sus", vec![("vl2", 0.35), ("vl3", 0.65), ("vl4", 0.95)], 4.2, 32000.0, true, 2.0);
+    for (set, dir, layers) in [
+        ("real.flute.short", "VSCO-2-CE/Woodwinds/Flute/stac", v3()),
+        ("real.piccolo.short", "VSCO-2-CE/Woodwinds/Piccolo/Stac", vec![("staccato", 0.8)]),
+        ("real.oboe.short", "VSCO-2-CE/Woodwinds/Oboe/Stacc", v3()),
+        ("real.clarinet.short", "VSCO-2-CE/Woodwinds/Clarinet/stac", v3()),
+        ("real.bassoon.short", "VSCO-2-CE/Woodwinds/Bassoon/stac", v2()),
+        ("real.sax.tenor.short", "VCSL/Aerophones/Reed Aerophones/Tenor Saxophone/Staccato", vec![("vl1", 0.4), ("vl2", 0.9)]),
+        ("real.recorder.short", "VCSL/Aerophones/Edge-blown Aerophones/Baroque Alto Recorder/Staccato", vec![("_", 0.8)]),
+        ("real.recorder.short", "VCSL/Aerophones/Edge-blown Aerophones/Baroque Soprano Recorder/Staccato", vec![("_", 0.8)]),
+        ("real.horn.short", "VSCO-2-CE/Brass/F Horn/stac", v3()),
+        ("real.trumpet.short", "VSCO-2-CE/Brass/Trumpet/stac", v3()),
+        ("real.trombone.short", "VSCO-2-CE/Brass/Tenor Trombone/stac", v3()),
+        ("real.tuba.short", "VSCO-2-CE/Brass/Tuba/stac", v2()),
+    ] {
+        shot(set, dir, layers, 0.6, 32000.0, false, 0.0);
+    }
     shot("harpsichord", "VCSL/Chordophones/Zithers/Harpsichord, French/Sustains", vec![("Normal", 0.8)], 1.6, 32000.0, true, 4.0);
     shot("harp", "VSCO-2-CE/Strings/Harp", vec![("KSHarp", 0.7)], 1.7, 32000.0, true, 5.0);
     shot("vibraphone.hard", "VCSL/Idiophones/Struck Idiophones/Vibraphone/Hard Mallets", vec![("_v3", 0.95)], 1.8, 32000.0, true, 5.0);
@@ -81,8 +92,35 @@ pub fn recipes() -> Vec<Recipe> {
             _ => None,
         };
     }
+    // Winds and brass as they were played.
+    for (set, dir, layers, every) in [
+        ("real.flute", "VSCO-2-CE/Woodwinds/Flute/susNV", v3(), 0.0),
+        ("real.flute.vib", "VSCO-2-CE/Woodwinds/Flute/susvib", vec![("_v1", 0.65)], 0.0),
+        ("real.piccolo", "VSCO-2-CE/Woodwinds/Piccolo/Sus", vec![("sustain", 0.8)], 0.0),
+        ("real.oboe", "VSCO-2-CE/Woodwinds/Oboe/Sus", v3(), 0.0),
+        ("real.oboe.vib", "VSCO-2-CE/Woodwinds/Oboe/Vib", v3(), 0.0),
+        ("real.clarinet", "VSCO-2-CE/Woodwinds/Clarinet/susLong", v3(), 0.0),
+        ("real.bassoon", "VSCO-2-CE/Woodwinds/Bassoon/sus", v2(), 0.0),
+        ("real.bassoon.vib", "VSCO-2-CE/Woodwinds/Bassoon/vib", v2(), 0.0),
+        ("real.sax.soprano", "VCSL/Aerophones/Reed Aerophones/Saxello/Non-Vibrato", vec![("vl", 0.8)], 0.0),
+        ("real.sax.soprano.vib", "VCSL/Aerophones/Reed Aerophones/Saxello/Vibrato", vec![("vl", 0.7)], 0.0),
+        ("real.sax.tenor", "VCSL/Aerophones/Reed Aerophones/Tenor Saxophone/Non-Vibrato", vec![("vl1", 0.25), ("vl2", 0.6), ("vl3", 0.95)], 2.0),
+        ("real.sax.tenor.vib", "VCSL/Aerophones/Reed Aerophones/Tenor Saxophone/Vibrato", vec![("_var", 0.7)], 2.0),
+        ("real.recorder", "VCSL/Aerophones/Edge-blown Aerophones/Baroque Alto Recorder/Sustain", vec![("Sus", 0.8)], 0.0),
+        ("real.recorder", "VCSL/Aerophones/Edge-blown Aerophones/Baroque Soprano Recorder/Sustain", vec![("A#5", 0.8), ("G5", 0.8), ("C6", 0.8)], 0.0),
+        ("real.horn", "VSCO-2-CE/Brass/F Horn/sus", v3(), 0.0),
+        ("real.horn.stopped", "VSCO-2-CE/Brass/F Horn/mute", v3(), 0.0),
+        ("real.trumpet", "VSCO-2-CE/Brass/Trumpet/sus", v3(), 0.0),
+        ("real.trumpet.vib", "VSCO-2-CE/Brass/Trumpet/susvib", v2(), 0.0),
+        ("real.trumpet.sord", "VSCO-2-CE/Brass/Trumpet/straightM-sus", v3(), 0.0),
+        ("real.trumpet.harmon", "VSCO-2-CE/Brass/Trumpet/harmonM-sus", v3(), 0.0),
+        ("real.trombone", "VSCO-2-CE/Brass/Tenor Trombone/sus", v3(), 0.0),
+        ("real.tuba", "VSCO-2-CE/Brass/Tuba/sus", v3(), 0.0),
+    ] {
+        o.push(Recipe { set, dir, layers, make: Make::Held { secs: 3.4, rate: 32000.0 }, spread: 0.0, turns: true, every, octave: None, peak: None, wide: false });
+    }
     // Drums, by their General MIDI key.
-    let mut kit = |keys: f32, dir, layers, secs| o.push(Recipe { set: "kit", dir, layers, make: Make::Kit { keys, secs, rate: 32000.0 }, spread: 0.0, turns: false, every: 0.0, octave: None, peak: None });
+    let mut kit = |keys: f32, dir, layers, secs| o.push(Recipe { set: "kit", dir, layers, make: Make::Kit { keys, secs, rate: 32000.0 }, spread: 0.0, turns: false, every: 0.0, octave: None, peak: None, wide: false });
     const M: &str = "VCSL/Membranophones/Struck Membranophones/";
     const I: &str = "VCSL/Idiophones/Struck Idiophones/";
     macro_rules! at { ($a:expr, $b:literal) => { Box::leak(format!("{}{}", $a, $b).into_boxed_str()) as &'static str } }

@@ -648,11 +648,12 @@ impl Engine {
                 let c = mix.get(v.player).copied().unwrap_or(Channel { gain: 1.0, pan: 0.0 });
                 let a = (c.pan + 1.0) * std::f32::consts::FRAC_PI_4;
                 let g = LOBO * c.gain * if v.player < usize::MAX - 1 { own } else { 1.0 };
-                let mut x = [0.0f32; BLOCK];
-                let on = v.render(&mut x[..n], rate);
-                for (o, x) in lobo.iter_mut().zip(&x[..n]) {
-                    o[0] += x * a.cos() * g;
-                    o[1] += x * a.sin() * g;
+                let (mut x, mut y) = ([0.0f32; BLOCK], [0.0f32; BLOCK]);
+                let on = v.render(&mut x[..n], &mut y[..n], rate);
+                let (l, r) = (a.cos() * g, a.sin() * g);
+                for (o, (x, y)) in lobo.iter_mut().zip(x[..n].iter().zip(&y)) {
+                    o[0] += (x + y) * l;
+                    o[1] += (x - y) * r;
                 }
                 on
             });
@@ -1062,7 +1063,7 @@ mod tests {
         }
         let b = e.book.clone().unwrap();
         for h in p.hits.iter().filter(|h| h.at < AHEAD) {
-            if let crate::lobo::book::Plan::Held(id) | crate::lobo::book::Plan::Once { id, .. } = crate::lobo::book::plan(h) {
+            if let crate::lobo::book::Plan::Held(id) | crate::lobo::book::Plan::Once { id, .. } | crate::lobo::book::Plan::Blown { id, .. } = crate::lobo::book::plan(h) {
                 assert!(b.get(&id).is_some(), "{id:?}");
             }
         }

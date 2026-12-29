@@ -54,7 +54,7 @@ mod tests {
         let mut v = Voice::new(h, &book, rate, 5, None).expect("a voice");
         let mut o = vec![0.0; (secs * rate) as usize / 64 * 64];
         for b in o.chunks_mut(64) {
-            if !v.render(b, rate) {
+            if !v.render(b, &mut [0.0; 64], rate) {
                 break;
             }
         }
@@ -199,6 +199,39 @@ mod tests {
             println!("peak {peak:.2} rms {:.1} dB", 20.0 * rms(&x).log10());
         }
     }
+    /// Instruments one after another, each alone.
+    fn solos() -> Vec<(&'static str, Score)> {
+        let one = |key: &str, key_sig: i8, bpm: f32, slur: &[(usize, usize)], hands: &[&str]| {
+            let n = hands[0].split('|').count();
+            let mut s = crate::edit::blank("", "VillaWolf", &[key], n, TimeSig::new(4, 4), key_sig, bpm);
+            for (st, t) in hands.iter().enumerate() {
+                put_bars(&mut s, st, 0, 0, t);
+            }
+            for (b, d) in [(0, "p"), (2, "mf"), (4, "mf"), (6, "f")] {
+                if b < n {
+                    s.cell_mut(0, b).marks.push(Mark { id: new_id(), tick: 0, kind: MarkKind::Dynamic(d.into()), dx: 0.0, dy: 0.0, look: Default::default() });
+                }
+            }
+            for &(a, b) in slur {
+                let last: Vec<Tick> = s.cell(0, b).voices[0].iter().map(|e| e.ticks()).collect();
+                let (id, t1) = (s.staves[0].id, last[..last.len() - 1].iter().sum());
+                s.spans.push(Span { id: new_id(), kind: SpanKind::Slur, staff: id, b0: a, t0: 0, b1: b, t1, voice: 0, text: String::new(), side: 0, dx: 0.0, dy: 0.0, bend: Bend::default() });
+            }
+            s
+        };
+        let w = &[(0, 1), (2, 3), (6, 7)];
+        vec![
+            ("flute", one("flute", 0, 88.0, w, &["a4:q. b4:e c5:q e5 | d5:h. b4:q | e5:q. f5:e g5:q a5 | e5:w | a5:e! g5:! e5:! c5:! a4:q! c5:! | b4:e! b4:! d5:! e5:! g5:q! e5:! | c6:q b5 a5 e5 | a5:w"])),
+            ("oboe", one("oboe", 0, 76.0, w, &["e4:q. f4:e g4:q b4 | a4:h. e4:q | c5:q. b4:e a4:q d5 | b4:w | e5:e! d5:! c5:! b4:! a4:q! e4:! | f4:e! f4:! a4:! c5:! b4:q! g4:! | c5:q e5 d5 b4 | a4:w"])),
+            ("clarinet", one("clarinet-bb", 0, 84.0, w, &["d4:q. e4:e f4:q a4 | g4:h. e4:q | a4:q. bb4:e c5:q f5 | e5:w | d5:e! c5:! a4:! f4:! d4:q! f4:! | e4:e! e4:! g4:! bb4:! a4:q! e4:! | f4:q a4 g4 e4 | d4:w"])),
+            ("bassoon", one("bassoon", 0, 80.0, w, &["a2:q. b2:e c3:q e3 | d3:h. b2:q | c3:q. d3:e e3:q g3 | e3:w | a2:e! a2:! c3:! e3:! a3:q! e3:! | g2:e! g2:! b2:! d3:! g3:q! d3:! | f3:q e3 d3 b2 | a2:w"])),
+            ("alto sax", one("alto-sax", 0, 92.0, w, &["c4:q. d4:e eb4:q g4 | f4:h. d4:q | g4:q. ab4:e bb4:q c5 | g4:w | c5:e! bb4:! g4:! eb4:! c4:q! g4:! | f4:e! f4:! ab4:! c5:! bb4:q! g4:! | c5:q bb4 g4 d4 | c4:w"])),
+            ("horn", one("horn-f", 0, 76.0, w, &["c4:h g4:h | f4:h. e4:q | g4:h c5 | b4:w | c4:q! c4:e! c4:! g4:q! g4:! | e4:q! e4:e! e4:! c5:q! g4:! | c5:h b4:q g4 | c4:w"])),
+            ("trumpet", one("trumpet-c", 0, 96.0, w, &["g4:h c5:h | e5:h. d5:q | c5:h e5 | g5:w | c5:q! c5:e! c5:! e5:q! c5:! | g4:q! g4:e! g4:! g5:q! e5:! | a5:h g5:q e5 | c5:w"])),
+            ("trombone", one("trombone", 0, 80.0, w, &["c3:h g3:h | f3:h. d3:q | g3:h bb3 | a3:w | f3:q! f3:e! f3:! a3:q! f3:! | c3:q! c3:e! c3:! c4:q! a3:! | bb3:h a3:q g3 | f3:w"])),
+            ("piano", one("piano", 0, 80.0, &[], &["e5:q. d5:e c5:q g4 | a4:h. b4:q | c5:q. d5:e e5:q g5 | d5:w | c5:e e5 g5 c6 b5:q g5 | a5:e g5 f5 e5 d5:h | c6:q b5 a5 e5 | c5:w", "c3:e g3 c4 g3 c3 g3 c4 g3 | f2:e c3 a3 c3 f2 c3 a3 c3 | a2:e e3 a3 e3 a2 e3 a3 e3 | g2:e d3 b3 d3 g2 d3 b3 d3 | c3:e g3 c4 g3 e3 g3 c4 g3 | f2:e c3 a3 c3 g2 d3 b3 d3 | a2:e e3 a3 e3 f2 c3 a3 c3 | c2:w"])),
+        ]
+    }
     #[test]
     #[ignore = "writes sound files into the folder LOBO_DEMO"]
     fn demo() {
@@ -209,6 +242,10 @@ mod tests {
             std::fs::write(dir.join(format!("{name}.vwolf")), crate::files::to_text(&s)).unwrap();
             let p = Arc::new(perform_as(&s, false));
             std::fs::write(dir.join(format!("{name}-midi.wav")), crate::sound::wav(p, mix(&s), 0.8, None)).unwrap();
+        }
+        for (name, s) in solos() {
+            let m = vec![Channel { gain: 2.2, pan: 0.0 }];
+            std::fs::write(dir.join(format!("solo {name}.wav")), crate::sound::wav(Arc::new(perform_as(&s, true)), m, 0.8, Some(Default::default()))).unwrap();
         }
     }
 }

@@ -36,9 +36,11 @@ printed page use the same list, so they agree.
 - **A drag is worked out from its beginning.** Each moment starts again from the score as it was when the button went
   down, so a drag is one step to undo and never adds up rounding.
 - **Every command is in one list** (`commands.rs`). Ribbon, search, shortcuts and tests all read it.
-- **Lobo Sounds keeps tones, not recordings.** A held note is stored as the strength of its harmonics over time, so
-  eight megabytes hold an orchestra, and a player can grow louder inside a note, slide and join notes. Only what a score
-  needs is prepared, on a thread of its own, in the order in which it is played.
+- **Lobo Sounds plays recordings where the player is heard**, and rebuilt tones elsewhere. Winds, brass and piano (sets
+  that begin with `real.`) are recordings of whole notes: the real attack, the player's own vibrato, short notes played
+  short, and an end that goes round. Loudness inside a note changes their level and brightness, never the recording.
+  Bowed strings are stored as the strength of their harmonics over time, which lets them slide and join. Only what a
+  score needs is prepared, on a thread of its own, in the order in which it is played.
 - **MIDI sounds stay as they were.** `perform` gives them and the MIDI file separate notes for slides and swells;
   `perform_as(…, true)` keeps those inside the note for Lobo Sounds.
 - **Pages are drawn in tiles** of 512 pixels by the processor, so the graphics chip only has to show pictures.

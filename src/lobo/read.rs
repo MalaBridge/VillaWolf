@@ -239,6 +239,8 @@ pub struct Manner {
     pub swell: Vec<(f32, f32)>,
     /// Staff, voice and place in the chord: where the next note of the same line will be.
     pub line: u16,
+    /// Counts how often a player has played this key, so that no two notes are quite the same.
+    pub take: u8,
 }
 
 /// One thing that words above the staff change.

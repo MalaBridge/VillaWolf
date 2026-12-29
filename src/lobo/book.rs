@@ -2,7 +2,7 @@
 //! short beginning and a stretch that goes round without a seam, at three strengths. All harmonics
 //! keep their phase from one strength to the next, so a player can move between them inside a note.
 
-use super::bank::{self, Body, Entry, Frame, Tone, BANDS, FLOOR, HOLD, ONSET};
+use super::bank::{self, heard, Body, Entry, Frame, Tone, BANDS, FLOOR, HOLD, ONSET};
 use super::read::{Family, Inst, Manner, Mute, Place, Way};
 use super::forms;
 use crate::perform::Hit;
@@ -33,6 +33,8 @@ fn library() -> &'static HashMap<String, Vec<Entry<'static>>> {
 /// A sound ready to be played.
 pub struct Buf {
     pub x: Vec<i16>,
+    /// Half the difference between left and right; empty for one microphone.
+    pub y: Vec<i16>,
     /// Key it sounds at when read at its own rate.
     pub key: f32,
     pub rate: f32,
@@ -71,6 +73,9 @@ pub enum Plan {
     Held(Id),
     /// The sound, how many half steps to move it, and how strong it is.
     Once { id: Id, up: f32, gain: f32 },
+    /// A recorded player who holds the note: how many half steps to move it, how much duller the
+    /// instrument is than the recorded one, whether the player's own vibrato is in it.
+    Blown { id: Id, up: f32, dark: f32, alive: bool },
     String,
 }
 
@@ -107,22 +112,7 @@ fn sources(i: Inst) -> &'static [(&'static str, f32, f32)] {
         Violas => &[("violas", 0.0, 1.0)],
         Cello | Cellos => &[("cellos", 0.0, 1.0)],
         Contrabass | Contrabasses => &[("contrabass", 0.0, 1.0)],
-        Flute => &[("flute", 0.0, 1.0)],
-        Piccolo => &[("piccolo", 0.0, 1.0)],
-        Oboe => &[("oboe", 0.0, 1.0)],
-        CorAnglais => &[("oboe", 7.0, 1.0)],
-        Clarinet => &[("clarinet", 0.0, 1.0)],
-        BassClarinet => &[("clarinet", 12.0, 1.0)],
-        Bassoon => &[("bassoon", 0.0, 1.0)],
-        Contrabassoon => &[("bassoon", 12.0, 1.0)],
-        SopranoSax => &[("sax.soprano", 0.0, 1.0)],
-        AltoSax => &[("sax.tenor", -7.0, 0.6), ("sax.soprano", 7.0, 0.4)],
-        TenorSax => &[("sax.tenor", 0.0, 1.0)],
-        BaritoneSax => &[("sax.tenor", 7.0, 1.0)],
-        Recorder => &[("recorder", 0.0, 1.0)],
-        Horn => &[("horn", 0.0, 1.0)],
-        Trumpet => &[("trumpet", 0.0, 1.0)],
-        Flugelhorn => &[("trumpet", 0.0, 0.5), ("horn", 0.0, 0.5)],
+        // Only with a mute: without one, `player` has recordings.
         Trombone => &[("trombone", 0.0, 1.0)],
         Euphonium => &[("tuba", -7.0, 0.5), ("horn", 0.0, 0.5)],
         Tuba => &[("tuba", 0.0, 1.0)],
@@ -175,32 +165,136 @@ fn drum(key: u8) -> (f32, f32, f32) {
         _ => (37.0, 0.0, 0.7),
     }
 }
-/// The recording nearest to a key and a strength.
-fn nearest(set: &'static str, key: f32, loud: f32) -> Option<(usize, f32, f32)> {
+/// The recording nearest to a key and a strength. A note that comes again (`take`) gets another
+/// recording, or that of a neighbour, because nobody plays a note twice in exactly the same way.
+fn nearest(set: &str, key: f32, loud: f32, take: u8) -> Option<(usize, f32)> {
     let l = library().get(set)?;
-    let near = l.iter().map(|e| (e.key - key).abs()).fold(f32::MAX, f32::min);
-    let i = (0..l.len()).filter(|i| (l[*i].key - key).abs() < near + 0.6).min_by(|a, b| (l[*a].loud - loud).abs().total_cmp(&(l[*b].loud - loud).abs()))?;
-    Some((i, l[i].key, l[i].loud))
+    let mut near = l.iter().map(|e| (e.key - key).abs()).fold(f32::MAX, f32::min);
+    let best = |near: f32| -> Vec<usize> {
+        let same: Vec<usize> = (0..l.len()).filter(|i| ((l[*i].key - key).abs() - near).abs() < 0.3).collect();
+        let d = same.iter().map(|i| (l[*i].loud - loud).abs()).fold(f32::MAX, f32::min);
+        same.into_iter().filter(|i| (l[*i].loud - loud).abs() < d + 0.001).collect()
+    };
+    let mut takes = best(near);
+    if takes.len() == 1 && take % 2 == 1 && near + 0.3 < REACH && set != "kit" {
+        let other = l.iter().map(|e| (e.key - key).abs()).filter(|d| *d > near + 0.3).fold(f32::MAX, f32::min);
+        if other <= REACH {
+            near = other;
+            takes = best(near);
+        }
+    }
+    let i = *takes.get(take as usize % takes.len().max(1))?;
+    Some((i, l[i].key))
+}
+/// Half steps a recording may be moved only to get some change.
+const REACH: f32 = 2.6;
+/// A set's name for as long as the program runs.
+fn set(name: &str) -> Option<&'static str> {
+    library().get_key_value(name).map(|k| k.0.as_str())
+}
+/// Wind and brass players that were recorded: the set, how many keys lower to look, how dull it
+/// is next to the recorded instrument.
+fn player(i: Inst) -> Option<(&'static str, f32, f32)> {
+    use Inst::*;
+    Some(match i {
+        Flute => ("flute", 0.0, 1.0),
+        Piccolo => ("piccolo", 0.0, 1.0),
+        Oboe => ("oboe", 0.0, 1.0),
+        // The bigger brothers are the same instrument played more slowly.
+        CorAnglais => ("oboe", -5.0, 1.0),
+        Clarinet => ("clarinet", 0.0, 1.0),
+        BassClarinet => ("clarinet", -9.0, 1.0),
+        Bassoon => ("bassoon", 0.0, 1.0),
+        Contrabassoon => ("bassoon", -10.0, 1.0),
+        SopranoSax => ("sax.soprano", 0.0, 1.0),
+        AltoSax => ("sax.tenor", 5.0, 1.0),
+        TenorSax => ("sax.tenor", 0.0, 1.0),
+        BaritoneSax => ("sax.tenor", -6.0, 1.0),
+        Recorder => ("recorder", 0.0, 1.0),
+        Horn => ("horn", 0.0, 1.0),
+        Trumpet => ("trumpet", 0.0, 1.0),
+        Flugelhorn => ("trumpet", -2.0, 0.3),
+        Trombone => ("trombone", 0.0, 1.0),
+        Euphonium => ("tuba", 5.0, 0.6),
+        Tuba => ("tuba", 0.0, 1.0),
+        _ => return None,
+    })
+}
+/// The strongest moment of a note.
+fn top(h: &Hit) -> f32 {
+    h.manner.swell.iter().map(|s| s.1).fold(if h.manner.swell.is_empty() { h.vel } else { 0.0 }, f32::max)
+}
+fn blown(h: &Hit) -> Option<Plan> {
+    let m = &h.manner;
+    let (name, down, mut dark) = player(m.inst)?;
+    let key = h.key as f32 - down;
+    let mut base = format!("real.{name}");
+    if m.mute != Mute::No && m.inst.family() == Family::Brass {
+        base = match (m.inst, m.mute) {
+            (Inst::Horn, _) => "real.horn.stopped",
+            (Inst::Trumpet | Inst::Flugelhorn, Mute::Harmon) => "real.trumpet.harmon",
+            (Inst::Trumpet | Inst::Flugelhorn, _) => "real.trumpet.sord",
+            // Nobody recorded the others with a mute.
+            _ => return None,
+        }.into();
+        if m.mute == Mute::Cup {
+            dark = 0.25;
+        }
+    }
+    let find = |s: String, far: f32| -> Option<(Id, f32)> {
+        let s = set(&s)?;
+        let (i, k) = nearest(s, key, top(h), m.take)?;
+        ((key - k).abs() < far).then_some((Id::Once(s, i), h.key as f32 - k))
+    };
+    if m.way != Way::Flutter && (m.way == Way::Short || !m.legato && h.dur < 0.2) {
+        if let Some((id, up)) = find(format!("{base}.short"), 4.5) {
+            return Some(Plan::Once { id, up, gain: 1.0 });
+        }
+    }
+    if m.vib > 0.5 && h.dur > 0.45 {
+        if let Some((id, up)) = find(format!("{base}.vib"), 4.5) {
+            return Some(Plan::Blown { id, up, dark, alive: true });
+        }
+    }
+    find(base, 12.0).map(|(id, up)| Plan::Blown { id, up, dark, alive: false })
+}
+/// The recorded guitar for a way of touching the string.
+fn guitar(h: &Hit) -> Option<Plan> {
+    use crate::strings::Tone;
+    let name = match h.manner.inst {
+        Inst::NylonGuitar => "real.guitar.nylon",
+        Inst::SteelGuitar => "real.guitar.steel",
+        Inst::ElectricGuitar => "real.guitar.electric",
+        Inst::ElectricBass => "real.bass",
+        _ => return None,
+    };
+    let s = match h.tone {
+        Tone::Plain | Tone::Bright | Tone::Dark => set(name)?,
+        Tone::Mute => set(&format!("{name}.mute")).or_else(|| set(name))?,
+        _ => return None,
+    };
+    let (i, k) = nearest(s, h.key as f32, h.vel, h.manner.take)?;
+    Some(Plan::Once { id: Id::Once(s, i), up: h.key as f32 - k, gain: 1.0 })
 }
 
 pub fn plan(h: &Hit) -> Plan {
     let m = &h.manner;
     let key = h.key as f32;
-    let once = |set, key: f32, gain| nearest(set, key, h.vel).map(|n| Plan::Once { id: Id::Once(set, n.0), up: key - n.1, gain });
-    if let Some(p) = short(m.inst, m.way).and_then(|s| once(s, key, 1.0)) {
+    let once = |set, key: f32, gain| nearest(set, key, h.vel, m.take).map(|n| Plan::Once { id: Id::Once(set, n.0), up: key - n.1, gain });
+    if let Some(p) = short(m.inst, m.way).and_then(|s| once(s, key, 1.0)).or_else(|| blown(h)) {
         return p;
     }
     match m.inst.family() {
-        Family::Fretted => return Plan::String,
+        Family::Fretted => return guitar(h).unwrap_or(Plan::String),
         Family::Drums => {
             let (k, up, gain) = drum(h.key);
-            if let Some((i, _, _)) = nearest("kit", k, h.vel) {
+            if let Some((i, _)) = nearest("kit", k, h.vel, m.take) {
                 return Plan::Once { id: Id::Once("kit", i), up, gain };
             }
         }
         Family::Struck => {
             let set = match m.inst {
-                Inst::Piano => "piano",
+                Inst::Piano => "real.piano",
                 Inst::Harpsichord => "harpsichord",
                 Inst::Glockenspiel => "glockenspiel",
                 Inst::Vibraphone if h.vel > 0.7 => "vibraphone.hard",
@@ -233,7 +327,7 @@ impl Book {
     pub fn plan<'a>(hits: impl Iterator<Item = &'a Hit>, old: &Book) -> (Book, Vec<Id>) {
         let (mut b, mut todo) = (Book::default(), vec![]);
         for h in hits {
-            if let Plan::Held(id) | Plan::Once { id, .. } = plan(h) {
+            if let Plan::Held(id) | Plan::Once { id, .. } | Plan::Blown { id, .. } = plan(h) {
                 b.0.entry(id.clone()).or_insert_with(|| {
                     let x = old.0.get(&id).cloned().unwrap_or_default();
                     if x.get().is_none() {
@@ -280,7 +374,7 @@ impl Book {
     pub fn bytes(&self) -> usize {
         self.0.values().filter_map(|s| s.get()).map(|s| match s {
             Sound::Held(l) => l.iter().map(|b| b.x.len() * 2).sum(),
-            Sound::Once(b) => b.x.len() * 2,
+            Sound::Once(b) => (b.x.len() + b.y.len()) * 2,
         }).sum()
     }
 }
@@ -292,7 +386,15 @@ fn make(id: &Id) -> Sound {
             let e = &library()[*set][*i];
             let Body::Shot(s) = &e.body else { unreachable!("{set} is a recording") };
             let x = bank::unpack(&s.data, s.len as usize);
-            Sound::Once(once(x, e.key, s.rate as f32, s.turn as usize, s.fall, e.loud))
+            let mut b = once(x, e.key, s.rate as f32, s.turn as usize, s.fall, e.loud);
+            if !s.side.is_empty() {
+                b.y = whole(&bank::unpack(&s.side, s.len as usize));
+            }
+            if set.starts_with("real.") {
+                b.gain = 0.1 / s.level.max(0.005);
+                b.quick = quick(&b);
+            }
+            Sound::Once(b)
         }
         Id::Struck(i, key, layer) => {
             let loud = 0.2 + 0.33 * *layer as f32;
@@ -302,8 +404,20 @@ fn make(id: &Id) -> Sound {
         }
     }
 }
+fn whole(x: &[f32]) -> Vec<i16> {
+    x.iter().map(|v| (v * 32767.0).clamp(-32767.0, 32767.0) as i16).collect()
+}
 fn once(x: Vec<f32>, key: f32, rate: f32, turn: usize, fall: f32, loud: f32) -> Buf {
-    Buf { key, rate, turn, fall, gain: 1.0, quick: 0, loud, x: x.iter().map(|v| (v * 32767.0).clamp(-32767.0, 32767.0) as i16).collect() }
+    Buf { key, rate, turn, fall, gain: 1.0, quick: 0, loud, x: whole(&x), y: vec![] }
+}
+/// Where a recording reaches two thirds of its strength.
+fn quick(b: &Buf) -> usize {
+    let win = (0.008 * b.rate) as usize;
+    let e: Vec<f32> = b.x.chunks(win).take(120).map(|c| c.iter().map(|v| (*v as f32).powi(2)).sum::<f32>().sqrt()).collect();
+    let mut s = e.clone();
+    s.sort_by(f32::total_cmp);
+    let full = s[s.len() * 3 / 4];
+    e.iter().position(|v| *v > full * 0.66).unwrap_or(0) * win
 }
 
 // ------------------------------------------------------------ held sounds
@@ -377,16 +491,13 @@ fn tone(l: Look, key: f32, loud: f32) -> Tone {
     let f = hz(key);
     let bowed = l.inst.family() == Family::Bowed;
     let oct = |x: f32, from: f32| (x / from).max(1.0).log2();
-    if l.inst == Inst::Flugelhorn {
-        shape(&mut t, |n| -3.0 * oct(f * n as f32, 900.0), |_| 0.0);
-    }
+
     if bowed && l.mute != Mute::No {
         // A mute weighs down the bridge: it moves less the faster it should.
         let c = match l.inst { Inst::Cello | Inst::Cellos => 600.0, Inst::Contrabass | Inst::Contrabasses => 450.0, _ => 900.0 };
         shape(&mut t, |n| -6.5 * oct(f * n as f32, c).min(2.2), |b| -6.0 * oct(b, c).min(2.0));
     } else if l.mute != Mute::No {
-        let horn = matches!(l.inst, Inst::Horn);
-        let (open, shut, up) = if horn || l.mute == Mute::Stopped { ("horn", "horn.stopped", 0.0) } else {
+        let (open, shut, up) = if l.mute == Mute::Stopped { ("horn", "horn.stopped", 0.0) } else {
             let up = match l.inst { Inst::Trombone | Inst::Euphonium => 12.0, Inst::Tuba => 24.0, _ => 0.0 };
             ("trumpet", if l.mute == Mute::Harmon { "trumpet.harmon" } else { "trumpet.sord" }, up)
         };
@@ -394,8 +505,7 @@ fn tone(l: Look, key: f32, loud: f32) -> Tone {
             // What the mute did to the recorded instrument, it does to this one.
             let mean = |t: &Tone, i: usize| t.hold.iter().map(|f| f.harm.get(i).copied().unwrap_or(FLOOR)).sum::<f32>() / t.hold.len() as f32;
             let d: Vec<f32> = (0..110).map(|i| if a.hold[0].harm.len() > i && b.hold[0].harm.len() > i { mean(&b, i) - mean(&a, i) } else { 0.0 }).collect();
-            let part = if horn && l.mute == Mute::Sord { 0.6 } else { 1.0 };
-            shape(&mut t, |n| d[(n - 1).min(109)].clamp(-30.0, 26.0) * part, |_| 2.0);
+            shape(&mut t, |n| d[(n - 1).min(109)].clamp(-30.0, 26.0), |_| 2.0);
             if l.mute == Mute::Cup {
                 shape(&mut t, |n| -7.0 * oct(f * n as f32, 1300.0), |_| -3.0);
             }
@@ -480,12 +590,7 @@ fn fft(re: &mut [f32], im: &mut [f32]) {
         len *= 2;
     }
 }
-/// How loud a frequency seems next to 1 kHz, halfway to the A curve: a tuba isn't as soft as that says.
-fn heard(f: f32) -> f32 {
-    let q = (f * f) as f64;
-    let a = 12194f64.powi(2) * q * q / ((q + 20.6f64.powi(2)) * ((q + 107.7f64.powi(2)) * (q + 737.9f64.powi(2))).sqrt() * (q + 12194f64.powi(2)));
-    ((a * 1.2589) as f32).max(1e-4)
-}
+
 fn held(l: Look, key: f32) -> [Buf; 3] {
     LAYERS.map(|v| render(l, &tone(l, key, v), key, v))
 }
@@ -584,7 +689,7 @@ fn render(l: Look, t: &Tone, key: f32, loud: f32) -> Buf {
     let e = |a: usize| o[a..(a + win).min(len)].iter().map(|v| v * v).sum::<f32>();
     let settled = (turn..turn + round / 2).step_by(win).map(e).sum::<f32>() / (round / 2 / win) as f32;
     let quick = (0..turn).step_by(win).find(|a| e(*a) > settled * 0.42).unwrap_or(0);
-    Buf { x: o.iter().map(|v| (v * full * 32767.0) as i16).collect(), key: 69.0 + 12.0 * (f / 440.0).log2(), rate: RATE, turn, fall: 0.0, gain: 0.1 / w / full, quick, loud }
+    Buf { y: vec![], x: o.iter().map(|v| (v * full * 32767.0) as i16).collect(), key: 69.0 + 12.0 * (f / 440.0).log2(), rate: RATE, turn, fall: 0.0, gain: 0.1 / w / full, quick, loud }
 }
 /// Several players from one: each comes in a little apart, wavers in its own way and has its own vibrato.
 fn together(x: &[f32], start: usize, round: usize, players: usize, l: Look, f: f32, r: &mut Rng) -> (Vec<f32>, usize) {
@@ -638,7 +743,7 @@ pub mod tests {
     fn the_sound_file_has_everything() {
         let l = library();
 
-        for set in ["violins.short", "violins.pizz", "piano", "kit", "timpani", "bells", "trumpet.harmon", "horn.stopped"] {
+        for set in ["violins.short", "violins.pizz", "real.piano", "real.horn", "real.flute.short", "real.oboe.vib", "kit", "timpani", "bells", "trumpet.harmon", "horn.stopped"] {
             assert!(l.get(set).is_some_and(|l| l.len() >= 3), "{set}");
         }
         for k in 27..88 {
