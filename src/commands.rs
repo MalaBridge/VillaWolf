@@ -402,6 +402,7 @@ pub static LIST: &[Command] = &[
     k("page.smaller", "Smaller staves", "Page", "", Line("staff-down"), "−", "staff size"),
     k("page.system", "System break after this bar", "Page", "", Line("break"), "Line break", "new line"),
     k("page.page", "Page break after this bar", "Page", "Ctrl+Enter", Line("page-break"), "Page break", ""),
+    k("page.organise", "Organise layout", "Page", "", Line("organise"), "Organise layout", "professional engraving tidy clean up spacing align automatic beautify"),
     k("page.four", "Organise bars in groups of 4", "Page", "", Line("groups"), "Groups of 4", "auto breaks system every four bars layout"),
     k("page.makesystem", "Make selection into a system", "Page", "Alt+Shift+M", Line("into-system"), "Into system", "one line together"),
     k("page.makepage", "Make selection into a page", "Page", "Ctrl+Alt+Shift+M", Line("into-page"), "Into page", "together"),
@@ -613,6 +614,7 @@ pub const TABS: &[(&str, &[(&str, &[&str])])] = &[
             ("View", &["view.pages", "view.strip", "view.vertical", "zoom.fit", "zoom.width"]),
             ("Paper", &["page.setup", "page.landscape"]),
             ("Staff size", &["page.bigger", "page.smaller"]),
+            ("Layout", &["page.organise"]),
             ("Breaks", &["page.four", "page.makesystem", "page.makepage", "page.system", "page.page", "page.lock", "page.unlock"]),
             ("Spacing", &["page.wider", "page.narrower", "page.reset"]),
             ("Align", &["align.row", "align.column"]),
@@ -1257,6 +1259,7 @@ impl App {
                 p.breaks.clear();
                 p.whole.clear();
             }),
+            "page.organise" => self.organise(),
             "page.four" => self.group_bars(4),
             "page.makesystem" => self.make_into(Break::System),
             "page.makepage" => self.make_into(Break::Page),

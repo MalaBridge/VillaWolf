@@ -804,6 +804,28 @@ struct Drawn {
     /// Room added by hand above the first staff, and above all of them together.
     lift: f32,
     hand: f32,
+    /// Organised, how each staff is related to the one above it, and the dynamics that stand
+    /// between two staves of one player: their centre below the upper staff and how far they may go.
+    neat: bool,
+    kin: Vec<usize>,
+    slide: Vec<Option<(f32, f32)>>,
+}
+/// How much wider than their bare minimum organised lines are.
+const COMFORT: f32 = 1.2;
+/// Extra room above a staff, in spaces, and its share of what is left over on a page: the same
+/// player, the same family, anyone else.
+const AIR: [f32; 3] = [0.0, 0.5, 2.0];
+const SHARE: [f32; 3] = [0.25, 0.6, 1.0];
+const BETWEEN: f32 = 3.0;
+fn kinship(s: &Score, a: usize, b: usize) -> usize {
+    let (p, q) = (s.player_of(a), s.player_of(b));
+    if s.staves[a].player == s.staves[b].player || s.staves[b].ossia.is_some() || s.staves[a].ossia.is_some() {
+        0
+    } else if p.family == q.family {
+        1
+    } else {
+        2
+    }
 }
 
 pub fn layout(s: &Score, v: &View) -> Layout {
@@ -858,6 +880,42 @@ pub fn layout(s: &Score, v: &View) -> Layout {
 
     // Best set of system breaks: least squared slack over the whole score.
     let n = un.len();
+    // What a line costs beyond its fill where the bars are organised: sections begin on a new
+    // line, phrases stay whole, and nobody has to read a dozen bars in one go.
+    let section = |b: usize| {
+        let (p, q) = (&s.bars[b - 1], &s.bars[b]);
+        q.rehearsal.is_some() || matches!(p.barline, Barline::Double | Barline::Final) || p.repeat_end > 0 || q.repeat_start
+    };
+    let mut phrase = vec![0; s.bars.len() + 1];
+    for b in 1..s.bars.len() {
+        phrase[b] = if section(b) || (b == 1 && s.bars[0].len.is_some_and(|l| l < s.time_at(0).ticks())) { 0 } else { phrase[b - 1] + 1 };
+    }
+    let cut = |b: usize| s.spans.iter().any(|x| x.kind == SpanKind::Slur && x.b0 < b && x.b1 >= b);
+    let taste = |i: usize, j: usize, slack: f64| -> f64 {
+        let (b0, end) = (un[i].b, un[j].b + un[j].n);
+        if !(b0..end).all(|b| su.neat.contains(&b)) {
+            // Organised bars and others don't share a line.
+            return slack * slack + 0.4;
+        }
+        let over = COMFORT as f64 * (1.0 - slack) - 1.0;
+        let mut cost = if over > 0.0 { 4.0 } else { 0.4 } * over * over;
+        cost += 0.02 * (j + 1 - i).saturating_sub(8) as f64;
+        cost += if (j + 1 - i) % 4 == 0 || j + 1 - i <= 2 { 0.0 } else { 0.03 };
+        // A new key or metre likes to begin a line, but music that changes all the time can't wait for it.
+        cost += 0.01 * (b0 + 1..end).filter(|b| s.bars[*b].time.is_some() || s.bars[*b].key.is_some()).count().min(3) as f64;
+        cost += 0.25 * (b0 + 1..end).filter(|b| section(*b)).count() as f64;
+        if end < s.bars.len() {
+            cost += match phrase[end] % 4 {
+                0 => 0.0,
+                2 => 0.04,
+                _ => 0.08,
+            };
+            cost += if cut(end) { 0.015 } else { 0.0 };
+        } else if slack > 0.5 && i > 0 {
+            cost += 0.3;
+        }
+        cost
+    };
     let ends = |j: usize| j + 1 == n || su.breaks.contains_key(&(un[j].b + un[j].n - 1));
     let opens = |i: usize| i == 0 || ends(i - 1);
     let breaks: Vec<(usize, usize)> = if v.strip {
@@ -877,7 +935,7 @@ pub fn layout(s: &Score, v: &View) -> Layout {
                 let z = (i..n).find(|&j| ends(j)).unwrap();
                 let end = un[z].b + un[z].n;
                 let w: f32 = un[i..=z].iter().enumerate().map(|(q, u)| (u.nat + u.tail + if q == 0 { 0.0 } else { u.head }) * sp).sum();
-                let most = if su.whole.get(&(end - 1)) == Some(&Break::System) { 1.6 } else if i > 0 || z + 1 < n { 1.12 } else { 1.0 };
+                let most = if su.whole.get(&(end - 1)) == Some(&Break::System) { 1.6 } else if i > 0 || z + 1 < n { 1.12 } else if su.is_neat(0, end) { 1.0 / COMFORT } else { 1.0 };
                 if w <= (room - courtesy(end)) * most {
                     if best[i].0 + 0.002 < best[z + 1].0 {
                         best[z + 1] = (best[i].0 + 0.002, i);
@@ -896,9 +954,11 @@ pub fn layout(s: &Score, v: &View) -> Layout {
                 }
                 let slack = ((r - w) / r.max(1.0)).max(-1.0) as f64;
                 let forced = su.breaks.contains_key(&(end - 1));
+                // A page that is as full as any other has no last line to be lenient with.
+                let lenient = forced && !su.spread.contains(&(end - 1));
                 // A bar pushed onto a line of its own looks lost; sooner loosen the lines before it.
                 let lone = j == i && un[i].n == 1 && !opens(i) && ends(j) && slack > 0.5;
-                let cost = best[i].0 + slack * slack * if forced { 0.1 } else { 1.0 } + if lone { 0.5 } else { 0.0 } + 0.002;
+                let cost = best[i].0 + if su.is_neat(un[i].b, end) { taste(i, j, slack) } else { slack * slack } * if lenient { 0.1 } else { 1.0 } + if lone { 0.5 } else { 0.0 } + 0.002;
                 if cost < best[j + 1].0 {
                     best[j + 1] = (cost, i);
                 }
@@ -932,7 +992,8 @@ pub fn layout(s: &Score, v: &View) -> Layout {
         let room = (left + avail - er.unwrap_or(0.0) - x0 - pre - tail_w).max(8.0 * sp);
         let springs: f32 = us.iter().map(|u| u.spring).sum::<f32>().max(0.1);
         let last = k + 1 == count;
-        let extra = if v.strip || (last && nat < room * 0.5 && er.is_none()) { 0.0 } else { room - nat };
+        let neat = !v.strip && su.is_neat(b0, b1);
+        let extra = if v.strip || (last && nat < room * 0.5 && er.is_none()) { if neat { nat * (COMFORT - 1.0) } else { 0.0 } } else { room - nat };
         // Text-heavy bars can be a touch too wide; squeeze evenly rather than run off the page.
         let (extra, squeeze) = if extra < 0.0 { (0.0, room / nat) } else { (extra, 1.0) };
         let mut x = x0;
@@ -961,7 +1022,11 @@ pub fn layout(s: &Score, v: &View) -> Layout {
         let sys0 = Sys { b0, b1, x0, x1, staves: vec![], bars };
         let main = vis.iter().position(|&q| s.staves[v.staves[q]].ossia.is_none()).unwrap_or(0);
         let mut bufs: Vec<Buf> = vis.iter().enumerate().map(|(r, &q)| staffdraw::staff(s, v, &sys0, v.staves[q], &an[q], r == main, sp)).collect();
-        // Stack the staves, opening up wherever the music needs it.
+        // Stack the staves, opening up wherever the music needs it. In organised lines different
+        // players stand further apart than the staves of one, and families further than that.
+        let kin: Vec<usize> = (0..bufs.len()).map(|r| if neat && r > 0 { kinship(s, bufs[r - 1].ix, bufs[r].ix) } else { 0 }).collect();
+        let tall: f32 = bufs.iter().map(|b| b.height + su.staff_gap * sp).sum();
+        let roomy = if tall + kin.iter().map(|k| AIR[*k] * sp).sum::<f32>() < (su.h - su.margins[0] - su.margins[2]) * 0.9 { 1.0 } else { 0.0 };
         let mut offs = vec![0.0f32];
         let by = |ix: usize| {
             let id = s.staves[ix].id;
@@ -971,7 +1036,7 @@ pub fn layout(s: &Score, v: &View) -> Layout {
         let mut hand = lift;
         for r in 1..bufs.len() {
             let st = &s.staves[bufs[r].ix];
-            let rule = (su.staff_gap + st.extra_gap) * sp;
+            let rule = (su.staff_gap + st.extra_gap + roomy * AIR[kin[r]]) * sp;
             let clear = if s.style.avoid_collisions { staffdraw::clearance(&bufs[r - 1], &bufs[r]) + 1.0 * sp } else { 0.0 };
             let prev_ossia = s.staves[bufs[r - 1].ix].ossia.is_some();
             let gap = if prev_ossia { clear.max(2.5 * sp) } else { rule.max(clear) };
@@ -980,6 +1045,7 @@ pub fn layout(s: &Score, v: &View) -> Layout {
             hand += own;
             offs.push(offs[r - 1] + bufs[r - 1].height + gap + own);
         }
+        let slide = (0..bufs.len()).map(|r| if neat && r + 1 < bufs.len() && kin[r + 1] == 0 { staffdraw::row_between(s, &bufs[r], &bufs[r + 1], offs[r + 1] - offs[r], sp) } else { None }).collect();
         let above = bufs.iter().zip(&offs).map(|(b, o)| b.top_extent() - o).fold(0.0, f32::max);
         let lasth = offs.last().unwrap() + bufs.last().unwrap().height;
         let below = bufs.iter().zip(&offs).map(|(b, o)| b.bottom_extent() + o - lasth).fold(0.0, f32::max);
@@ -987,7 +1053,7 @@ pub fn layout(s: &Score, v: &View) -> Layout {
         for b in &mut bufs {
             b.drop_sky();
         }
-        Drawn { sys: Sys { staves, ..sys0 }, bufs, offs, above, below, lift, hand }
+        Drawn { sys: Sys { staves, ..sys0 }, bufs, offs, above, below, lift, hand, neat, kin, slide }
     });
 
     // Pages.
@@ -999,7 +1065,8 @@ pub fn layout(s: &Score, v: &View) -> Layout {
         let w = d.sys.x1 + 10.0;
         let y = d.above + 8.0 * sp;
         let mut pg = Page { w, h, items: vec![], systems: vec![], hash: 0 };
-        place_system(s, v, drawn.remove(0), y, 0.0, sp, true, &mut pg);
+        let still = vec![0.0; d.offs.len()];
+        place_system(s, v, drawn.remove(0), y, &still, sp, true, &mut pg);
         pg.hash = hash(&pg.items);
         return Layout { pages: vec![pg], sp };
     }
@@ -1035,8 +1102,24 @@ pub fn layout(s: &Score, v: &View) -> Layout {
         let z = (a..count).find(|&q| page_ends(q)).map_or(count, |q| q + 1);
         let from = plan.len();
         while a < z {
-            let b = fill(a, z, 1.0, plan.is_empty()).0;
-            plan.push((a, b, 1.0));
+            let mut b = fill(a, z, 1.0, plan.is_empty()).0;
+            // A player turns after a right-hand page. When a rest is near, the page ends there.
+            if !v.part.is_empty() && plan.len() % 2 == 0 && b < z && b > a + 3 && drawn[a].neat {
+                let best = (0..=2).filter(|d| b - d >= a + 3).max_by_key(|d| (rests(s, v, drawn[b - d].sys.b0).min(3), std::cmp::Reverse(*d)));
+                b -= best.unwrap_or(0);
+            }
+            // One more system rather than a page with a hole in it.
+            let mut k = 1.0;
+            if drawn[a].neat && b < z {
+                let (_, _, end) = fill(a, b, 1.0, plan.is_empty());
+                let d = &drawn[b];
+                let next = d.offs.last().unwrap() + d.bufs.last().unwrap().height;
+                let more = fill(a, b + 1, 0.8, plan.is_empty()).0;
+                if more > b && limits(plan.is_empty()).1 - end > 0.5 * next {
+                    (b, k) = (more, 0.8);
+                }
+            }
+            plan.push((a, b, k));
             a = b;
         }
         // The last system isn't pushed alone onto a new page: the others move together for it,
@@ -1073,13 +1156,26 @@ pub fn layout(s: &Score, v: &View) -> Layout {
         let staff_gaps: usize = on.iter().map(|x| x.0.offs.len() - 1).sum();
         let weights = (on.len() - 1) as f32 * 2.0 + staff_gaps as f32;
         let full = 1.0 - spare / (bottom - top);
-        let each = if su.justify && weights > 0.0 && spare > 0.0 && !forced && full > if last_page { 0.8 } else { 0.55 } { (spare / weights).min(6.0 * sp).min((room / weights).max(0.0)) } else { 0.0 };
+        let neat = on.iter().all(|x| x.0.neat);
+        let each = if su.justify && weights > 0.0 && spare > 0.0 && (neat || !forced || su.spread.contains(&(on.last().unwrap().0.sys.b1 - 1))) && full > if last_page { 0.8 } else { 0.55 } { (spare / weights).min(6.0 * sp).min((room / weights).max(0.0)) } else { 0.0 };
+        // An organised page puts the air between systems and families, not inside a piano.
+        let part = |d: &Drawn| -> f32 { d.kin.iter().skip(1).map(|k| SHARE[*k]).sum() };
+        let each = if neat && each > 0.0 {
+            let weights = (on.len() - 1) as f32 * BETWEEN + on.iter().map(|x| part(&x.0)).sum::<f32>();
+            (spare.min(room.max(0.0)) / weights).min(3.0 * sp)
+        } else {
+            each
+        };
         let mut pg = Page { w: su.w, h: su.h, items: vec![], systems: vec![], hash: 0 };
         let mut shift = 0.0;
         for (q, (d, y)) in on.into_iter().enumerate() {
-            let gaps = d.offs.len() - 1;
-            place_system(s, v, d, y + shift, each, sp, first_page && q == 0, &mut pg);
-            shift += each * (gaps as f32 + 2.0);
+            let by: Vec<f32> = (0..d.offs.len()).scan(0.0, |a, r| {
+                *a += if r == 0 { 0.0 } else if neat { SHARE[d.kin[r]] } else { 1.0 };
+                Some(*a * each)
+            }).collect();
+            let grown = by.last().unwrap() + each * if neat { BETWEEN } else { 2.0 };
+            place_system(s, v, d, y + shift, &by, sp, first_page && q == 0, &mut pg);
+            shift += grown;
         }
         staffdraw::page_furniture(s, v, &mut pg, pages.len());
         pages.push(pg);
@@ -1090,11 +1186,23 @@ pub fn layout(s: &Score, v: &View) -> Layout {
     Layout { pages, sp }
 }
 
-fn place_system(s: &Score, v: &View, mut d: Drawn, y: f32, each: f32, sp: f32, first: bool, pg: &mut Page) {
+/// How many bars in a row are silent on both sides of a page turn before bar `b`, taken together.
+fn rests(s: &Score, v: &View, b: usize) -> usize {
+    let quiet = |b: &usize| v.staves.iter().all(|&i| s.cell(i, *b).voices.iter().flatten().all(|e| e.is_rest()));
+    (0..b).rev().take_while(quiet).count() + (b..s.bars.len()).take_while(quiet).count()
+}
+
+fn place_system(s: &Score, v: &View, mut d: Drawn, y: f32, by: &[f32], sp: f32, first: bool, pg: &mut Page) {
     for (r, st) in d.sys.staves.iter_mut().enumerate() {
-        st.y = y + d.offs[r] + each * r as f32;
+        st.y = y + d.offs[r] + by[r];
+        // Dynamics of a piano stand halfway between its staves, unless the lower one is in the way.
+        let low = d.slide[r].map_or(0.0, |(centre, most)| {
+            let (gap, more) = (d.offs[r + 1] - d.offs[r] - d.bufs[r].height, by[r + 1] - by[r]);
+            ((gap + more) / 2.0 - centre).min(most + more).max(0.0)
+        });
         for mut it in std::mem::take(&mut d.bufs[r].items) {
-            it.shift(0.0, st.y);
+            let own = low > 0.0 && staffdraw::in_the_row(s, &it);
+            it.shift(0.0, st.y + if own { low } else { 0.0 });
             pg.items.push(it);
         }
     }

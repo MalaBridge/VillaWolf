@@ -411,6 +411,10 @@ impl Score {
             }
             p.gaps = std::mem::take(&mut p.gaps).into_iter().map(|(k, v)| (to(k), v)).collect();
             p.edges = std::mem::take(&mut p.edges).into_iter().map(|(k, v)| (to(k), v)).collect();
+            p.spread = std::mem::take(&mut p.spread).into_iter().map(to).collect();
+            // New bars join the organised ones they are put next to.
+            let joins = p.neat.contains(&at) || at > 0 && p.neat.contains(&(at - 1));
+            p.neat = std::mem::take(&mut p.neat).into_iter().map(to).chain((at..at + n).filter(|_| joins)).collect();
         }
     }
 
@@ -483,6 +487,8 @@ impl Score {
             }
             p.gaps = std::mem::take(&mut p.gaps).into_iter().filter_map(|(k, v)| Some((to(k)?, v))).collect();
             p.edges = std::mem::take(&mut p.edges).into_iter().filter_map(|(k, v)| Some((to(k)?, v))).collect();
+            p.neat = std::mem::take(&mut p.neat).into_iter().filter_map(to).collect();
+            p.spread = std::mem::take(&mut p.spread).into_iter().filter_map(to).collect();
         }
         for s in 0..self.staves.len() {
             self.fix_ties(s);

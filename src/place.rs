@@ -268,7 +268,7 @@ fn clear_gaps(p: &mut PageSetup, bars: (usize, usize), which: &dyn Fn(Id) -> boo
     p.gaps.range_mut(bars.0..bars.1.max(bars.0)).for_each(|g| g.1.retain(|id, _| !which(*id)));
     p.gaps.retain(|_, g| !g.is_empty());
 }
-fn setup_of(s: &mut Score, sh: Showing) -> &mut PageSetup {
+pub fn setup_of(s: &mut Score, sh: Showing) -> &mut PageSetup {
     if let Showing::Part(id) = sh {
         if let Some(i) = s.parts.iter().position(|p| p.id == id) {
             return &mut s.parts[i].setup;

@@ -4,7 +4,7 @@
 //! snapshot costs a few pointer copies, not a copy of the music.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -963,6 +963,13 @@ pub struct PageSetup {
     /// Edges of systems moved by hand, by their first bar.
     #[serde(skip_serializing_if = "is_def")]
     pub edges: BTreeMap<usize, Edges>,
+    /// Bars laid out with extra care by "Organise layout": comfortable lines, air between families
+    /// and between systems, dynamics on one level.
+    #[serde(skip_serializing_if = "is_def")]
+    pub neat: BTreeSet<usize>,
+    /// Last bars of pages that end at a break and still spread their systems, as a full page does.
+    #[serde(skip_serializing_if = "is_def")]
+    pub spread: BTreeSet<usize>,
 }
 /// How far the ends of a system stand in from the margins, in spaces.
 #[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
@@ -973,6 +980,10 @@ pub struct Edges {
     pub right: Option<f32>,
 }
 impl PageSetup {
+    /// Whether any of these bars were organised.
+    pub fn is_neat(&self, b0: usize, b1: usize) -> bool {
+        self.neat.range(b0..b1.max(b0)).next().is_some()
+    }
     /// Room added by hand above a staff in the system of these bars.
     pub fn gap(&self, b0: usize, b1: usize, staff: Id) -> f32 {
         self.gaps.range(b0..b1.max(b0)).find_map(|g| g.1.get(&staff)).copied().unwrap_or(0.0)
@@ -997,6 +1008,8 @@ impl Default for PageSetup {
             gaps: BTreeMap::new(),
             gaps_strip: BTreeMap::new(),
             edges: BTreeMap::new(),
+            neat: BTreeSet::new(),
+            spread: BTreeSet::new(),
         }
     }
 }

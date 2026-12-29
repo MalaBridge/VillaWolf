@@ -48,6 +48,7 @@ mod xmllook;
 mod panes;
 mod perform;
 mod place;
+mod organise;
 mod own;
 mod repitch;
 mod rhythm;

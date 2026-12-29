@@ -73,6 +73,37 @@ pub fn clearance(a: &Buf, b: &Buf) -> f32 {
         .fold(0.0, f32::max)
 }
 
+/// Two staves of one player, as of a piano.
+fn pair(s: &Score, a: usize, b: usize) -> bool {
+    let (p, q) = (&s.staves[a], &s.staves[b]);
+    p.player == q.player && [p, q].iter().all(|x| x.kind == StaffKind::Standard && x.ossia.is_none())
+}
+/// Dynamics, hairpins and words of expression, which share one row.
+pub fn in_the_row(s: &Score, it: &Item) -> bool {
+    match it.elem {
+        Some(Elem::Mark { staff, bar, id }) => s.cell(staff, bar).marks.iter().any(|m| m.id == id && matches!(m.kind, MarkKind::Dynamic(_) | MarkKind::Text(_, TextStyle::Expression))),
+        Some(Elem::Span { id }) => s.spans.iter().any(|x| x.id == id && matches!(x.kind, SpanKind::Cresc | SpanKind::Dim)),
+        _ => false,
+    }
+}
+/// The row between two staves of one player: how far its centre is below the upper staff, and how
+/// far down it may go before it meets the lower one. `dist` is from top line to top line.
+pub fn row_between(s: &Score, a: &Buf, b: &Buf, dist: f32, sp: f32) -> Option<(f32, f32)> {
+    if !pair(s, a.ix, b.ix) {
+        return None;
+    }
+    let (mut centre, mut most) = (f32::MIN, f32::MAX);
+    for it in a.items.iter().filter(|i| i.bb[1] > a.height && in_the_row(s, i)) {
+        let c = match &it.shape {
+            Shape::Glyph { y, .. } | Shape::Text { y, .. } => y - 0.55 * sp,
+            _ => (it.bb[1] + it.bb[3]) / 2.0,
+        };
+        centre = centre.max(c - a.height);
+        most = most.min(dist + b.high(it.bb[0], it.bb[2]).unwrap_or(0.0).min(0.0) - it.bb[3] - 0.6 * sp);
+    }
+    (centre > f32::MIN).then_some((centre, most))
+}
+
 /// A chord that has found its place.
 struct P<'a, 'b> {
     c: &'b Ch<'a>,
@@ -105,6 +136,9 @@ struct D<'s> {
     gap: f32,
     ink: Ink,
     font: &'s str,
+    /// A line that was organised: rows keep one level, and stand between the staves of a piano.
+    neat: bool,
+    paired: bool,
 }
 
 /// Flat and sharp signs in names such as "Clarinet in Bb".
@@ -178,7 +212,7 @@ impl<'s> D<'s> {
     /// Line several things up on one row, unless one of them would drag the rest far away.
     fn row(&self, spans: &[(f32, f32)], up: bool, gap: f32, min: f32) -> Vec<f32> {
         let need: Vec<f32> = spans.iter().map(|&(a, b)| if up { self.above(a, b, gap, min) } else { self.below(a, b, gap, min) }).collect();
-        let far = 2.5 * self.sp;
+        let far = if self.neat { 4.5 } else { 2.5 } * self.sp;
         if up {
             let m = need.iter().copied().fold(f32::MAX, f32::min);
             need.iter().map(|n| m.max(n - far)).collect()
@@ -457,6 +491,8 @@ pub fn staff(s: &Score, v: &View, sys: &Sys, ix: usize, an: &[StaffBar], is_top:
         gap,
         ink: Ink::Ink,
         font: &s.style.text_font,
+        neat: !v.strip && v.setup.is_neat(sys.b0, sys.b1),
+        paired: !v.strip && v.setup.is_neat(sys.b0, sys.b1) && v.staves.iter().skip_while(|&&i| i != ix).nth(1).is_some_and(|&i| pair(s, ix, i)),
         b: Buf { ix, items: vec![], sp, height, bin, top: vec![f32::MAX; n], bot: vec![f32::MIN; n], ext: (0.0, height) },
     };
     let tab = st.kind == StaffKind::Tab;
@@ -1433,7 +1469,7 @@ fn rows(d: &mut D, ix: usize, bars: &[&SysBar], ps: &[P], mine: &[&Span], ends: 
             row.push((a, b, R::Hair(x, st, en)));
         }
     }
-    let ys = d.row(&row.iter().map(|r| (r.0, r.1)).collect::<Vec<_>>(), sung, 0.7, if sung { 1.0 } else { 1.2 });
+    let ys = d.row(&row.iter().map(|r| (r.0, r.1)).collect::<Vec<_>>(), sung, 0.7, if sung { 1.0 } else if d.paired { 1.7 } else { 1.2 });
     for ((a, b, r), y) in row.into_iter().zip(ys) {
         // `y` is the near edge of a row two spaces tall; `c` its centre line.
         let c = if sung { y - 0.8 * sp } else { y + 0.8 * sp };
