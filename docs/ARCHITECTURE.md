@@ -43,7 +43,8 @@ printed page use the same list, so they agree.
   players ever sound from the same recording or the same wave at once (`Manner::chair`): copies that drift against each
   other sweep like a flanger. All strings of an overdriven guitar go through one amplifier together (`Engine::amps`), since
   that is what makes chords growl. Drum strokes are chosen lighter than the dynamic mark says (`vel^1.6`).
-  `lobo <recordings> <bank> set,set*` renews only those sets. Only what a
+  Drums with brushes have their own set (`real.brush`); long notes and rolls on the snare
+  are `Way::Stir`, swirls whose loudness follows the beat. `lobo <recordings> <bank> set,set*` renews only those sets. Only what a
   score needs is prepared, on a thread of its own, in the order in which it is played.
 - **MIDI sounds stay as they were.** `perform` gives them and the MIDI file separate notes for slides and swells;
   `perform_as(…, true)` keeps those inside the note for Lobo Sounds.

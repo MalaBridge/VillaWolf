@@ -32,8 +32,12 @@ pub struct Recipe {
 /// Recordings that don't sound like their neighbours. The two of this note are nearly as pure as a
 /// flute, which stands out in a quartet.
 pub const SKIP: &[(&str, &str)] = &[("real.violin", "_C5_")];
-/// Sets that get a stronger ground tone and less of the frets and the pick.
-pub const ROUND: &[&str] = &["real.bass"];
+/// Sets that get a stronger ground tone: a small string moves too little air for the lowest notes.
+pub const DEEP: &[&str] = &["real.bass"];
+fn tom(more: bool) -> Vec<(&'static str, f32)> {
+    let top = if more { [("_vl12_rr1", 0.9), ("_vl12_rr2", 0.9)] } else { [("_vl9_rr1", 0.9), ("_vl9_rr2", 0.9)] };
+    [("_vl5_rr1", 0.2), ("_vl5_rr2", 0.2), ("_vl7_rr1", 0.5), ("_vl7_rr2", 0.5)].into_iter().chain(top).collect()
+}
 pub fn recipes() -> Vec<Recipe> {
     let mut o = vec![];
     let v3 = || vec![("_v1", 0.25), ("_v2", 0.6), ("_v3", 0.92), ("_v4", 1.0)];
@@ -135,7 +139,9 @@ pub fn recipes() -> Vec<Recipe> {
         ("real.guitar.steel", "Shinyguitar/Samples/acoustic", vec![("_vl1_rr1", 0.25), ("_vl1_rr2", 0.25), ("_vl2_rr1", 0.5), ("_vl2_rr2", 0.5), ("_vl3_rr1", 0.75), ("_vl3_rr2", 0.75), ("_vl4_rr1", 1.0)], 3.6, 0.0),
         ("real.guitar.electric", "BlackGreen/Samples/green/ord", vec![("_p_rr1", 0.3), ("_mf_rr1", 0.6), ("_f_rr1", 0.95)], 3.6, 2.0),
         ("real.guitar.nylon", "SpanishGuitar/samples", vec![(".flac", 0.7)], 3.0, 0.0),
-        ("real.bass", "Growlybass/sustain", vec![("_p_rr1", 0.4), ("_p_rr2", 0.4), ("_f_rr1", 0.85), ("_f_rr2", 0.85)], 3.0, 0.0),
+        // Old flat strings, heard at the neck: round and without frets.
+        ("real.bass", "Swagbass/notes", vec![("_p_rr1", 0.4), ("_p_rr2", 0.4), ("_f_rr1", 0.7), ("_f_rr2", 0.7), ("_fff_rr1", 0.95), ("_fff_rr2", 0.95)], 3.0, 0.0),
+        ("real.upright", "Meatbass/Samples/pizz", vec![("_vl1_rr1", 0.3), ("_vl1_rr2", 0.3), ("_vl2_rr1", 0.55), ("_vl2_rr2", 0.55), ("_vl3_rr1", 0.78), ("_vl3_rr2", 0.78), ("_vl4_rr1", 1.0), ("_vl4_rr2", 1.0)], 2.6, 0.0),
     ] {
         o.push(Recipe { set, dir, layers, make: Make::Shot { secs, rate: 32000.0 }, spread: 0.0, turns: true, every, octave: None, peak: None, wide: false, also: &[] });
     }
@@ -197,5 +203,30 @@ pub fn recipes() -> Vec<Recipe> {
     kit(81.0, "Virtuosity/Samples/perc/mid/triangle", vec![("Hit_v1_rr1", 0.5), ("Hit_v2_rr1", 1.0), ("Hit_v2_rr2", 1.0)], 3.0);
     kit(39.0, "VCSL/Idiophones/Struck Idiophones/Claps", vec![("Clap_rr1", 0.9), ("Clap_rr2", 0.9)], 0.35);
     kit(57.0, "VCSL/Idiophones/Struck Idiophones/Clash Cymbals 1", vec![("mp1", 0.4), ("ff2", 0.95)], 3.5);
+    // The same kit with brushes. The very softest strokes are left out: turned up, they hiss.
+    // Key 1 is the brush going round on the snare.
+    for (keys, dir, layers, secs) in [
+        (36.0, "kick_buzz", vec![("_vl4_rr1", 0.15), ("_vl4_rr2", 0.15), ("_vl6_rr1", 0.35), ("_vl6_rr2", 0.35), ("_vl8_rr1", 0.6), ("_vl8_rr2", 0.6), ("_vl10_rr1", 0.85), ("_vl10_rr2", 0.85)], 0.5),
+        (38.0, "snare_main", vec![
+            ("_vl3_rr1_top", 0.1), ("_vl3_rr2_top", 0.1), ("_vl5_rr1_top", 0.25), ("_vl5_rr2_top", 0.25), ("_vl5_rr3_top", 0.25), ("_vl7_rr1_top", 0.42), ("_vl7_rr2_top", 0.42), ("_vl7_rr3_top", 0.42),
+            ("_vl9_rr1_top", 0.6), ("_vl9_rr2_top", 0.6), ("_vl9_rr3_top", 0.6), ("_vl11_rr1_top", 0.78), ("_vl11_rr2_top", 0.78), ("_vl12_rr1_top", 0.95), ("_vl12_rr2_top", 0.95),
+        ], 0.9),
+        (37.0, "snare_edge", vec![("_vl4_rr1_top", 0.2), ("_vl4_rr2_top", 0.2), ("_vl7_rr1_top", 0.5), ("_vl7_rr2_top", 0.5), ("_vl10_rr1_top", 0.85), ("_vl10_rr2_top", 0.85)], 0.8),
+        (40.0, "snare_dig", vec![("_vl4_rr1_top", 0.2), ("_vl4_rr2_top", 0.2), ("_vl6_rr1_top", 0.5), ("_vl6_rr2_top", 0.5), ("_vl10_rr1_top", 0.9), ("_vl10_rr2_top", 0.9)], 1.2),
+        (42.0, "hat_closed", vec![("_vl6_rr1", 0.15), ("_vl6_rr2", 0.15), ("_vl8_rr1", 0.35), ("_vl8_rr2", 0.35), ("_vl8_rr3", 0.35), ("_vl10_rr1", 0.6), ("_vl10_rr2", 0.6), ("_vl10_rr3", 0.6), ("_vl12_rr1", 0.9), ("_vl12_rr2", 0.9)], 0.4),
+        (44.0, "hat_foot", vec![("_vl3_rr1", 0.2), ("_vl3_rr2", 0.2), ("_vl6_rr1", 0.5), ("_vl6_rr2", 0.5), ("_vl9_rr1", 0.85), ("_vl9_rr2", 0.85)], 0.45),
+        (46.0, "hat_open", vec![("_vl6_rr1", 0.2), ("_vl9_rr1", 0.45), ("_vl9_rr2", 0.45), ("_vl12_rr1", 0.75), ("_vl12_rr2", 0.75)], 2.4),
+        (49.0, "crash", vec![("_vl6_rr1", 0.2), ("_vl9_rr1", 0.5), ("_vl9_rr2", 0.5), ("_vl12_rr1", 0.85), ("_vl12_rr2", 0.85)], 3.6),
+        (51.0, "ride", vec![("_vl5_rr1", 0.15), ("_vl5_rr2", 0.15), ("_vl8_rr1", 0.35), ("_vl8_rr2", 0.35), ("_vl8_rr3", 0.35), ("_vl11_rr1", 0.6), ("_vl11_rr2", 0.6), ("_vl11_rr3", 0.6), ("_vl14_rr1", 0.9), ("_vl14_rr2", 0.9)], 3.2),
+        (41.0, "tom_floor", tom(true), 1.4),
+        (45.0, "tom_mlow", tom(true), 1.3),
+        (47.0, "tom_xmed", tom(false), 1.2),
+        (48.0, "tom_mhi", tom(false), 1.2),
+        (50.0, "tom_vhi", tom(false), 1.0),
+        (1.0, "snare_stir", vec![("stir_dl1_rr1", 0.15), ("stir_dl1_rr2", 0.15), ("stir_dl2_rr1", 0.4), ("stir_dl2_rr2", 0.4), ("stir_dl3_rr1", 0.7), ("stir_dl3_rr2", 0.7)], 7.0),
+        (2.0, "snare_flutter", vec![("flutter_rr1", 0.5), ("flutter_rr2", 0.5)], 6.0),
+    ] {
+        o.push(Recipe { set: "real.brush", dir: Box::leak(format!("SwirlyDrums/Samples/{dir}").into_boxed_str()), layers, make: Make::Kit { keys, secs, rate: 32000.0 }, spread: 0.0, turns: keys < 3.0, every: 0.0, octave: None, peak: None, wide: false, also: &[("_top.", "_btm.", 0.5)] });
+    }
     o
 }

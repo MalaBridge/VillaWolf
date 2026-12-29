@@ -36,7 +36,8 @@ fn mixed(p: &Path, r: &Recipe) -> Option<Wav> {
         w.ch.push(w.ch[0].clone());
     }
     for (dir, begins, much) in r.also {
-        let q = p.to_str()?.replace('\\', "/").replace("/mid/", &format!("/{dir}/")).replace("/mid_", &format!("/{begins}")).replace("_Mid.", "_Overhead.");
+        // Above and below the same drum.
+        let q = if dir.starts_with('_') { p.to_str()?.replace(dir, begins) } else { p.to_str()?.replace('\\', "/").replace("/mid/", &format!("/{dir}/")).replace("/mid_", &format!("/{begins}")).replace("_Mid.", "_Overhead.") };
         let Some(o) = (Path::new(&q) != p && !q.contains("/mid/")).then(|| sound(Path::new(&q))).flatten().filter(|o| o.rate == w.rate) else { continue };
         if q == p.to_str()?.replace('\\', "/") {
             continue;
@@ -225,19 +226,16 @@ fn rough(u: &[f32], v: &[f32]) -> f64 {
     }
     (ab / (aa * bb).sqrt().max(1e-12)) as f64
 }
-/// Lifts the ground tone and takes most of what lies above 1500 Hz away.
-fn round(x: &mut [f32], f: f32, rate: f32) {
+/// Lifts the ground tone, most for the lowest strings.
+fn deepen(x: &mut [f32], f: f32, rate: f32) {
     let k = |f: f32| 1.0 - (-std::f32::consts::TAU * f / rate).exp();
-    let (deep, top) = (k(f * 1.3), k(1500.0));
-    let (mut a, mut b, mut c, mut d) = (0.0, 0.0, 0.0, 0.0);
-    // Below 100 Hz a small string moves too little air.
-    let more = 3.2 * (90.0 / f).clamp(0.25, 2.0);
+    let deep = k(f * 1.3);
+    let (mut a, mut b) = (0.0, 0.0);
+    let more = 3.6 * (90.0 / f).clamp(0.25, 2.0);
     for v in x {
         a += (*v - a) * deep;
         b += (a - b) * deep;
-        c += (*v - c) * top;
-        d += (c - d) * top;
-        *v = d + 0.12 * (*v - d) + more * b;
+        *v += more * b;
     }
 }
 fn shot(t: &Take, r: &Recipe, secs: f32, rate: f32, held: bool) -> Shot<'static> {
@@ -252,8 +250,8 @@ fn shot(t: &Take, r: &Recipe, secs: f32, rate: f32, held: bool) -> Shot<'static>
         let mut lp = 0.0;
         x.iter_mut().for_each(|v| { lp += (*v - lp) * c; *v -= lp });
         x.truncate((secs * rate) as usize);
-        if recipe::ROUND.contains(&r.set) {
-            round(&mut x, hz(t.key), rate);
+        if recipe::DEEP.contains(&r.set) {
+            deepen(&mut x, hz(t.key), rate);
         }
         let ramp = (0.003 * rate) as usize;
         for i in 0..ramp.min(x.len()) {

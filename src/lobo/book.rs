@@ -171,6 +171,21 @@ fn drum(key: u8) -> (f32, f32, f32) {
         _ => (37.0, 0.0, 0.7),
     }
 }
+/// The same for brushes. What nobody played with them is taken from the other kit.
+fn brushed(key: u8, way: Way) -> Option<(f32, f32, f32)> {
+    Some(match key {
+        _ if way == Way::Stir => (1.0, 0.0, 0.8),
+        35 | 36 => (36.0, 0.0, 0.8),
+        37 | 38 | 40 => (key as f32, 0.0, 0.9),
+        41 | 43 => (41.0, (key - 41) as f32, 1.0),
+        45 | 47 | 48 | 50 => (key as f32, 0.0, 1.0),
+        42 | 46 => (key as f32, 0.0, 0.8),
+        44 => (44.0, 0.0, 0.7),
+        49 | 55 | 57 => (49.0, if key == 55 { 4.0 } else if key == 57 { 1.5 } else { 0.0 }, 1.2),
+        51 | 53 | 59 => (51.0, if key == 59 { 1.5 } else { 0.0 }, 0.9),
+        _ => return None,
+    })
+}
 /// The recording nearest to a key and a strength. A note that comes again (`take`) gets another
 /// recording, or that of a neighbour, because nobody plays a note twice in exactly the same way.
 fn nearest(set: &str, key: f32, loud: f32, take: u8, chair: u8) -> Option<(usize, f32)> {
@@ -198,7 +213,7 @@ fn first(set: &str, key: f32, loud: f32, take: u8) -> Option<(usize, f32)> {
         same.into_iter().filter(|i| (l[*i].loud - loud).abs() < d + 0.001).collect()
     };
     let mut takes = best(near);
-    if takes.len() == 1 && take % 2 == 1 && near + 0.3 < REACH && set != "real.kit" {
+    if takes.len() == 1 && take % 2 == 1 && near + 0.3 < REACH && set != "real.kit" && set != "real.brush" {
         let other = l.iter().map(|e| (e.key - key).abs()).filter(|d| *d > near + 0.3).fold(f32::MAX, f32::min);
         if other <= REACH {
             near = other;
@@ -324,15 +339,20 @@ pub fn plan(h: &Hit) -> Plan {
     // Loud drums that are turned down still sound loud: a soft stroke is a much lighter one.
     let touch = if m.inst == Inst::Drums { h.vel.powf(1.6) } else { h.vel };
     let once = |set, key: f32, gain| nearest(set, key, h.vel, m.take, m.chair).map(|n| Plan::Once { id: Id::Once(set, n.0), up: key - n.1, gain, tint: 0.0, damp: 0.0 });
+    let jazz = m.jazz && m.inst == Inst::Contrabass && matches!(m.way, Way::Pizz | Way::Snap);
+    if let Some(p) = jazz.then(|| once("real.upright", key, 1.0)).flatten() {
+        return p;
+    }
     if let Some(p) = short(m.inst, m.way).and_then(|s| once(s, key, 1.0)).or_else(|| blown(h)) {
         return p;
     }
     match m.inst.family() {
         Family::Fretted => return guitar(h).unwrap_or(Plan::String),
         Family::Drums => {
-            let (k, up, gain) = drum(h.key);
-            if let Some((i, _)) = nearest("real.kit", k, touch, m.take, 0) {
-                return Plan::Once { id: Id::Once("real.kit", i), up, gain, tint: 0.0, damp: 0.0 };
+            let brush = brushed(h.key, m.way).filter(|_| m.brush);
+            let (set, (k, up, gain)) = brush.map_or_else(|| ("real.kit", drum(h.key)), |b| ("real.brush", b));
+            if let Some((i, _)) = nearest(set, k, touch, m.take, 0) {
+                return Plan::Once { id: Id::Once(set, i), up, gain, tint: 0.0, damp: 0.0 };
             }
         }
         Family::Struck => {
@@ -792,7 +812,7 @@ pub mod tests {
     fn the_sound_file_has_everything() {
         let l = library();
 
-        for set in ["violins.short", "violins.pizz", "real.piano", "real.horn", "real.flute.short", "real.oboe.vib", "real.violins", "real.guitar.steel", "real.guitar.nylon", "real.guitar.electric", "real.bass", "real.kit", "timpani", "bells", "trumpet.harmon", "horn.stopped"] {
+        for set in ["violins.short", "violins.pizz", "real.piano", "real.horn", "real.flute.short", "real.oboe.vib", "real.violins", "real.guitar.steel", "real.guitar.nylon", "real.guitar.electric", "real.bass", "real.kit", "real.brush", "real.upright", "timpani", "bells", "trumpet.harmon", "horn.stopped"] {
             assert!(l.get(set).is_some_and(|l| l.len() >= 3), "{set}");
         }
         for k in 27..88 {

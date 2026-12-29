@@ -139,6 +139,9 @@ mod tests {
         let of = |n: &str| perform_as(&l.iter().find(|x| x.0 == n).unwrap().1, true).hits;
         assert!(of("upright bass").iter().all(|h| h.manner.way == super::read::Way::Pizz && h.manner.jazz && h.manner.inst == Inst::Contrabass));
         assert!(of("jazz tenor sax").iter().all(|h| h.manner.jazz) && of("alto sax").iter().all(|h| !h.manner.jazz));
+        let b = of("jazz brushes");
+        assert!(b.iter().all(|h| h.manner.brush) && b.iter().filter(|h| h.manner.way == super::read::Way::Stir).count() == 7);
+        assert!(of("drums").iter().all(|h| !h.manner.brush && h.manner.way != super::read::Way::Stir));
         assert!(of("overdrive guitar").iter().all(|h| h.manner.drive > 0.5) && of("electric guitar").iter().all(|h| h.manner.drive == 0.0));
     }
     #[test]
@@ -308,9 +311,35 @@ mod tests {
             }
             s
         };
+        // Brushes: the ride with swirls under it, then taps, and swirls alone at the end.
+        let brushes = {
+            use crate::model::Pitch;
+            let mut s = swing(crate::edit::blank("", "VillaWolf", &["drum-kit"], 8, TimeSig::new(4, 4), 0, 116.0));
+            let hit = |base: i8, d: &[(i32, Head)], stem: i8, art: u32| Event { stem, art, ..Event::new(Dur::new(base, 0), d.iter().map(|d| Note { head: d.1, ..Note::new(Pitch::from_diatonic(d.0, 0)) }).collect()) };
+            let n = Head::default();
+            for b in 0..8 {
+                let c = s.cell_mut(0, b);
+                if b == 7 {
+                    c.voices[0] = vec![hit(0, &[(35, n)], 1, 0)];
+                    continue;
+                }
+                if b == 3 {
+                    c.voices[0] = [35, 35, 37, 37, 34, 34, 35, 35].iter().enumerate().map(|(i, d)| hit(3, &[(*d, n)], 1, if i % 2 == 0 { 0 } else { art::ACCENT })).collect();
+                    continue;
+                }
+                let x = Head::Cross;
+                c.voices[0] = vec![hit(2, &[(38, x)], 1, 0), hit(3, &[(38, x)], 1, art::ACCENT), hit(3, &[(38, x)], 1, 0), hit(2, &[(38, x)], 1, 0), hit(3, &[(38, x)], 1, art::ACCENT), hit(3, &[(38, x)], 1, 0)];
+                c.voices[1] = if b < 3 { vec![hit(1, &[(35, n)], -1, 0), hit(1, &[(35, n)], -1, 0)] } else { vec![hit(2, &[(31, n)], -1, 0), hit(2, &[(35, n)], -1, 0), hit(2, &[(31, n)], -1, 0), hit(3, &[(35, n)], -1, 0), hit(3, &[(35, n)], -1, 0)] };
+            }
+            for (b, d) in [(0, "p"), (3, "mf"), (7, "mp")] {
+                s.cell_mut(0, b).marks.push(Mark { id: new_id(), tick: 0, kind: MarkKind::Dynamic(d.into()), dx: 0.0, dy: 0.0, look: Default::default() });
+            }
+            say(s, &[(0, "brushes")])
+        };
         let picking = "a2:e e3 a3 c4 e4 c4 a3 e3 | f2:e c3 f3 a3 c4 a3 f3 c3 | c3:e g3 c4 e4 g4 e4 c4 g3 | g2:e d3 g3 b3 d4 b3 g3 d3 | a2+e3+a3+c4+e4:h g2+d3+g3+b3+d4 | f2+c3+f3+a3+c4:h g2+d3+g3+b3+d4 | a4:q g4:e e4 d4:q c4:e a3 | a2+e3+a3+c4+e4:w";
         vec![
             ("drums", drums),
+            ("jazz brushes", brushes),
             ("classical guitar", one("guitar", 0, 88.0, &[], &[picking])),
             ("acoustic guitar", one("guitar-tab", 0, 100.0, &[], &[picking])),
             ("electric guitar", one("electric-guitar", 0, 92.0, &[], &[picking])),

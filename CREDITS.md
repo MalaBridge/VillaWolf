@@ -49,7 +49,9 @@ makers gave to the public domain ([CC0 1.0](https://creativecommons.org/publicdo
 | [Versilian Community Sample Library](https://github.com/sgossner/VCSL) | Versilian Studios and contributors |
 | [Shinyguitar](https://github.com/sfzinstruments/karoryfer.shinyguitar) (steel strings) | Karoryfer Samples |
 | [Black And Green Guitars](https://github.com/sfzinstruments/karoryfer.black-and-green-guitars) (electric) | Karoryfer Samples |
-| [Growlybass](https://github.com/sfzinstruments/karoryfer.growlybass) (electric bass) | Karoryfer Samples |
+| [Swagbass](https://github.com/sfzinstruments/karoryfer.swagbass) (electric bass) | Karoryfer Samples: D. Smolken |
+| [Meatbass](https://github.com/sfzinstruments/karoryfer.meatbass) (plucked upright bass) | Karoryfer Samples: played by D. Smolken, recorded by Ludwik Zamenhof |
+| [Swirly Drums](https://github.com/sfzinstruments/karoryfer.swirly-drums) (drum kit with brushes) | Karoryfer Samples |
 | [Spanish Classical Guitar](https://github.com/freepats/spanish-classical-guitar) | roberto.org, for the FreePats project |
 | [Virtuosity Drums](https://github.com/sfzinstruments/virtuosity_drums) | Versilian Studios; played by Austin McMahon at Virtuosity Musical Instruments, Boston |
 

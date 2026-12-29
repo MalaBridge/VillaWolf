@@ -62,6 +62,8 @@ pub struct Voice {
     pub force: f32,
     /// Seconds a glide takes.
     slow: f32,
+    /// Where a recording from one microphone sits: left above 0.
+    lean: f32,
 }
 /// How much of the breath a loudness lets through: all of it at p, none at mp. Who blows harder
 /// has a full tone again.
@@ -189,6 +191,7 @@ impl Voice {
             drive: m.drive,
             force: 0.1 * 10f32.powf((h.vel - 1.0) * 1.7),
             slow: 0.022,
+            lean: 0.0,
         };
         let sax = matches!(m.inst, Inst::SopranoSax | Inst::AltoSax | Inst::TenorSax | Inst::BaritoneSax);
         let mut scale = 1.0;
@@ -204,7 +207,8 @@ impl Voice {
                 // Softer than it was recorded is duller too.
                 let d = if family == Family::Drums { h.vel.powf(1.6) } else { h.vel } - b.loud;
                 // A light stroke has less of a click and less sizzle than the same drum turned down.
-                let light = if family == Family::Drums { (0.62 - h.vel).max(0.0) } else { 0.0 };
+                // Brushes are light by themselves.
+                let light = if family == Family::Drums && !m.brush { (0.62 - h.vel).max(0.0) } else { 0.0 };
                 let d = d - light * 1.4;
                 let cut = if d < -0.02 { 1.0 - (-TAU * (15000.0 * 2f32.powf(d * 5.0)) / rate).exp() } else { 1.0 };
                 let bowed = family == Family::Bowed;
@@ -221,7 +225,27 @@ impl Voice {
                     v.attack = 1.0 / (1.0 + rate * 0.008 * light);
                     v.gain *= 10f32.powf(-light * 0.5);
                 }
+                if m.jazz && m.inst == Inst::Contrabass && matches!(m.way, Way::Pizz | Way::Snap) {
+                    // The string sounds until the finger goes to the next note.
+                    (v.rings, v.end, v.release) = (false, (secs * 1.06 * rate) as u32, (-4.6 / (0.14 * rate)).exp());
+                }
+                if m.brush && b.y.is_empty() {
+                    v.lean = match h.key {
+                        42 | 44 | 46 => 0.3,
+                        49 | 55 | 57 => 0.35,
+                        51 | 53 | 59 => -0.35,
+                        41 | 43 => -0.3,
+                        45 | 47 => -0.1,
+                        48 | 50 => 0.12,
+                        _ => 0.0,
+                    };
+                }
                 match m.way {
+                    Way::Stir => {
+                        // Nobody hears where the brush begins, only that it goes round.
+                        (v.rings, v.attack, v.release) = (false, 1.0 / (0.03 * rate), (-4.6 / (0.16 * rate)).exp());
+                        v.gain /= 10f32.powf((h.vel - 1.0) * 1.7);
+                    }
                     Way::Snap => v.tick = 0.9,
                     Way::Legno => {
                         v.tick = 0.5;
@@ -428,7 +452,7 @@ impl Voice {
                 let fall = if falls { 10f32.powf(b.fall * step as f32 / b.rate / 20.0) } else { 1.0 } * if *damp > 0.0 { 10f32.powf(-*damp / rate / 20.0) } else { 1.0 };
                 let edge = 1.0 - (-TAU * 900.0 / rate).exp();
                 let mut run = Run::new(*at, step, step, b, n);
-                is_wide = !b.y.is_empty();
+                is_wide = !b.y.is_empty() || self.lean != 0.0;
                 for (o, y) in block.iter_mut().zip(&mut wide) {
                     let (k, w) = run.next();
                     if !round && k >= b.x.len() {
@@ -442,7 +466,9 @@ impl Voice {
                         *low += (*o - *low) * edge;
                         *o = *low * (1.0 - 0.45 * tint.max(0.0)) + (*o - *low) * if *tint > 0.0 { 1.0 + 0.6 * *tint } else { 1.0 + 0.8 * *tint };
                     }
-                    if is_wide {
+                    if self.lean != 0.0 {
+                        *y = *o * self.lean;
+                    } else if is_wide {
                         lp[1] += (pick(b, &b.y, k, w) * (*fell / 32768.0) - lp[1]) * *cut + 1e-18;
                         *y = lp[1];
                     }
@@ -508,7 +534,7 @@ impl Voice {
             }
         }
         // ---- together
-        let loud = if matches!(self.kind, Kind::Held { .. } | Kind::Blown { .. }) { 10f32.powf((level - 1.0) * 1.7) * (level / 0.08).min(1.0) } else { 1.0 };
+        let loud = if matches!(self.kind, Kind::Held { .. } | Kind::Blown { .. }) || self.manner.way == Way::Stir { 10f32.powf((level - 1.0) * 1.7) * (level / 0.08).min(1.0) } else { 1.0 };
         let to = loud * swell * wobble * self.gain;
         if self.t == 0 {
             self.was = to;

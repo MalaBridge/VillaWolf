@@ -204,6 +204,8 @@ pub enum Way {
     /// One stroke of a tremolo or roll.
     Stroke,
     Flutter,
+    /// A brush going round on the snare drum.
+    Stir,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
 pub enum Place {
@@ -251,6 +253,8 @@ pub struct Manner {
     pub drive: f32,
     /// The way of a jazz player.
     pub jazz: bool,
+    /// Drums played with brushes.
+    pub brush: bool,
 }
 
 /// One thing that words above the staff change.
@@ -268,6 +272,7 @@ pub enum Say {
     /// The amplifier of an electric guitar.
     Drive(f32),
     Jazz(bool),
+    Brush(bool),
 }
 /// The state that words have brought about.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -282,10 +287,11 @@ pub struct State {
     /// None as long as no words say it.
     pub drive: Option<f32>,
     pub jazz: Option<bool>,
+    pub brush: bool,
 }
 impl Default for State {
     fn default() -> State {
-        State { way: Way::Ord, place: Place::Ord, mute: Mute::No, vib: 1.0, tutti: None, joined: false, air: 0.0, drive: None, jazz: None }
+        State { way: Way::Ord, place: Place::Ord, mute: Mute::No, vib: 1.0, tutti: None, joined: false, air: 0.0, drive: None, jazz: None, brush: false }
     }
 }
 impl State {
@@ -301,6 +307,7 @@ impl State {
                 Say::Air(a) => self.air = a,
                 Say::Drive(d) => self.drive = Some(d),
                 Say::Jazz(j) => self.jazz = Some(j),
+                Say::Brush(b) => self.brush = b,
             }
         }
     }
@@ -327,6 +334,13 @@ pub fn says(words: &str, f: Family) -> Vec<Say> {
             o.push(Drive(if without { 0.0 } else { much }));
         } else if word(&["clean"]) {
             o.push(Drive(0.0));
+        }
+    }
+    if f == Family::Drums {
+        if starts(&["brush", "besen", "jazzbesen", "spazzol", "escobill", "vassour"]) || word(&["balais"]) {
+            o.push(Brush(!without));
+        } else if starts(&["stick", "stöck", "baguette", "bacchett", "baquet", "mallet"]) {
+            o.push(Brush(false));
         }
     }
     if word(&["jazz", "jazzy", "subtone", "sub-tone"]) {

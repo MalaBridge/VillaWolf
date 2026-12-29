@@ -910,6 +910,7 @@ impl Canvas {
             Words::Dynamic => ("Dynamic", &["pp", "p", "mp", "mf", "f", "ff", "sfz"]),
             Words::Text(TextStyle::Technique) => ("Technique", match app.score.as_ref().and_then(|s| s.player(s.staves.get(ty.staff)?.player)).map(|p| Inst::of(&p.instr)).map(|i| (i, i.family())) {
                 Some((Inst::ElectricGuitar | Inst::ElectricBass, _)) => &["overdrive", "dist.", "crunch", "clean", "sul pont.", "sul tasto", "ord."],
+                Some((Inst::Drums, _)) => &["brushes", "sticks"],
                 Some((_, Family::Fretted)) => &["sul pont.", "sul tasto", "dolce", "pizz.", "ord."],
                 Some((Inst::SopranoSax | Inst::AltoSax | Inst::TenorSax | Inst::BaritoneSax, _)) => &["jazz", "classical", "breathy", "air only", "flutter", "non vib.", "ord."],
                 Some((_, Family::Wind)) => &["breathy", "air only", "flutter", "non vib.", "ord."],

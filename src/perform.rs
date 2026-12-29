@@ -331,6 +331,8 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
         let reader = full.then(|| Reader::new(s, si, &starts));
         // Loudness inside notes: hit → moments.
         let mut swells: HashMap<usize, Vec<(f64, f32)>> = HashMap::new();
+        // Brushes that go round: the hit, seconds since the beat, seconds of a beat.
+        let mut stirs: Vec<(usize, f64, f64)> = vec![];
         for v in 0..4 {
             // Notes still ringing because of a tie: key → index of the hit.
             let mut open: HashMap<u8, usize> = HashMap::new();
@@ -472,6 +474,8 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
                             push(&mut p, a - back, d, n.pitch.midi().clamp(0, 127) as u8, vel * 0.85, tk, Q / 8);
                         }
                     }
+                    // On the snare, brushes go round as long as a note lasts, once every beat.
+                    let round = |key: u8, tied: bool| full && manner.brush && matches!(key, 38 | 40) && e.slash == Slash::No && (tied || e.trem > 0 || len >= 2 * Q);
                     let was = std::mem::take(&mut open);
                     let roll = if e.arpeggio { 0.035 } else if e.play.rasg { 0.022 } else if e.play.brush != 0 { 0.012 } else { 0.0 };
                     let mut order: Vec<usize> = (0..keys.len()).collect();
@@ -512,6 +516,15 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
                                 list.extend(if swell.is_empty() { vec![(a, now)] } else { swell.clone() });
                             }
                             touches.extend(touch(h, i, a));
+                            if tied {
+                                open.insert(key, h);
+                            }
+                            continue;
+                        }
+                        if round(key, tied) {
+                            let h = push(&mut p, a, z - a, key, vel, t, tks);
+                            p.hits[h].manner.way = Way::Stir;
+                            stirs.push((h, a - sec(t - t % Q), sec(t - t % Q + Q) - sec(t - t % Q)));
                             if tied {
                                 open.insert(key, h);
                             }
@@ -588,6 +601,20 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
                     t = end;
                 }
             }
+        }
+        for (h, into, beat) in stirs {
+            // Each time round the brush is quickest shortly after the beat.
+            let hit = &mut p.hits[h];
+            let mut l = vec![];
+            for k in 0..=((hit.dur + into) / beat).ceil() as usize {
+                for (x, less) in [(0.0, 0.1), (0.18, 0.0), (0.55, 0.12), (0.9, 0.26)] {
+                    let at = ((k as f64 + x) * beat - into) / hit.dur;
+                    if (0.0..=1.0).contains(&at) {
+                        l.push((at as f32, (hit.vel - less).max(0.03)));
+                    }
+                }
+            }
+            hit.manner.swell = l;
         }
         for (h, list) in swells {
             let hit = &mut p.hits[h];
@@ -666,7 +693,7 @@ impl Reader {
             now.way = Way::Pizz;
         }
         let drive = if matches!(inst, Inst::ElectricGuitar | Inst::ElectricBass) { now.drive.unwrap_or(match program { 29 => 0.6, 30 => 0.95, _ => 0.0 }) } else { 0.0 };
-        let mut m = Manner { way: now.way, place: now.place, mute: now.mute, vib: now.vib, legato: now.joined, air: now.air, drive, jazz, ..Default::default() };
+        let mut m = Manner { way: now.way, place: now.place, mute: now.mute, vib: now.vib, legato: now.joined, air: now.air, drive, jazz, brush: now.brush, ..Default::default() };
         // A choir is a section by its nature; one singer steps out of it with "solo".
         m.inst = match now.tutti.or((inst.family() == Family::Bowed).then_some(sections)) {
             Some(true) => inst.tutti(),
