@@ -648,6 +648,8 @@ impl Engine {
                 true
             });
             let mut lobo = [[0.0f32; 2]; BLOCK];
+            // What stands so close to the microphone that less of it reaches the room.
+            let mut close = [[0.0f32; 2]; BLOCK];
             self.amps.iter_mut().for_each(Amp::clear);
             let amps = &mut self.amps;
             self.lobo.retain_mut(|v| {
@@ -666,9 +668,13 @@ impl Engine {
                 let (mut x, mut y) = ([0.0f32; BLOCK], [0.0f32; BLOCK]);
                 let on = v.render(&mut x[..n], &mut y[..n], rate);
                 let (l, r) = (a.cos() * g, a.sin() * g);
-                for (o, (x, y)) in lobo.iter_mut().zip(x[..n].iter().zip(&y)) {
-                    o[0] += (x + y) * l;
-                    o[1] += (x - y) * r;
+                let far = v.far();
+                for ((o, c), (x, y)) in lobo.iter_mut().zip(&mut close).zip(x[..n].iter().zip(&y)) {
+                    let (l, r) = ((x + y) * l, (x - y) * r);
+                    o[0] += l * far;
+                    o[1] += r * far;
+                    c[0] += l * (1.0 - far);
+                    c[1] += r * (1.0 - far);
                 }
                 on
             });
@@ -712,7 +718,7 @@ impl Engine {
                         wet = y;
                     }
                     // Soft ceiling, so big tuttis never crackle.
-                    let x = ((dry[i][side] * 0.34 + wet) * 1.4 + lobo[i][side] + band[i][side]) * self.master;
+                    let x = ((dry[i][side] * 0.34 + wet) * 1.4 + lobo[i][side] + close[i][side] + band[i][side]) * self.master;
                     chunk[i * 2 + side] = x / (1.0 + x.abs().max(0.6) - 0.6);
                 }
             }

@@ -119,21 +119,6 @@ mod tests {
         }
     }
     #[test]
-    fn breath_is_for_soft_notes() {
-        let play = |air: f32, vel: f32| {
-            let mut h = hit(Inst::Flute, 72, vel, 1.5);
-            h.manner.air = air;
-            alone(&h, 1.2, 32000.0)
-        };
-        // From mp on nothing of it is left.
-        assert_eq!(play(0.5, 0.51), play(0.0, 0.51));
-        assert_eq!(play(0.5, 0.88), play(0.0, 0.88));
-        assert_ne!(play(0.5, 0.39), play(0.0, 0.39));
-        // Air alone never gets louder than at p.
-        let (p, f) = (rms(&play(1.0, 0.39)), rms(&play(1.0, 0.88)));
-        assert!((f / p - 1.0).abs() < 0.05, "{p} {f}");
-    }
-    #[test]
     fn jazz_words_change_the_player() {
         let l = solos();
         let of = |n: &str| perform_as(&l.iter().find(|x| x.0 == n).unwrap().1, true).hits;
@@ -344,7 +329,6 @@ mod tests {
             ("acoustic guitar", one("guitar-tab", 0, 100.0, &[], &[picking])),
             ("electric guitar", one("electric-guitar", 0, 92.0, &[], &[picking])),
             ("electric bass", one("bass-guitar", 0, 100.0, &[], &["a1:q. a1:e c2:q e2 | f1:q. f1:e a1:q c2 | c2:q. c2:e e2:q g2 | g1:q. g1:e b1:q d2 | a1:e a1:! a2 a1:! g1 g1:! g2 g1:! | f1:e f1:! f2 f1:! g1 g1:! g2 g1:! | a1:q g1:e e1 d2:q c2:e b1 | a1:w"])),
-            ("breathy flute", loud(say(one("flute", 0, 72.0, w, &["a4:q. b4:e c5:q e5 | d5:h. b4:q | e5:q. f5:e g5:q a5 | e5:w | a4:q. b4:e c5:q e5 | d5:h. b4:q | c5:h b4 | a4:w"]), &[(0, "breathy"), (6, "air only")]), &[(0, "p"), (2, "pp"), (4, "f"), (6, "pp")])),
             ("overdrive guitar", loud(say(one("electric-guitar", 0, 112.0, &[], &["a2+e3+a3:q. a2+e3+a3:e r:q c3+g3+c4 | d3+a3+d4:q. d3+a3+d4:e r:q c3+g3 | a2+e3+a3:q. a2+e3+a3:e r:q c3+g3+c4 | g2+d3+g3:h a2+e3+a3 | a4:q. c5:e d5:q e5 | g5:e e5 d5 c5 a4:h | c5:q d5:e c5 a4:q g4 | a4:w"]), &[(0, "overdrive"), (4, "dist.")]), &[(0, "mf"), (4, "f")])),
             ("jazz tenor sax", swing(loud(one("tenor-sax", 0, 112.0, &[], &["r:e d3 f3 a3 c4:q. a3:e | b3:e d4 a3 f3 g3:h | r:e e3 g3 b3 d4:q bb3:e g3 | e3:h. r:q | a3:e c4 e4 g4 f4:q d4 | b3:e g3 ab3 a3 b3:q d4 | c4:h. a3:q | g3:w"]), &[(0, "p"), (2, "mf"), (4, "f"), (6, "p")]))),
             ("upright bass", swing(loud(one("upright-bass", 0, 120.0, &[], &["d2:q f2 a2 ab2 | g2:q b2 d3 db3 | c3:q g2 e2 g2 | a2:q g2 f2 e2 | d2:q e2 f2 a2 | g2:q f2 d2 db2 | c2:q e2 g2 b2 | c3:h c2"]), &[(0, "mf"), (6, "f")]))),

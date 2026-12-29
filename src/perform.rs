@@ -693,7 +693,7 @@ impl Reader {
             now.way = Way::Pizz;
         }
         let drive = if matches!(inst, Inst::ElectricGuitar | Inst::ElectricBass) { now.drive.unwrap_or(match program { 29 => 0.6, 30 => 0.95, _ => 0.0 }) } else { 0.0 };
-        let mut m = Manner { way: now.way, place: now.place, mute: now.mute, vib: now.vib, legato: now.joined, air: now.air, drive, jazz, brush: now.brush, ..Default::default() };
+        let mut m = Manner { way: now.way, place: now.place, mute: now.mute, vib: now.vib, legato: now.joined, drive, jazz, brush: now.brush, ..Default::default() };
         // A choir is a section by its nature; one singer steps out of it with "solo".
         m.inst = match now.tutti.or((inst.family() == Family::Bowed).then_some(sections)) {
             Some(true) => inst.tutti(),

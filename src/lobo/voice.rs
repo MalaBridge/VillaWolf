@@ -54,9 +54,8 @@ pub struct Voice {
     seed: u32,
     /// Samples to wait: no two players, and no two fingers, begin at the very same moment.
     wait: u32,
-    /// Audible breath, how much of it in the scale of the sound, and what is left of the tone.
+    /// The little air in the soft tones of a jazz saxophone, and how much of it in the scale of the sound.
     breath: Option<(Breath, f32)>,
-    tone: f32,
     /// The amplifier it goes through, and how strong the score wants it there.
     pub drive: f32,
     pub force: f32,
@@ -70,8 +69,8 @@ pub struct Voice {
 fn hush(level: f32) -> f32 {
     ((0.48 - level) / 0.07).clamp(0.0, 1.0)
 }
-/// The loudness of air alone, which nobody can blow louder.
-const AIR: f32 = 0.39;
+/// How much of a jazz saxophone's soft tone is air.
+const AIR: f32 = 0.24;
 fn line_at(c: &[(f32, f32)], t: f32) -> f32 {
     let i = c.partition_point(|p| p.0 <= t);
     match (i.checked_sub(1).map(|i| c[i]), c.get(i)) {
@@ -187,7 +186,6 @@ impl Voice {
                 _ => 0,
             },
             breath: None,
-            tone: 1.0,
             drive: m.drive,
             force: 0.1 * 10f32.powf((h.vel - 1.0) * 1.7),
             slow: 0.022,
@@ -322,18 +320,15 @@ impl Voice {
             }
         }
         // A jazz saxophone always has some air in its soft tones.
-        v.manner.air = if m.jazz && sax { m.air.max(0.24) } else { m.air };
-        let m = &v.manner;
-        if m.air > 0.0 && matches!(family, Family::Wind | Family::Brass | Family::Voice) {
-            let odd = matches!(m.inst, Inst::Clarinet | Inst::BassClarinet);
+        if m.jazz && sax {
             let f = 440.0 * 2f32.powf((h.key as f32 - 69.0) / 12.0);
-            v.breath = Some((Breath::new(f, odd, rate, seed ^ 0x6D2B_79F5), 0.1 * m.air.powf(1.3) / scale));
-            v.tone = 1.0 - 0.95 * m.air.powf(1.5);
-            if m.air > 0.3 && (m.air > 0.98 || hush(m.swell.first().map_or(v.vel, |s| s.1)) > 0.0) {
-                v.attack = v.attack.min(1.0 / (rate * 0.05));
-            }
+            v.breath = Some((Breath::new(f, rate, seed ^ 0x6D2B_79F5), 0.1 * AIR.powf(1.3) / scale));
         }
         Some(v)
+    }
+    /// How much of it the room hears. A jazz bass is recorded close by.
+    pub fn far(&self) -> f32 {
+        if self.manner.jazz && self.manner.inst == Inst::Contrabass { 0.3 } else { 1.0 }
     }
     /// The left hand goes on with a string that sounds already.
     pub fn carry(&mut self, h: &Hit, rate: f32) {
@@ -381,14 +376,8 @@ impl Voice {
         }
         // ---- loudness
         let level = if self.manner.swell.is_empty() { self.vel } else { line_at(&self.manner.swell, along.min(1.0)) };
-        let (hush, level, stress) = if self.breath.is_none() {
-            (0.0, level, self.accent)
-        } else if self.manner.air > 0.98 {
-            (1.0, level.min(AIR), 0.0)
-        } else {
-            (hush(level), level, self.accent)
-        };
-        let level = (level + stress * (0.35 + 0.65 * (-secs / 0.14).exp())).clamp(0.0, 1.0);
+        let hush = if self.breath.is_some() { hush(level) } else { 0.0 };
+        let level = (level + self.accent * (0.35 + 0.65 * (-secs / 0.14).exp())).clamp(0.0, 1.0);
         let swell = match self.fade {
             0 => 1.0,
             1 => along.min(1.0),
@@ -495,7 +484,7 @@ impl Voice {
                     self.step = to;
                 }
                 // Softer than recorded is duller, louder is brighter.
-                let d = level * swell.max(0.3) - b.loud - self.manner.air * hush * 0.25;
+                let d = level * swell.max(0.3) - b.loud - AIR * hush * 0.25;
                 let (cut, more) = if d < 0.0 { (15000.0 * 2f32.powf(d * 4.5) * *dark, 0.0) } else if *dark < 1.0 { (15000.0 * *dark, 0.0) } else { (2000.0, (d * 1.5).min(0.8)) };
                 let cut = 1.0 - (-TAU * cut / rate).exp();
                 let mut run = Run::new(*at, self.step, to, b, n);
@@ -527,7 +516,7 @@ impl Voice {
             }
         }
         if let Some((b, much)) = &mut self.breath {
-            let tone = 1.0 - (1.0 - self.tone) * hush;
+            let tone = 1.0 - 0.95 * AIR.powf(1.5) * hush;
             block.iter_mut().for_each(|o| *o *= tone);
             if hush > 0.0 {
                 b.run(block, *much * hush, rate);

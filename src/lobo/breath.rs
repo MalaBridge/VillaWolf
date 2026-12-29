@@ -23,9 +23,8 @@ pub struct Breath {
 const MOUTH: [(f32, f32, f32); 4] = [(620.0, 1.3, -3.0), (1500.0, 1.7, -5.0), (3100.0, 1.6, -17.0), (6200.0, 1.2, -27.0)];
 
 impl Breath {
-    /// `odd`: a tube closed at one end, which has every second resonance only.
-    pub fn new(f: f32, odd: bool, rate: f32, seed: u32) -> Breath {
-        let tube = (0..7).map(|i| (f * if odd { 2 * i + 1 } else { i + 1 } as f32, 11.0 + 2.0 * i as f32, -1.0 - 2.6 * i as f32));
+    pub fn new(f: f32, rate: f32, seed: u32) -> Breath {
+        let tube = (0..7).map(|i| (f * (i + 1) as f32, 11.0 + 2.0 * i as f32, -1.0 - 2.6 * i as f32));
         let bands = tube
             .chain(MOUTH)
             .filter(|b| b.0 < rate * 0.42 && b.0 > 90.0)
