@@ -42,7 +42,7 @@ printed page use the same list, so they agree.
   short, and an end that goes round. Loudness inside a note changes their level and brightness, never the recording.
   How a held note
   begins is evened out and shaped by `rises` in `voice.rs` (seconds from a tenth to nine tenths, per instrument); `habit` says how
-  it ends. Other bowing (muted, near the bridge, without vibrato) is rebuilt from the strength of the harmonics over time. No two
+  it ends. `staccato` gives dotted notes their own beginning, length and weight, whatever the recording did. Other bowing (muted, near the bridge, without vibrato) is rebuilt from the strength of the harmonics over time. No two
   players ever sound from the same recording or the same wave at once (`Manner::chair`): copies that drift against each
   other sweep like a flanger. All strings of an overdriven guitar go through one amplifier together (`Engine::amps`), since
   that is what makes chords growl. Drum strokes are chosen lighter than the dynamic mark says (`vel^1.6`).

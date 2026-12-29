@@ -65,6 +65,8 @@ pub struct Voice {
     body: Vec<(Biquad, f32)>,
     /// Seconds from nothing to full strength; 0 when the beginning stays as it was recorded.
     rise: f32,
+    /// How much stronger the first moment is.
+    punch: f32,
     /// Seconds since the recording began to go round, and a filter that closes from then on.
     round: f32,
     shade: [f32; 2],
@@ -129,6 +131,31 @@ fn body(i: Inst, rate: f32) -> Vec<(Biquad, f32)> {
     let (sharp, much) = if i == Inst::Cello { (40.0, 1.8) } else { (28.0, 1.0) };
     let places = [1050.0, 1390.0, 1830.0, 2400.0, 3100.0, 4000.0, 5300.0, 6900.0];
     places.iter().zip([0.4, -0.3].iter().cycle()).take(if i == Inst::Cello { 8 } else { 6 }).map(|(f, g)| (Biquad::band(f * size, sharp, rate), g * much)).collect()
+}
+/// The longest a staccato note is held, seconds to die away after it, and how much stronger it begins.
+/// Big instruments need a little longer to be heard as a note.
+fn staccato(i: Inst) -> Option<(f32, f32, f32)> {
+    use Inst::*;
+    Some(match i {
+        Violin | Viola => (0.1, 0.09, 0.7),
+        Cello => (0.12, 0.1, 0.7),
+        Violins | Violas => (0.11, 0.11, 0.7),
+        Cellos => (0.13, 0.12, 0.7),
+        Contrabass | Contrabasses => (0.15, 0.14, 0.7),
+        Flute | Piccolo | Recorder | Clarinet | Oboe | CorAnglais => (0.1, 0.07, 0.6),
+        SopranoSax | AltoSax | TenorSax | Bagpipe | Accordion => (0.11, 0.07, 0.6),
+        Bassoon | BassClarinet | BaritoneSax => (0.12, 0.08, 0.6),
+        Contrabassoon => (0.15, 0.1, 0.6),
+        Trumpet | Flugelhorn => (0.1, 0.07, 0.7),
+        Horn | Trombone => (0.12, 0.09, 0.7),
+        Euphonium | Tuba => (0.14, 0.1, 0.7),
+        Singer => (0.14, 0.1, 0.5),
+        Choir => (0.16, 0.14, 0.5),
+        Organ => (0.14, 0.08, 0.2),
+        // What is struck or plucked has its strength at the beginning already.
+        Piano | ElectricPiano | Harpsichord | Synth | NylonGuitar | SteelGuitar | ElectricGuitar | ElectricBass | Ukulele | Banjo | Mandolin => (0.17, 0.1, 0.0),
+        _ => return None,
+    })
 }
 /// Seconds in which a held tone rises from a tenth to nine tenths of its strength. Woodwinds, brass
 /// and solo strings follow published measurements: long for bows, S-shaped and near 0.1 s for flute
@@ -213,7 +240,7 @@ impl Voice {
         let luck = [luck(), luck(), luck()];
         let (release, db) = habit(m.inst);
         let family = m.inst.family();
-        let legato = m.legato && before.is_some();
+        let legato = m.legato && before.is_some() && m.way != Way::Short;
         let secs = h.dur as f32;
         let mut v = Voice {
             player: h.player,
@@ -256,6 +283,7 @@ impl Voice {
             slow: 0.022,
             body: vec![],
             rise: 0.0,
+            punch: 0.0,
             round: 0.0,
             shade: [0.0; 2],
             lean: 0.0,
@@ -410,6 +438,32 @@ impl Voice {
                 *at = (from * b.rate as f64).max(0.0);
                 v.attack = 1.0 / (rate * 0.004);
             }
+        }
+        let blown = matches!(family, Family::Wind | Family::Brass);
+        if let (Way::Short, Some((most, gone, punch))) = (m.way, staccato(m.inst)) {
+            // Longer written notes give longer dots, but never more than a touch.
+            let hold = (most * (1.0 - (-secs / (most * 1.2)).exp())).max(0.045);
+            (v.end, v.rings, v.release, v.punch) = ((hold * rate) as u32, false, (-4.6 / (gone * rate)).exp(), punch);
+            // Some were recorded louder than their long notes: a dot stands out, but doesn't jump out.
+            v.gain *= 10f32.powf(match m.inst {
+                Inst::Violins => -5.0,
+                Inst::Flute | Inst::SopranoSax => -4.0,
+                Inst::Violin | Inst::Viola | Inst::Violas | Inst::Choir => -3.0,
+                _ => 0.0,
+            } / 20.0);
+            // At once: from where the recording has got going, with just enough before it for the tongue or the bow.
+            if let (true, Kind::Held { s, at, .. } | Kind::Blown { s, at, .. } | Kind::Once { s, at, .. }) = (punch > 0.0, &mut v.kind) {
+                let b = match s.get() {
+                    Some(Sound::Held(l)) => &l[1],
+                    Some(Sound::Once(b)) => b,
+                    None => return None,
+                };
+                *at = (b.hit as f64 - 0.012 * b.rate as f64).max(0.0);
+                v.attack = 1.0 / (rate * 0.005);
+            }
+        } else if blown && v.rings && matches!(v.kind, Kind::Once { .. }) {
+            // A quick note stops for the next one, however long the recorded one was.
+            (v.rings, v.end) = (false, (secs.max(0.06) * rate) as u32);
         }
         // A short note has no time to die away slowly either.
         if matches!(family, Family::Wind) && !v.rings {
@@ -662,9 +716,27 @@ impl Voice {
         } else {
             1.0
         };
+        // A short note doesn't bloom: it is as strong at once as the recorded one would be later.
+        let rise = if self.punch > 0.0 {
+            let b = match &self.kind {
+                Kind::Held { s, at, .. } | Kind::Blown { s, at, .. } | Kind::Once { s, at, .. } => match s.get() {
+                    Some(Sound::Held(l)) => Some((&l[1], *at as usize)),
+                    Some(Sound::Once(b)) => Some((b, *at as usize)),
+                    None => None,
+                },
+                _ => None,
+            };
+            b.filter(|(b, at)| *at < b.peak).map_or(1.0, |(b, at)| {
+                let hop = (0.004 * b.rate) as usize;
+                let of = |i: usize| b.rise.get(i / hop).copied().unwrap_or(1.0).max(0.01);
+                (of(b.peak) / of(at)).clamp(1.0, 2.5)
+            })
+        } else {
+            rise
+        };
         // ---- together
         let loud = if matches!(self.kind, Kind::Held { .. } | Kind::Blown { .. }) || self.manner.way == Way::Stir { 10f32.powf((level - 1.0) * 1.7) * (level / 0.08).min(1.0) } else { 1.0 };
-        let to = loud * swell * wobble * self.gain * rise;
+        let to = loud * swell * wobble * self.gain * rise * (1.0 + self.punch * (-secs / 0.035).exp());
         if self.t == 0 {
             self.was = if self.rise > 0.0 { 0.0 } else { to };
         }

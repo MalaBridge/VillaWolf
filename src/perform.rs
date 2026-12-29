@@ -415,6 +415,7 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
                     if e.art & art::STACCATISSIMO != 0 { gate = 0.28 }
                     if e.art & art::MARCATO != 0 { gate = 0.75 }
                     if e.art & art::TENUTO != 0 { gate = 1.0 }
+                    if full && e.art & art::TENUTO != 0 && e.art & art::STACCATO != 0 { gate = 0.75 }
                     if within(&mutes).is_some() { gate = if tab.is_some() { 0.8 } else { 0.35 } }
                     if full && tab.is_none() && manner.way == Way::Short && e.art & art::TENUTO == 0 { gate = gate.min(0.5) }
                     let (a, z) = (sec(t), sec(end));
@@ -702,6 +703,10 @@ impl Reader {
         };
         if e.art & (art::STACCATO | art::STACCATISSIMO) != 0 && m.way == Way::Ord {
             m.way = Way::Short;
+        }
+        // A dot under a line: only a little apart.
+        if e.art & art::TENUTO != 0 && m.way == Way::Short {
+            m.way = Way::Ord;
         }
         match self.family {
             Family::Bowed => {

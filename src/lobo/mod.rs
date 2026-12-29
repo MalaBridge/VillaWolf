@@ -131,6 +131,41 @@ mod tests {
         let gone = e[at(end)..].iter().position(|v| *v < last * 0.1).unwrap_or(9999);
         ((ninety - ten) as f32 * 0.002, gone as f32 * 0.002)
     }
+    /// A short note: seconds until it is at its strongest, how long it stays within 10 and 20 dB of that, and
+    /// how much stronger than a long one it is, in dB.
+    fn punch(i: Inst, k: u8, dur: f64) -> (f32, f32, f32, f32) {
+        let mut h = hit(i, k, 0.63, dur);
+        let env = |x: &[f32]| -> Vec<f32> { let w = (32.0 * 1000.0 / hz(k as f64) as f32).max(320.0) as usize; x.windows(w).step_by(64).map(rms).collect() };
+        let long = { h.dur = 1.2; let mut e = env(&alone(&h, 1.3, 32000.0))[150..550].to_vec(); e.sort_by(f32::total_cmp); e[200] };
+        (h.dur, h.manner.way) = (dur, Way::Short);
+        let e = env(&alone(&h, 3.0, 32000.0));
+        let (at, top) = e.iter().enumerate().fold((0, 0.0), |a, (i, v)| if *v > a.1 { (i, *v) } else { a });
+        let far = |db: f32| e.iter().rposition(|v| *v > top * 10f32.powf(-db / 20.0)).unwrap() as f32 * 0.002;
+        (at as f32 * 0.002, far(10.0), far(20.0), 20.0 * (top / long).log10())
+    }
+    #[test]
+    #[ignore]
+    fn staccato_now() {
+        for i in ALL_HELD {
+            let r = range(i);
+            let l: Vec<String> = [0.12, 0.25, 0.5].iter().flat_map(|d| [r.0 + (r.1 - r.0) / 4, (r.0 + r.1) / 2].map(|k| { let p = punch(i, k, *d); format!("{:3.0}/{:3.0}/{:3.0}/{:+.0}", p.0 * 1e3, p.1 * 1e3, p.2 * 1e3, p.3) })).collect();
+            println!("short {:<14} {}", format!("{i:?}"), l.join("  "));
+        }
+    }
+    /// Dots are short and hit at once, whatever the recording was like.
+    #[test]
+    fn staccato_is_short_and_punchy() {
+        for i in ALL_HELD.into_iter().filter(|i| i.sustains()) {
+            let r = range(i);
+            for k in [r.0 + (r.1 - r.0) / 4, (r.0 + r.1) / 2] {
+                let (quick, long) = (punch(i, k, 0.12), punch(i, k, 0.5));
+                assert!(quick.0 < 0.045 && long.0 < 0.045, "{i:?} {k} is late: {quick:?} {long:?}");
+                assert!(quick.1 < 0.13 && long.1 < 0.2, "{i:?} {k} is long: {quick:?} {long:?}");
+                assert!(quick.1 < long.1 && long.3 > 1.0, "{i:?} {k} has no punch: {quick:?} {long:?}");
+            }
+        }
+    }
+    const ALL_HELD: [Inst; 34] = [Inst::Violin, Inst::Viola, Inst::Cello, Inst::Contrabass, Inst::Violins, Inst::Violas, Inst::Cellos, Inst::Contrabasses, Inst::Flute, Inst::Piccolo, Inst::Recorder, Inst::Oboe, Inst::CorAnglais, Inst::Clarinet, Inst::BassClarinet, Inst::Bassoon, Inst::Contrabassoon, Inst::SopranoSax, Inst::AltoSax, Inst::TenorSax, Inst::BaritoneSax, Inst::Horn, Inst::Trumpet, Inst::Flugelhorn, Inst::Trombone, Inst::Euphonium, Inst::Tuba, Inst::Singer, Inst::Choir, Inst::Organ, Inst::Accordion, Inst::Bagpipe, Inst::Piano, Inst::NylonGuitar];
     /// Harmonics over time, in dB: one line for every harmonic, a value every 50 ms.
     fn harmonics(x: &[f32], key: u8, rate: f32, most: usize) -> Vec<Vec<f32>> {
         let n = (rate * 0.05) as usize;
@@ -429,7 +464,20 @@ mod tests {
             say(s, &[(0, "brushes")])
         };
         let picking = "a2:e e3 a3 c4 e4 c4 a3 e3 | f2:e c3 f3 a3 c4 a3 f3 c3 | c3:e g3 c4 e4 g4 e4 c4 g3 | g2:e d3 g3 b3 d4 b3 g3 d3 | a2+e3+a3+c4+e4:h g2+d3+g3+b3+d4 | f2+c3+f3+a3+c4:h g2+d3+g3+b3+d4 | a4:q g4:e e4 d4:q c4:e a3 | a2+e3+a3+c4+e4:w";
+        // One after another, two bars each: eighths, quarters, and long notes with a dot.
+        let dots = |l: &[(&str, &str)]| {
+            let keys: Vec<&str> = l.iter().map(|x| x.0).collect();
+            let mut s = crate::edit::blank("", "VillaWolf", &keys, l.len() * 2, TimeSig::new(4, 4), 0, 104.0);
+            for (i, (_, t)) in l.iter().enumerate() {
+                put_bars(&mut s, i, i * 2, 0, t);
+                s.cell_mut(i, i * 2).marks.push(Mark { id: new_id(), tick: 0, kind: MarkKind::Dynamic("mf".into()), dx: 0.0, dy: 0.0, look: Default::default() });
+            }
+            s
+        };
         vec![
+            ("staccato strings", dots(&[("violin", "a4:e! b4:! c5:! e5:! a5:q! e5:! | d5:e! c5:! b4:! g4:! a4:h!"), ("viola", "a3:e! b3:! c4:! e4:! a4:q! e4:! | d4:e! c4:! b3:! g3:! a3:h!"), ("cello", "a2:e! b2:! c3:! e3:! a3:q! e3:! | d3:e! c3:! b2:! g2:! a2:h!"), ("double-bass", "a1:e! b1:! c2:! e2:! a2:q! e2:! | d2:e! c2:! b1:! g1:! a1:h!")])),
+            ("staccato winds", dots(&[("flute", "a4:e! b4:! c5:! e5:! a5:q! e5:! | d5:e! c5:! b4:! g4:! a4:h!"), ("oboe", "a4:e! b4:! c5:! e5:! a5:q! e5:! | d5:e! c5:! b4:! g4:! a4:h!"), ("clarinet-bb", "a4:e! b4:! c5:! e5:! a5:q! e5:! | d5:e! c5:! b4:! g4:! a4:h!"), ("bassoon", "a2:e! b2:! c3:! e3:! a3:q! e3:! | d3:e! c3:! b2:! g2:! a2:h!"), ("alto-sax", "a3:e! b3:! c4:! e4:! a4:q! e4:! | d4:e! c4:! b3:! g3:! a3:h!")])),
+            ("staccato brass", dots(&[("trumpet-c", "a4:e! b4:! c5:! e5:! a5:q! e5:! | d5:e! c5:! b4:! g4:! a4:h!"), ("horn-f", "a3:e! b3:! c4:! e4:! a4:q! e4:! | d4:e! c4:! b3:! g3:! a3:h!"), ("trombone", "a2:e! b2:! c3:! e3:! a3:q! e3:! | d3:e! c3:! b2:! g2:! a2:h!")])),
             ("drums", drums),
             ("jazz brushes", brushes),
             ("classical guitar", one("guitar", 0, 88.0, &[], &[picking])),

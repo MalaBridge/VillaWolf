@@ -49,6 +49,10 @@ pub struct Buf {
     pub loud: f32,
     /// How it begins: its strength every 4 ms, where 1 is the strength it settles at.
     pub rise: Vec<f32>,
+    /// Where it first has half of its greatest strength: a short note begins here.
+    pub hit: usize,
+    /// Where it is at its strongest, near the beginning.
+    pub peak: usize,
 }
 /// Everything that gives a held sound its colour.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -458,8 +462,8 @@ fn make(id: &Id) -> Sound {
             if set.starts_with("real.") {
                 b.gain = 0.1 / s.level.max(0.005);
                 b.quick = quick(&b);
-                b.rise = rise(&b);
             }
+            (b.rise, b.hit, b.peak) = rise(&b);
             Sound::Once(b)
         }
         Id::Struck(i, key, layer) => {
@@ -474,10 +478,10 @@ fn whole(x: &[f32]) -> Vec<i16> {
     x.iter().map(|v| (v * 32767.0).clamp(-32767.0, 32767.0) as i16).collect()
 }
 fn once(x: Vec<f32>, key: f32, rate: f32, turn: usize, fall: f32, loud: f32) -> Buf {
-    Buf { key, rate, turn, fall, gain: 1.0, quick: 0, loud, x: whole(&x), y: vec![], rise: vec![] }
+    Buf { key, rate, turn, fall, gain: 1.0, quick: 0, loud, x: whole(&x), y: vec![], rise: vec![], hit: 0, peak: 0 }
 }
 /// Strength at the beginning, over at least two waves.
-fn rise(b: &Buf) -> Vec<f32> {
+fn rise(b: &Buf) -> (Vec<f32>, usize, usize) {
     let hop = (0.004 * b.rate) as usize;
     let win = ((0.008 * b.rate) as usize).max((2.0 * b.rate / hz(b.key)) as usize);
     let sum: Vec<f64> = std::iter::once(0.0).chain(b.x.iter().take((1.2 * b.rate) as usize + win).scan(0.0, |s, v| { *s += (*v as f64).powi(2); Some(*s) })).collect();
@@ -485,10 +489,13 @@ fn rise(b: &Buf) -> Vec<f32> {
         let (a, z) = ((i * hop).saturating_sub(win / 2).min(sum.len() - 1), (i * hop + win / 2).min(sum.len() - 1));
         ((sum[z] - sum[a]) / (z - a).max(1) as f64).sqrt() as f32
     }).collect();
+    let top = e.iter().take(150).fold(0.0f32, |a, v| a.max(*v));
+    let peak = e.iter().position(|v| *v >= top).unwrap_or(0) * hop;
+    let hit = e.iter().position(|v| *v > top * 0.5).unwrap_or(0) * hop;
     let mut s = e[e.len() / 3..].to_vec();
     s.sort_by(f32::total_cmp);
     let full = s[s.len() / 2].max(1.0);
-    e.into_iter().map(|v| v / full).collect()
+    (e.into_iter().map(|v| v / full).collect(), hit, peak)
 }
 /// Where a recording reaches two thirds of its strength.
 fn quick(b: &Buf) -> usize {
@@ -775,8 +782,8 @@ fn render(l: Look, t: &Tone, key: f32, loud: f32) -> Buf {
     let e = |a: usize| o[a..(a + win).min(len)].iter().map(|v| v * v).sum::<f32>();
     let settled = (turn..turn + round / 2).step_by(win).map(e).sum::<f32>() / (round / 2 / win) as f32;
     let quick = (0..turn).step_by(win).find(|a| e(*a) > settled * 0.42).unwrap_or(0);
-    let mut b = Buf { rise: vec![], y: vec![], x: o.iter().map(|v| (v * full * 32767.0) as i16).collect(), key: 69.0 + 12.0 * (f / 440.0).log2(), rate: RATE, turn, fall: 0.0, gain: 0.1 / w / full, quick, loud };
-    b.rise = rise(&b);
+    let mut b = Buf { rise: vec![], hit: 0, peak: 0, y: vec![], x: o.iter().map(|v| (v * full * 32767.0) as i16).collect(), key: 69.0 + 12.0 * (f / 440.0).log2(), rate: RATE, turn, fall: 0.0, gain: 0.1 / w / full, quick, loud };
+    (b.rise, b.hit, b.peak) = rise(&b);
     b
 }
 /// Several players: each comes in a little apart, wavers in its own way and has its own vibrato.
