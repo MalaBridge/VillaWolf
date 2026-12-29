@@ -2,6 +2,7 @@
 //! The same engine drives the speakers and writes WAV files.
 
 use crate::backing::{Backing, Stretch};
+use crate::lobo::{book::{Book, Id}, read::Way, room::{Reverb, Room}, voice::Voice as Lobo};
 use crate::perform::{Hit, Performance};
 use crate::strings::{Join, Tone};
 use std::collections::HashMap;
@@ -384,6 +385,9 @@ pub enum Msg {
     Mix(Vec<Channel>, f32),
     /// Sound one note now, for note entry.
     Tap(Hit),
+    /// Play with Lobo Sounds from this book, or with the small synthesizer.
+    Lobo(Option<Arc<Book>>),
+    Room(Box<Reverb>),
 }
 
 pub struct Engine {
@@ -410,6 +414,9 @@ pub struct Engine {
     master: f32,
     voices: Vec<Voice>,
     count: u32,
+    book: Option<Arc<Book>>,
+    lobo: Vec<Lobo>,
+    room: Box<Reverb>,
     // Room: four combs and two all-passes per side.
     combs: [[(Vec<f32>, usize, f32); 4]; 2],
     alls: [[(Vec<f32>, usize); 2]; 2],
@@ -440,6 +447,9 @@ impl Engine {
             master: 0.8,
             voices: vec![],
             count: 0,
+            book: None,
+            lobo: vec![],
+            room: Box::new(Reverb::new(Room::default(), rate)),
             combs: [0, 1].map(|s| [1557, 1617, 1491, 1422].map(|n| (vec![0.0; len(n, s)], 0, 0.0))),
             alls: [0, 1].map(|s| [556, 225].map(|n| (vec![0.0; len(n, s)], 0))),
         }
@@ -451,8 +461,11 @@ impl Engine {
                 self.tabs = t;
                 self.seek(self.at);
             }
+            Msg::Lobo(b) => self.book = b,
+            Msg::Room(r) => self.room = r,
             Msg::Play(at) => {
                 self.voices.clear();
+                self.lobo.clear();
                 self.playing = true;
                 self.rounds = 0;
                 self.seek(at);
@@ -460,7 +473,7 @@ impl Engine {
             }
             Msg::Stop => {
                 self.playing = false;
-                self.voices.iter_mut().for_each(|v| v.end = 0);
+                self.hush();
             }
             Msg::Speed(s) => self.speed = s,
             Msg::Loop(l) => self.looped = l,
@@ -485,6 +498,13 @@ impl Engine {
                 self.mix = m;
                 self.master = g;
             }
+            Msg::Tap(h) if self.book.is_some() => {
+                self.lobo.iter_mut().filter(|v| v.player == usize::MAX - 1).for_each(|v| v.stop(0.04, self.rate));
+                self.count = self.count.wrapping_add(1);
+                let mut v = Lobo::new(&h, self.book.as_ref().unwrap(), self.rate, self.count, None);
+                v.iter_mut().for_each(|v| v.player = usize::MAX - 1);
+                self.lobo.extend(v);
+            }
             Msg::Tap(h) => {
                 self.voices.retain(|v| v.player != usize::MAX - 1);
                 let mut v = Voice::new(&h, &self.tabs, self.rate, 7);
@@ -492,6 +512,38 @@ impl Engine {
                 self.voices.push(v);
             }
         }
+    }
+    fn hush(&mut self) {
+        self.voices.iter_mut().for_each(|v| v.end = 0);
+        self.lobo.iter_mut().for_each(|v| v.stop(0.15, self.rate));
+    }
+    /// A note for Lobo Sounds: it may grow out of the one before it, or silence another.
+    fn sound(&mut self, h: &Hit) {
+        let Some(book) = &self.book else { return };
+        let (rate, m) = (self.rate, &h.manner);
+        if h.join != Join::No {
+            if let Some(v) = self.lobo.iter_mut().rev().find(|v| v.player == h.player && v.lane == h.lane && v.sounds_on()) {
+                return v.carry(h, rate);
+            }
+        }
+        let mut before = None;
+        if m.inst.sustains() {
+            let mine = |v: &Lobo| v.player == h.player && v.line / 16 == m.line / 16 && v.inst == m.inst;
+            let i = self.lobo.iter().rposition(|v| mine(v) && v.line == m.line).or_else(|| self.lobo.iter().rposition(mine));
+            if let Some(v) = i.map(|i| &mut self.lobo[i]).filter(|_| m.legato || m.way == Way::Stroke) {
+                before = Some(v.now());
+                v.stop(if m.legato { 0.075 } else { 0.05 }, rate);
+            }
+        }
+        // Closing the hi-hat ends its ringing.
+        if matches!(h.key, 42 | 44) && m.inst == crate::lobo::read::Inst::Drums {
+            self.lobo.iter_mut().filter(|v| v.player == h.player && v.drum == 46).for_each(|v| v.stop(0.05, rate));
+        }
+        if self.lobo.len() >= 96 {
+            let i = self.lobo.iter().position(|v| !v.sounds_on()).unwrap_or(0);
+            self.lobo.remove(i);
+        }
+        self.lobo.extend(Lobo::new(h, book, rate, self.count, before));
     }
     /// Go back a little for the count before the music.
     fn lead_in(&mut self) {
@@ -530,7 +582,7 @@ impl Engine {
                 }
                 if let Some((a, b)) = self.looped.filter(|l| l.1 > l.0 + 0.05) {
                     if self.at >= b {
-                        self.voices.iter_mut().for_each(|v| v.end = 0);
+                        self.hush();
                         self.rounds += 1;
                         if let Some((step, _, most)) = self.train.filter(|t| self.rounds % t.1.max(1) == 0) {
                             self.speed = (self.speed + step).min(most.max(self.speed));
@@ -544,6 +596,11 @@ impl Engine {
                 while let Some(h) = self.perf.hits.get(self.next).filter(|h| h.at <= self.at) {
                     self.count = self.count.wrapping_add(1);
                     let h = Hit { dur: h.dur / self.speed / pace, ..h.clone() };
+                    if self.book.is_some() {
+                        self.sound(&h);
+                        self.next += 1;
+                        continue;
+                    }
                     if h.join != Join::No {
                         if let Some(v) = self.voices.iter_mut().rev().find(|v| v.player == h.player && v.lane == h.lane) {
                             v.carry(&h, self.rate);
@@ -586,6 +643,22 @@ impl Engine {
                 }
                 true
             });
+            let mut lobo = [[0.0f32; 2]; BLOCK];
+            self.lobo.retain_mut(|v| {
+                let c = mix.get(v.player).copied().unwrap_or(Channel { gain: 1.0, pan: 0.0 });
+                let a = (c.pan + 1.0) * std::f32::consts::FRAC_PI_4;
+                let g = LOBO * c.gain * if v.player < usize::MAX - 1 { own } else { 1.0 };
+                let mut x = [0.0f32; BLOCK];
+                let on = v.render(&mut x[..n], rate);
+                for (o, x) in lobo.iter_mut().zip(&x[..n]) {
+                    o[0] += x * a.cos() * g;
+                    o[1] += x * a.sin() * g;
+                }
+                on
+            });
+            if self.book.is_some() || !self.lobo.is_empty() {
+                self.room.run(&mut lobo[..n]);
+            }
             let mut band = [[0.0f32; 2]; BLOCK];
             if let Some(b) = self.backing.as_ref().filter(|_| self.playing && self.at >= self.from) {
                 let to = b.sync.recording(self.at) * self.rate as f64;
@@ -612,7 +685,7 @@ impl Engine {
                         wet = y;
                     }
                     // Soft ceiling, so big tuttis never crackle.
-                    let x = ((dry[i][side] * 0.34 + wet) * 1.4 + band[i][side]) * self.master;
+                    let x = ((dry[i][side] * 0.34 + wet) * 1.4 + lobo[i][side] + band[i][side]) * self.master;
                     chunk[i * 2 + side] = x / (1.0 + x.abs().max(0.6) - 0.6);
                 }
             }
@@ -620,13 +693,21 @@ impl Engine {
     }
 }
 
-/// Render a whole performance to a stereo 16-bit WAV file.
-pub fn wav(p: Arc<Performance>, mix: Vec<Channel>, master: f32) -> Vec<u8> {
+/// Brings Lobo Sounds to the loudness of the small synthesizer.
+const LOBO: f32 = 2.4;
+
+/// Render a whole performance to a stereo 16-bit WAV file, in this room with Lobo Sounds.
+pub fn wav(p: Arc<Performance>, mix: Vec<Channel>, master: f32, lobo: Option<Room>) -> Vec<u8> {
     let rate = 44100u32;
     let mut e = Engine::new(rate as f32);
     let mut t = Tables::new();
-    tables(&p, rate as f32, &mut t);
-    let secs = p.len + 2.0;
+    if let Some(room) = lobo {
+        e.handle(Msg::Lobo(Some(Arc::new(Book::whole(&p.hits)))));
+        e.handle(Msg::Room(Box::new(Reverb::new(room, rate as f32))));
+    } else {
+        tables(&p, rate as f32, &mut t);
+    }
+    let secs = p.len + if lobo.is_some() { 3.5 } else { 2.0 };
     e.handle(Msg::Mix(mix, master));
     e.handle(Msg::Load(p, t));
     e.handle(Msg::Play(0.0));
@@ -655,8 +736,129 @@ pub fn wav(p: Arc<Performance>, mix: Vec<Channel>, master: f32) -> Vec<u8> {
 }
 
 /// The connection to the sound card. Without one, everything else keeps working.
+/// What the window asks of the thread that prepares sounds.
+enum Job {
+    Msg(Msg),
+    Load(Arc<Performance>, Tables),
+    /// Lobo Sounds in a room, or the small synthesizer.
+    Choose(Option<Room>),
+}
+/// Prepares Lobo Sounds in the background and passes everything on to the engine in order. A piece
+/// starts as soon as its next seconds are ready; the rest follows while it plays.
+struct Desk {
+    tx: Sender<Msg>,
+    rate: f32,
+    lobo: bool,
+    perf: Arc<Performance>,
+    book: Arc<Book>,
+    /// The engine's last book, so that nothing large is given back in the middle of a sound.
+    last: Option<Arc<Book>>,
+    todo: std::collections::VecDeque<Id>,
+    /// Waiting to start here, until these are ready.
+    start: Option<(f64, Vec<Id>)>,
+    busy: Arc<AtomicBool>,
+}
+/// Seconds that have to be ready before the music starts.
+const AHEAD: f64 = 8.0;
+impl Desk {
+    fn run(mut self, rx: Receiver<Job>) {
+        loop {
+            let idle = self.todo.is_empty() && self.start.is_none();
+            self.busy.store(!idle, Ordering::Relaxed);
+            let first = if idle { rx.recv().map_err(|_| true) } else { rx.try_recv().map_err(|e| e == std::sync::mpsc::TryRecvError::Disconnected) };
+            match first {
+                Err(true) => return,
+                Err(false) => self.work(),
+                Ok(j) => {
+                    // Of several changes in a row only the last matters.
+                    let mut jobs = vec![j];
+                    jobs.extend(rx.try_iter());
+                    let last = jobs.iter().rposition(|j| matches!(j, Job::Load(..)));
+                    for (i, j) in jobs.into_iter().enumerate() {
+                        if !matches!(j, Job::Load(..)) || Some(i) == last {
+                            self.take(j);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    fn send(&self, m: Msg) {
+        let _ = self.tx.send(m);
+    }
+    fn take(&mut self, j: Job) {
+        match j {
+            Job::Choose(room) => {
+                self.lobo = room.is_some();
+                match room {
+                    Some(r) => {
+                        self.send(Msg::Room(Box::new(Reverb::new(r, self.rate))));
+                        self.send(Msg::Lobo(Some(self.book.clone())));
+                    }
+                    None => {
+                        self.todo.clear();
+                        self.send(Msg::Lobo(None));
+                    }
+                }
+            }
+            Job::Load(p, tabs) => {
+                self.perf = p.clone();
+                if self.lobo {
+                    let (b, todo) = Book::plan(p.hits.iter(), &self.book);
+                    self.todo = todo.into();
+                    self.hand(b);
+                }
+                self.send(Msg::Load(p, tabs));
+            }
+            Job::Msg(Msg::Play(at)) if self.lobo => {
+                let (_, need) = Book::plan(self.perf.hits.iter().filter(|h| h.at + h.dur > at && h.at < at + AHEAD), &self.book);
+                let (_, order) = Book::plan(self.perf.hits.iter().filter(|h| h.at >= at).chain(self.perf.hits.iter()), &self.book);
+                self.todo = order.into();
+                self.start = Some((at, need));
+                self.go();
+            }
+            Job::Msg(m) => {
+                match &m {
+                    Msg::Stop => self.start = None,
+                    Msg::Tap(h) if self.lobo => {
+                        let (b, todo) = Book::plan(std::iter::once(h), &self.book);
+                        b.fill_all(&todo);
+                        let mut all = Book::clone(&self.book);
+                        all.join(&b);
+                        self.hand(all);
+                    }
+                    _ => {}
+                }
+                self.send(m);
+            }
+        }
+    }
+    fn hand(&mut self, b: Book) {
+        self.last = Some(std::mem::replace(&mut self.book, Arc::new(b)));
+        self.send(Msg::Lobo(Some(self.book.clone())));
+    }
+    fn work(&mut self) {
+        let n = std::thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(1)).clamp(1, 6);
+        let list: Vec<Id> = self.todo.drain(..n.min(self.todo.len())).collect();
+        self.book.fill_all(&list);
+        self.go();
+    }
+    /// Starts when enough is ready.
+    fn go(&mut self) {
+        if let Some((at, need)) = &self.start {
+            if self.todo.is_empty() || need.iter().all(|id| self.book.get(id).is_some()) {
+                let at = *at;
+                self.start = None;
+                self.send(Msg::Play(at));
+            }
+        }
+    }
+}
+
 pub struct Player {
-    tx: Option<Sender<Msg>>,
+    tx: Option<Sender<Job>>,
+    busy: Arc<AtomicBool>,
+    lobo: bool,
     at: Arc<AtomicU64>,
     on: Arc<AtomicBool>,
     pace: Arc<AtomicU64>,
@@ -671,6 +873,8 @@ impl Player {
     pub fn silent() -> Player {
         Player {
             tx: None,
+            busy: Default::default(),
+            lobo: false,
             at: Default::default(),
             on: Default::default(),
             pace: Default::default(),
@@ -691,7 +895,13 @@ impl Player {
         match open(p.at.clone(), p.on.clone(), p.pace.clone()) {
             Ok((s, tx, rate)) => {
                 p._stream = Some(s);
-                p.tx = Some(tx);
+                let (jobs, rx) = channel();
+                let desk = Desk { tx, rate, lobo: false, perf: Default::default(), book: Default::default(), last: None, todo: Default::default(), start: None, busy: p.busy.clone() };
+                if let Err(e) = std::thread::Builder::new().name("sounds".into()).spawn(move || desk.run(rx)) {
+                    p.problem = Some(format!("No sound output: {e}."));
+                    return p;
+                }
+                p.tx = Some(jobs);
                 p.rate = rate;
                 p.problem = None;
             }
@@ -700,13 +910,27 @@ impl Player {
         p
     }
     pub fn send(&self, m: Msg) {
+        self.ask(Job::Msg(m));
+    }
+    fn ask(&self, j: Job) {
         if let Some(t) = &self.tx {
-            let _ = t.send(m);
+            let _ = t.send(j);
         }
     }
     pub fn load(&mut self, p: Arc<Performance>) {
-        tables(&p, self.rate, &mut self.tabs);
-        self.send(Msg::Load(p, self.tabs.clone()));
+        if !self.lobo {
+            tables(&p, self.rate, &mut self.tabs);
+        }
+        self.ask(Job::Load(p, self.tabs.clone()));
+    }
+    /// Lobo Sounds in this room, or the small synthesizer.
+    pub fn choose(&mut self, room: Option<Room>) {
+        self.lobo = room.is_some();
+        self.ask(Job::Choose(room));
+    }
+    /// Sounds are still being prepared.
+    pub fn busy(&self) -> bool {
+        self.lobo && self.busy.load(Ordering::Relaxed)
     }
     pub fn play(&self, at: f64) {
         self.at.store(at.to_bits(), Ordering::Relaxed);
@@ -821,6 +1045,37 @@ mod tests {
         let mut b = vec![0.0; (secs * 48000.0) as usize * 2];
         e.render(&mut b);
         b.iter().fold(0.0, |a, x| a.max(x.abs()))
+    }
+    #[test]
+    fn music_waits_until_its_lobo_sounds_are_ready() {
+        let (tx, heard) = channel();
+        let (jobs, rx) = channel();
+        let desk = Desk { tx, rate: 48000.0, lobo: false, perf: Default::default(), book: Default::default(), last: None, todo: Default::default(), start: None, busy: Default::default() };
+        let run = std::thread::spawn(move || desk.run(rx));
+        let p = Arc::new(crate::perform::perform_as(&crate::sample::sample(), true));
+        for j in [Job::Choose(Some(Room::default())), Job::Load(p.clone(), Tables::new()), Job::Msg(Msg::Play(0.0))] {
+            jobs.send(j).unwrap();
+        }
+        let mut e = Engine::new(48000.0);
+        while !e.playing() {
+            e.handle(heard.recv_timeout(std::time::Duration::from_secs(60)).expect("it starts"));
+        }
+        let b = e.book.clone().unwrap();
+        for h in p.hits.iter().filter(|h| h.at < AHEAD) {
+            if let crate::lobo::book::Plan::Held(id) | crate::lobo::book::Plan::Once { id, .. } = crate::lobo::book::plan(h) {
+                assert!(b.get(&id).is_some(), "{id:?}");
+            }
+        }
+        e.handle(Msg::Mix(vec![Channel { gain: 1.0, pan: 0.0 }; 5], 0.8));
+        assert!(self::run(&mut e, 2.0) > 0.05);
+        // Stopped while it still prepares: nothing starts afterwards.
+        for j in [Job::Choose(None), Job::Choose(Some(Room::default())), Job::Msg(Msg::Play(0.0)), Job::Msg(Msg::Stop)] {
+            jobs.send(j).unwrap();
+        }
+        drop(jobs);
+        run.join().unwrap();
+        let last = heard.try_iter().filter(|m| matches!(m, Msg::Play(_) | Msg::Stop)).last();
+        assert!(matches!(last, Some(Msg::Stop)));
     }
     #[test]
     fn a_count_comes_before_the_music() {

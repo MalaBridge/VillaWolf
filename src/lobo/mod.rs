@@ -1,2 +1,213 @@
-//! Lobo Sounds: the engine that plays the notation instead of only its notes.
+//! Lobo Sounds: VillaWolf's own orchestra. It plays what the notation asks for: articulations,
+//! mutes, bowings, slurs, swells. See docs/ARCHITECTURE.md.
+
+pub mod bank;
+pub mod book;
+pub mod forms;
 pub mod read;
+pub mod room;
+pub mod string;
+pub mod voice;
+
+#[cfg(test)]
+mod tests {
+    use super::book::Book;
+    use super::read::*;
+    use super::voice::Voice;
+    use crate::perform::{perform_as, Hit};
+    use crate::sample::{put_bars, sample};
+    use crate::model::*;
+    use crate::sound::{Channel, Engine, Msg};
+    use std::sync::Arc;
+
+    pub const ALL: [Inst; 53] = {
+        use Inst::*;
+        [Piano, Violin, Viola, Cello, Contrabass, Violins, Violas, Cellos, Contrabasses, Flute, Piccolo, Oboe, CorAnglais, Clarinet, BassClarinet, Bassoon, Contrabassoon, SopranoSax, AltoSax, TenorSax, BaritoneSax, Recorder, Horn, Trumpet, Flugelhorn, Trombone, Euphonium, Tuba, Singer, Choir, Organ, Accordion, Bagpipe, Synth, ElectricPiano, Harpsichord, Celesta, Glockenspiel, Vibraphone, Marimba, Xylophone, TubularBells, Harp, Timpani, NylonGuitar, SteelGuitar, ElectricGuitar, ElectricBass, Ukulele, Banjo, Mandolin, Drums, Piano]
+    };
+    /// Lowest and highest key it is asked for here.
+    fn range(i: Inst) -> (u8, u8) {
+        use Inst::*;
+        match i {
+            Violin | Violins => (55, 96),
+            Viola | Violas => (48, 84),
+            Cello | Cellos | Bassoon => (36, 72),
+            Contrabass | Contrabasses | ElectricBass | Contrabassoon | Tuba => (28, 58),
+            Flute | Oboe => (60, 93),
+            Piccolo | Glockenspiel => (76, 103),
+            CorAnglais | AltoSax | Horn => (52, 77),
+            Clarinet | Trumpet | Flugelhorn | SopranoSax | Mandolin => (56, 84),
+            BassClarinet | BaritoneSax | Trombone | Euphonium | Timpani => (40, 65),
+            TenorSax => (45, 76),
+            Recorder => (67, 96),
+            Singer | Choir | TubularBells | Vibraphone | Ukulele => (60, 79),
+            NylonGuitar | SteelGuitar | ElectricGuitar | Banjo => (40, 76),
+            Xylophone | Celesta => (67, 100),
+            _ => (40, 84),
+        }
+    }
+    fn hit(inst: Inst, key: u8, vel: f32, dur: f64) -> Hit {
+        Hit { dur, key, vel, manner: Manner { inst, vib: 1.0, ..Default::default() }, ..Default::default() }
+    }
+    /// One note alone, without a room.
+    fn alone(h: &Hit, secs: f32, rate: f32) -> Vec<f32> {
+        let book = Book::whole(std::slice::from_ref(h));
+        let mut v = Voice::new(h, &book, rate, 5, None).expect("a voice");
+        let mut o = vec![0.0; (secs * rate) as usize / 64 * 64];
+        for b in o.chunks_mut(64) {
+            if !v.render(b, rate) {
+                break;
+            }
+        }
+        o
+    }
+    fn rms(x: &[f32]) -> f32 {
+        (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt()
+    }
+    fn hz(key: f64) -> f64 {
+        440.0 * 2f64.powf((key - 69.0) / 12.0)
+    }
+    /// How strong a frequency is.
+    fn bin(x: &[f32], f: f64, rate: f64) -> f64 {
+        let (n, w) = (x.len() as f64, std::f64::consts::TAU);
+        let (a, b) = x.iter().enumerate().fold((0.0, 0.0), |(a, b), (i, v)| {
+            let v = *v as f64 * (0.5 - 0.5 * (w * i as f64 / n).cos());
+            let (s, c) = (w * f * i as f64 / rate).sin_cos();
+            (a + v * c, b + v * s)
+        });
+        (a * a + b * b).sqrt()
+    }
+    /// How far the strongest of the first three harmonics is from where it should be, in half steps.
+    fn off(x: &[f32], key: f64, rate: f64) -> f64 {
+        let n = (1..=3).map(|n| (n, bin(x, hz(key) * n as f64, rate))).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap().0 as f64;
+        let near = |d: f64| bin(x, hz(key + d) * n, rate);
+        (-12..=12).map(|i| i as f64 * 0.05).max_by(|a, b| near(*a).total_cmp(&near(*b))).unwrap()
+    }
+    #[test]
+    fn every_instrument_sounds_in_tune_and_at_its_loudness() {
+        for i in ALL.into_iter().filter(|i| *i != Inst::Drums) {
+            let (lo, hi) = range(i);
+            for k in [lo + 2, hi - 3] {
+                let mut h = hit(i, k, 0.63, 1.5);
+                h.manner.vib = 0.0;
+                let x = alone(&h, 0.8, 24000.0);
+                let d = off(&x[4800..16800], k as f64, 24000.0);
+                assert!(d.abs() < 0.13, "{i:?} {k} is {d:+.2} half steps out");
+                let db = 20.0 * rms(&x[..12000]).log10();
+                assert!((-45.0..-18.0).contains(&db), "{i:?} {k}: {db:.0} dB");
+            }
+        }
+    }
+    #[test]
+    fn louder_marks_are_louder_and_brighter() {
+        for i in [Inst::Violin, Inst::Cellos, Inst::Flute, Inst::Horn, Inst::Trumpet, Inst::Piano] {
+            let k = (range(i).0 + range(i).1) / 2;
+            let l: Vec<(f32, f64)> = [0.27, 0.51, 0.76, 0.95]
+                .iter()
+                .map(|v| {
+                    let x = alone(&hit(i, k, *v, 1.0), 0.6, 32000.0);
+                    let s: Vec<f64> = (1..=8).map(|n| bin(&x[3200..], hz(k as f64) * n as f64, 32000.0)).collect();
+                    (rms(&x), s[3..].iter().sum::<f64>() / s.iter().sum::<f64>())
+                })
+                .collect();
+            assert!(l.windows(2).all(|w| w[1].0 > w[0].0 * 1.3), "{i:?} {l:?}");
+            assert!(l[3].1 > l[0].1, "{i:?} {l:?}");
+        }
+    }
+    #[test]
+    fn a_long_note_has_no_seam() {
+        for i in [Inst::Violin, Inst::Violins, Inst::Horn, Inst::Organ, Inst::Accordion, Inst::Choir] {
+            let x = alone(&hit(i, 60, 0.63, 6.0), 5.5, 32000.0);
+            // A click stands out in how sharply the wave bends.
+            let bend: Vec<f32> = x.windows(3).map(|w| (w[0] - 2.0 * w[1] + w[2]).abs()).collect();
+            let top: Vec<f32> = bend[16000..].chunks(1600).map(|c| c.iter().copied().fold(0.0, f32::max)).collect();
+            let mut sorted = top.clone();
+            sorted.sort_by(f32::total_cmp);
+            assert!(top.iter().all(|t| *t < sorted[sorted.len() / 2] * 2.2), "{i:?} {top:?}");
+        }
+    }
+    fn strings() -> Score {
+        let mut s = crate::edit::blank("Wolves at the Ford", "VillaWolf", &["flute", "oboe", "horn-f", "trumpet-c", "timpani", "violin", "violin", "viola", "cello", "double-bass"], 20, TimeSig::new(4, 4), -1, 92.0);
+        let at = |k: &str, n: usize| s.staves.iter().enumerate().filter(|x| s.player(x.1.player).unwrap().instr.key == k).nth(n).unwrap().0;
+        let (fl, ob, hn, tp, ti, v1, v2, va, vc, db) = (at("flute", 0), at("oboe", 0), at("horn-f", 0), at("trumpet-c", 0), at("timpani", 0), at("violin", 0), at("violin", 1), at("viola", 0), at("cello", 0), at("double-bass", 0));
+        let bars: [(usize, &str); 10] = [
+            (fl, "r:w | r:w | r:w | r:w | a5:q. g5:e f5:q e5 | f5:q d5 a5:h | bb5:q. a5:e g5:q f5 | e5:h. r:q | d6:q! d6:e! e6:! f6:q! d6:! | c6:q! c6:e! d6:! e6:q! c6:! | bb5:q! bb5:e! c6:! d6:q! bb5:! | a5:h. r:q | r:w | r:w | r:w | r:w | d6:h.> c6:q | bb5:h a5 | g5:h e5 | d5:w"),
+            (ob, "r:w | r:w | r:w | r:w | r:w | r:w | d5:h. c5:q | c#5:h. r:q | f5:q! f5:e! g5:! a5:q! f5:! | e5:q! e5:e! f5:! g5:q! e5:! | d5:q! d5:e! e5:! f5:q! d5:! | c#5:h. r:q | r:w | r:w | r:w | r:w | f5:h.> f5:q | g5:h f5 | d5:h c#5 | a4:w"),
+            (hn, "d4:w | f4:w | bb3:w | a3:w | r:w | r:w | r:w | r:w | r:w | r:w | r:w | a3:h. r:q | d4:q.> e4:e f4:h | g4:q.> a4:e bb4:h | c5:h bb4:q g4 | a4:w | a4:h.> a4:q | d4:h c4 | bb3:h a3 | f3:w"),
+            (tp, "r:w | r:w | r:w | r:w | r:w | r:w | r:w | r:w | r:w | r:w | r:w | r:w | r:h d5:q. e5:e | f5:h. e5:q | d5:q. e5:e f5:q g5 | a5:w | d5:h.> f5:q | g5:h f5 | e5:h a4 | d5:w"),
+            (ti, "r:w | r:w | r:w | r:w | r:w | r:w | r:w | r:w | d3:q r:q r:h | a2:q r:q r:h | r:w | a2:q a2 a2 a2 | d3:q r:q r:h | r:w | r:w | a2:h a2:e a2 a2 a2 | d3:h> d3:q d3 | r:w | r:h a2:h | d3:w"),
+            (v1, "r:w | r:w | a4:w | a4:h c#5 | d5:w | d5:h f5 | g5:h. f5:q | e5:h. r:q | a4:e a4 a4 a4 a4 a4 a4 a4 | g4:e g4 g4 g4 g4 g4 g4 g4 | f4:e f4 f4 f4 f4 f4 f4 f4 | e4:h. r:q | d5:q. e5:e f5:q a5 | g5:q. f5:e d5:h | e5:q g5 c6 bb5 | a5:h. a5:q | d6:h.> c6:q | bb5:h a5 | g5:h e5 | d5:w"),
+            (v2, "r:w | r:w | f4:w | e4:w | a4:w | a4:h d5 | d5:h. d5:q | c#5:h. r:q | f4:e f4 f4 f4 f4 f4 f4 f4 | e4:e e4 e4 e4 e4 e4 e4 e4 | d4:e d4 d4 d4 d4 d4 d4 d4 | c#4:h. r:q | f4:q. g4:e a4:q d5 | d5:q. c5:e bb4:h | c5:q e5 g5 e5 | e5:h. e5:q | f5:h.> f5:q | d5:h d5 | d5:h c#5 | a4:w"),
+            (va, "r:w | d4:w | d4:w | c#4:w | f4:w | f4:h a4 | bb4:h. a4:q | a4:h. r:q | d4:e d4 d4 d4 d4 d4 d4 d4 | c4:e c4 c4 c4 c4 c4 c4 c4 | bb3:e bb3 bb3 bb3 bb3 bb3 bb3 bb3 | a3:h. r:q | a3:h d4 | d4:h g4 | g4:h g4 | a4:h. a4:q | a4:h.> a4:q | g4:h f4 | bb4:h a4 | f4:w"),
+            (vc, "d3:w | a3:h. g3:q | f3:h g3 | a3:h a2 | d3:q a3 f3 a3 | d3:q f3 d3 c3 | bb2:q d3 g3 bb3 | a3:h. r:q | d3:e d3 d3 d3 d3 d3 d3 d3 | c3:e c3 c3 c3 c3 c3 c3 c3 | bb2:e bb2 bb2 bb2 bb2 bb2 bb2 bb2 | a2:h. r:q | d3:h d3 | bb2:h g2 | c3:h c3 | a2:h. a2:q | d3:h.> f3:q | g3:h a3 | bb3:h a3 | d3:w"),
+            (db, "r:w | r:w | r:w | a2:w | d2:q r:q d3 r:q | d2:q r:q d3 r:q | g2:q r:q g2 r:q | a2:h. r:q | d2:q r:q d2 r:q | c3:q r:q c3 r:q | bb2:q r:q bb2 r:q | a2:h. r:q | d2:h d2 | g2:h g2 | c3:h c3 | a2:h. a2:q | d2:h.> d2:q | g2:h d2 | g2:h a2 | d2:w"),
+        ];
+        for (st, t) in bars {
+            put_bars(&mut s, st, 0, 0, t);
+        }
+        let mut mark = |st: usize, b: usize, kind: MarkKind| s.cell_mut(st, b).marks.push(Mark { id: new_id(), tick: 0, kind, dx: 0.0, dy: 0.0, look: Default::default() });
+        let text = |t: &str| MarkKind::Text(t.into(), TextStyle::Technique);
+        for st in [fl, ob, hn, tp, ti, v1, v2, va, vc, db] {
+            for (b, d) in [(0, "p"), (4, if st == fl { "mf" } else { "p" }), (8, "mp"), (12, "mf"), (16, "ff"), (19, "p")] {
+                mark(st, b, MarkKind::Dynamic(d.into()));
+            }
+        }
+        for st in [v1, v2, va, vc] {
+            mark(st, 8, text("pizz."));
+            mark(st, 10, text("arco spiccato"));
+            mark(st, 11, text("ord."));
+        }
+        mark(db, 4, text("pizz."));
+        mark(db, 11, text("arco"));
+        let slurs = [(v1, 2, 3), (v2, 2, 3), (va, 1, 3), (v1, 4, 6), (v2, 4, 6), (va, 4, 6), (vc, 0, 3), (fl, 4, 5), (fl, 6, 7), (ob, 6, 7), (hn, 0, 3), (v1, 12, 13), (v1, 17, 19), (v2, 17, 19), (fl, 17, 19), (ob, 17, 19)];
+        for (kind, st, a, b) in slurs.map(|x| (SpanKind::Slur, x.0, x.1, x.2)).into_iter().chain([v1, v2, va, vc, db, hn, tp].map(|st| (SpanKind::Cresc, st, 14, 15))).chain([v1, v2, va, vc, fl, ob, hn, tp].map(|st| (SpanKind::Dim, st, 17, 18))) {
+            let id = s.staves[st].id;
+            let last = s.cell(st, b).voices[0].iter().map(|e| e.ticks()).collect::<Vec<_>>();
+            let t1 = if kind == SpanKind::Slur { last[..last.len() - 1].iter().sum() } else { s.bar_len(b) };
+            s.spans.push(Span { id: new_id(), kind, staff: id, b0: a, t0: 0, b1: b, t1, voice: 0, text: String::new(), side: 0, dx: 0.0, dy: 0.0, bend: Bend::default() });
+        }
+        s
+    }
+    fn mix(s: &Score) -> Vec<Channel> {
+        s.players.iter().map(|p| Channel { gain: p.volume, pan: p.pan }).collect()
+    }
+    /// The whole piece at 48 kHz: sound, seconds it took to play, bytes of prepared sound.
+    fn whole(s: &Score) -> (Vec<f32>, f32, usize) {
+        let p = Arc::new(perform_as(s, true));
+        let t = std::time::Instant::now();
+        let book = Book::whole(&p.hits);
+        let bytes = book.bytes();
+        println!("prepared {:.1} MB in {:.1} s", bytes as f32 / 1e6, t.elapsed().as_secs_f32());
+        let mut e = Engine::new(48000.0);
+        e.handle(Msg::Lobo(Some(Arc::new(book))));
+        e.handle(Msg::Load(p.clone(), Default::default()));
+        e.handle(Msg::Mix(mix(s), 0.8));
+        e.handle(Msg::Play(0.0));
+        let mut o = vec![0.0f32; ((p.len + 2.0) * 48000.0) as usize * 2];
+        let t = std::time::Instant::now();
+        o.chunks_mut(1024).for_each(|c| e.render(c));
+        let took = t.elapsed().as_secs_f32();
+        println!("{:.1} s of music took {took:.2} s", p.len);
+        (o, took, bytes)
+    }
+    #[test]
+    fn whole_pieces_play_without_distortion() {
+        for s in [sample(), strings()] {
+            let (x, _, bytes) = whole(&s);
+            let peak = x.iter().fold(0.0f32, |a, v| a.max(v.abs()));
+            assert!(x.iter().all(|v| v.is_finite()) && peak > 0.1 && peak <= 1.0, "peak {peak}");
+            assert!(bytes < 120_000_000, "{bytes}");
+            println!("peak {peak:.2} rms {:.1} dB", 20.0 * rms(&x).log10());
+        }
+    }
+    #[test]
+    #[ignore = "writes sound files into the folder LOBO_DEMO"]
+    fn demo() {
+        let dir = std::path::PathBuf::from(std::env::var("LOBO_DEMO").unwrap());
+        for (name, s) in [("night-march", sample()), ("wolves-at-the-ford", strings())] {
+            let p = Arc::new(perform_as(&s, true));
+            std::fs::write(dir.join(format!("{name}-lobo.wav")), crate::sound::wav(p, mix(&s), 0.8, Some(Default::default()))).unwrap();
+            let p = Arc::new(perform_as(&s, false));
+            std::fs::write(dir.join(format!("{name}-midi.wav")), crate::sound::wav(p, mix(&s), 0.8, None)).unwrap();
+        }
+    }
+}

@@ -6,7 +6,6 @@ use crate::draw::Elem;
 use crate::look::{self, bold, chip, mono, narrow, Chip, Icon, Theme};
 use crate::model::Id;
 use crate::model::*;
-use crate::sound::Msg;
 use eframe::egui::{self, *};
 
 /// A ribbon-style button for a command, with its name and shortcut as the tip.
@@ -395,6 +394,37 @@ fn passage(ui: &mut Ui, app: &mut App, t: &Theme) {
     }
 }
 
+/// MIDI sounds or Lobo Sounds, and the room.
+fn sounds(ui: &mut Ui, app: &mut App, t: &Theme) {
+    use crate::lobo::room::Room;
+    let was = app.prefs.lobo_room();
+    let name = |on: bool| if on { "Lobo Sounds" } else { "MIDI sounds" };
+    row(ui, t, "Play with", |ui| {
+        ComboBox::from_id_salt("engine").selected_text(name(app.prefs.lobo)).width(ui.available_width() - 8.0).show_ui(ui, |ui| {
+            for on in [false, true] {
+                let tip = if on { "Recorded instruments that follow the articulations, techniques and dynamics in the score" } else { "The small synthesizer: light on any computer" };
+                ui.selectable_value(&mut app.prefs.lobo, on, name(on)).on_hover_text(tip);
+            }
+        });
+    });
+    if app.prefs.lobo {
+        row(ui, t, "Room", |ui| {
+            ComboBox::from_id_salt("room").selected_text(app.prefs.room.name()).width(ui.available_width() - 8.0).show_ui(ui, |ui| {
+                for r in Room::ALL {
+                    ui.selectable_value(&mut app.prefs.room, r, r.name());
+                }
+            });
+        });
+        if app.speaker.busy() {
+            ui.label(RichText::new("Preparing Lobo Sounds…").color(t.dim));
+        }
+    }
+    if app.prefs.lobo_room() != was {
+        app.choose_sound();
+        app.prefs.save();
+    }
+}
+
 fn mixer(ui: &mut Ui, app: &mut App, t: &Theme) {
     let r = row(ui, t, "Everything", |ui| ui.add(Slider::new(&mut app.prefs.volume, 0.0..=1.0).show_value(false)));
     r.widget_info(|| WidgetInfo::slider(true, app.prefs.volume as f64, "Overall volume"));
@@ -404,6 +434,7 @@ fn mixer(ui: &mut Ui, app: &mut App, t: &Theme) {
     if r.drag_stopped() {
         app.prefs.save();
     }
+    sounds(ui, app, t);
     if app.score.is_none() {
         return;
     }
@@ -428,7 +459,8 @@ fn mixer(ui: &mut Ui, app: &mut App, t: &Theme) {
                 for (g, name) in SOUNDS.iter().filter(|x| (x.0 == 128) == (p.instr.program == 128)) {
                     if ui.selectable_label(*g == p.instr.program, *name).clicked() {
                         change(app, p.id, "Sound", |q| q.instr.program = *g);
-                        app.speaker.send(Msg::Tap(crate::perform::Hit { at: 0.0, dur: 0.6, tick: 0, ticks: Q, key: ((p.instr.lo as u16 + p.instr.hi as u16) / 2) as u8, vel: 0.7, player: 0, program: *g, ..Default::default() }));
+                        let i = Instrument { program: *g, ..p.instr.clone() };
+                        app.tap(*g, Some(&i), ((p.instr.lo as u16 + p.instr.hi as u16) / 2) as u8, 0.7, 0.6);
                     }
                 }
             });

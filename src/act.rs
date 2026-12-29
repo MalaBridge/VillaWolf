@@ -7,7 +7,6 @@ use crate::draw::{Elem, What};
 use crate::edit::*;
 use crate::engrave::{analyse, grouped};
 use crate::model::*;
-use crate::sound::Msg;
 use std::collections::BTreeMap;
 use std::time::Instant;
 
@@ -440,11 +439,11 @@ impl App {
             return;
         }
         let s = self.s();
-        let program = s.instr_at(staff, bar).program;
+        let instr = s.instr_at(staff, bar);
         let drums = s.staves[staff].kind == StaffKind::Percussion;
         for n in notes.iter().take(6) {
             let key = if drums { drum_midi(&n.pitch, n.head) } else { n.pitch.midi().clamp(0, 127) as u8 };
-            self.speaker.send(Msg::Tap(crate::perform::Hit { at: 0.0, dur: 0.35, tick: 0, ticks: Q, key, vel: 0.65, player: 0, program, ..Default::default() }));
+            self.tap(instr.program, Some(instr), key, 0.65, 0.35);
         }
     }
     fn hear_sel(&mut self) {
@@ -459,7 +458,7 @@ impl App {
             return;
         }
         let Some(c) = self.caret else {
-            self.speaker.send(Msg::Tap(crate::perform::Hit { at: 0.0, dur: 0.3, tick: 0, ticks: Q, key, vel: 0.6, player: 0, program: 0, ..Default::default() }));
+            self.tap(0, None, key, 0.6, 0.3);
             return;
         };
         let p = Pitch::from_midi(key as i32, self.s().key_at(c.bar));

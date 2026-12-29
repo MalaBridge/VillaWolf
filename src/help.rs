@@ -43,7 +43,7 @@ pub const ARTICLES: &[(&str, &str)] = &[
     ),
     (
         "Listening",
-        "Space plays from the selection and stops again. P starts again from the selection, Ctrl+Space from the place where it last began. The view follows the music.\nSet the speed in the status line, switch on the metronome with Alt+M, or loop the selection with Alt+L.\nThe mixer changes the sound, loudness and place of every player, also while playing. Edits are heard at once.\nThe instruments are made inside VillaWolf by a small synthesizer. They show you the notes, not a concert hall.",
+        "Space plays from the selection and stops again. P starts again from the selection, Ctrl+Space from the place where it last began. The view follows the music.\nSet the speed in the status line, switch on the metronome with Alt+M, or loop the selection with Alt+L.\nThe mixer changes the sound, loudness and place of every player, also while playing. Edits are heard at once.\nChoose the sounds at the top of the mixer. MIDI sounds come from a small synthesizer that is light on any computer. Lobo Sounds is VillaWolf's own orchestra: it follows slurs, staccato, accents, swells, tremolo, pizz., spiccato, col legno, harmonics, sul pont. and sul tasto, mutes, flutter tongue and vibrato, and you can pick the room. The first time a score plays, its sounds take a moment to prepare.\nWith Lobo Sounds, strings play as sections in an orchestra and as single players in a small group. Write solo or tutti over a staff to decide yourself.\nWAV files are written with the sounds you chose; MIDI files stay the same.",
     ),
     (
         "Pages and layout",
@@ -122,7 +122,7 @@ pub const STATUS: &[(&str, &str, &str)] = &[
     ("Works", "PDF, PNG and SVG", "Exact page sizes and vector outlines."),
     ("Works", "Fonts", "Font, size, bold and italic for each kind of text or for selected words. Nine built-in families and the fonts of your computer. A missing font is named when the score opens. Fonts in MusicXML and Finale files are not read yet."),
     ("Basic", "Figured bass", "Typed under the bass and read from MusicXML and from Finale files written with the font Eisenach. It isn't played yet, and it doesn't change when you transpose."),
-    ("Basic", "Playback", "Built-in synthesized instruments with mixer, loop, metronome, speed, micro-rhythm, repeats, dynamics and gradual tempo changes. No sampled sounds or plug-ins."),
+    ("Basic", "Playback", "MIDI sounds or Lobo Sounds, with mixer, rooms, loop, metronome, speed, micro-rhythm, repeats, dynamics and gradual tempo changes. No plug-ins."),
     ("Basic", "Finale files", "Reads .mus and .musx through the open-source converter denigma. Fretboard diagrams, guitar bends, slash notation and playback channels don't come across yet."),
     ("Works", "Guitar Pro files", "Reads versions 1 to 8 with tunings, capo, fingerings, techniques, chord diagrams, lyrics and repeats, and writes .gp for versions 7 and 8. Sounds, effects and page layout are not read. Written files were checked by reading them back here, not yet in Guitar Pro itself."),
     ("Basic", "MusicXML", "Reads and writes the common elements and lists what it skips. Page size, staff distances, line thickness, breaks, colours and moved words come along. Files in the rarer “timewise” form are refused with an explanation."),
@@ -135,5 +135,5 @@ pub const STATUS: &[(&str, &str, &str)] = &[
     ("Planned", "Beams across two staves", "Notes stay on the staff they are written on."),
     ("Planned", "Recording in real time", "MIDI notes are entered one after another, not from a live performance."),
     ("Planned", "Quarter tones and early notation", "Not available."),
-    ("Planned", "Sampled instruments and plug-ins", "Not available."),
+    ("Planned", "Sound plug-ins and other sound libraries", "Not available."),
 ];

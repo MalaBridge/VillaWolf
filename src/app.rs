@@ -6,7 +6,7 @@ use crate::edit::Clip;
 use crate::engrave::*;
 use crate::files;
 use crate::model::*;
-use crate::perform::{perform, Performance};
+use crate::perform::{perform_as, Performance};
 use crate::sound::{Channel, Msg, Player as Speaker};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -146,6 +146,15 @@ pub struct Prefs {
     pub vertical: bool,
     pub toured: bool,
     pub ribbon: bool,
+    /// Play with Lobo Sounds, else with the MIDI sounds.
+    pub lobo: bool,
+    pub room: crate::lobo::room::Room,
+}
+impl Prefs {
+    /// The room for Lobo Sounds, when they are chosen.
+    pub fn lobo_room(&self) -> Option<crate::lobo::room::Room> {
+        self.lobo.then_some(self.room)
+    }
 }
 impl Default for Prefs {
     fn default() -> Self {
@@ -173,6 +182,8 @@ impl Default for Prefs {
             vertical: false,
             toured: false,
             ribbon: true,
+            lobo: false,
+            room: Default::default(),
         }
     }
 }
@@ -410,7 +421,11 @@ impl App {
             toasts: vec![],
             quit: false,
             reveal: false,
-            speaker: if quiet { Speaker::silent() } else { Speaker::new() },
+            speaker: {
+                let mut s = if quiet { Speaker::silent() } else { Speaker::new() };
+                s.choose(prefs.lobo_room());
+                s
+            },
             perf: Default::default(),
             perf_for: 0,
             speed: 1.0,
@@ -1191,10 +1206,25 @@ impl App {
     pub fn refresh_perf(&mut self) {
         let Some(s) = self.score.clone() else { return };
         if self.perf_for != ptr(&s) {
-            self.perf = Arc::new(perform(&s));
+            self.perf = Arc::new(perform_as(&s, self.prefs.lobo));
             self.perf_for = ptr(&s);
             self.speaker.load(self.perf.clone());
         }
+    }
+    /// MIDI sounds or Lobo Sounds, and the room, as the settings say.
+    pub fn choose_sound(&mut self) {
+        self.speaker.choose(self.prefs.lobo_room());
+        self.perf_for = 0;
+        if self.speaker.playing() {
+            self.refresh_sound();
+        }
+    }
+    /// One note now, with the sound of this program.
+    pub fn tap(&self, program: u8, instr: Option<&Instrument>, key: u8, vel: f32, dur: f64) {
+        use crate::lobo::read::{Inst, Manner};
+        let inst = instr.map_or_else(|| Inst::of_program(program), Inst::of);
+        let manner = Manner { inst, vib: 0.6, ..Default::default() };
+        self.speaker.send(Msg::Tap(crate::perform::Hit { dur, ticks: Q, key, vel, program, manner, ..Default::default() }));
     }
     pub fn channels(&self) -> Vec<Channel> {
         let s = self.s();

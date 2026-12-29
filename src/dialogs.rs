@@ -912,8 +912,8 @@ pub fn run_export(app: &mut App, what: usize, path: &std::path::Path, all_parts:
             Ok(std::iter::once("The file is ready. These things have no place in Guitar Pro or were simplified:".to_string()).chain(notes).collect())
         }
         _ => {
-            let p = std::sync::Arc::new(crate::perform::perform(&s));
-            files::write_safely(path, &crate::sound::wav(p, app.channels(), app.prefs.volume))?;
+            let p = std::sync::Arc::new(crate::perform::perform_as(&s, app.prefs.lobo));
+            files::write_safely(path, &crate::sound::wav(p, app.channels(), app.prefs.volume, app.prefs.lobo_room()))?;
             Ok(vec![])
         }
     }

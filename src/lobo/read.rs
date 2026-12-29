@@ -203,7 +203,7 @@ pub enum Way {
     Stroke,
     Flutter,
 }
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
 pub enum Place {
     #[default]
     Ord,
@@ -211,7 +211,7 @@ pub enum Place {
     Board,
     Flaut,
 }
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
 pub enum Mute {
     #[default]
     No,

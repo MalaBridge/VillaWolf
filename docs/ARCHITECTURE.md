@@ -9,6 +9,7 @@ printed page use the same list, so they agree.
 | `edit` | changes to a score that keep every bar full |
 | `engrave`, `staffdraw`, `draw` | spacing and breaks; each staff's symbols; outlines and pixels |
 | `perform`, `sound` | repeats, tempo and dynamics turned into timed notes; the synthesizer |
+| `lobo/` | Lobo Sounds: `read` how a note is played; `bank` the sound file; `book` prepares what a score needs; `voice`, `string` play it; `room` the reverb. `tools/lobo` makes the sound file from recordings |
 | `files`, `musicxml`, `midi_in` | projects, backups, recovery, PDF, SVG, PNG, MIDI and WAV; MusicXML; MIDI keyboards |
 | `finale`, `xmllook` | Finale files, through the program in `tools/denigma`; the look of imported MusicXML: distances, stems, beams, colours |
 | `guitar`, `check`, `sample` | chord shapes; score checks; sample score and templates |
@@ -35,6 +36,11 @@ printed page use the same list, so they agree.
 - **A drag is worked out from its beginning.** Each moment starts again from the score as it was when the button went
   down, so a drag is one step to undo and never adds up rounding.
 - **Every command is in one list** (`commands.rs`). Ribbon, search, shortcuts and tests all read it.
+- **Lobo Sounds keeps tones, not recordings.** A held note is stored as the strength of its harmonics over time, so
+  eight megabytes hold an orchestra, and a player can grow louder inside a note, slide and join notes. Only what a score
+  needs is prepared, on a thread of its own, in the order in which it is played.
+- **MIDI sounds stay as they were.** `perform` gives them and the MIDI file separate notes for slides and swells;
+  `perform_as(…, true)` keeps those inside the note for Lobo Sounds.
 - **Pages are drawn in tiles** of 512 pixels by the processor, so the graphics chip only has to show pictures.
 
 ## Assumptions

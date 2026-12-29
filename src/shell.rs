@@ -489,6 +489,9 @@ impl Shell {
                     if self.app.speaker.playing() {
                         let s = self.app.speaker.at();
                         ui.label(RichText::new(format!("{}:{:02}", s as u32 / 60, s as u32 % 60)).font(mono(12.0)).color(t.ochre));
+                        if s <= self.app.began && self.app.speaker.busy() {
+                            ui.label(RichText::new("Preparing Lobo Sounds…").color(t.dim));
+                        }
                     }
                 });
                 if let Some(id) = go {
