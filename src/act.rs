@@ -492,7 +492,7 @@ impl App {
         let one: Vec<(Id, usize)> = match &self.sel {
             Sel::Items(v) => v.iter().filter_map(|e| match e {
                 Elem::Note { ev, n, .. } => Some((*ev, *n)),
-                Elem::Extra { ev, what: What::Acc(n) | What::Tie(n) | What::Lh(n) | What::Rh(n) | What::Str(n) | What::Slide { n, .. }, .. } => Some((*ev, *n as usize)),
+                Elem::Extra { ev, what, .. } => what.head().map(|n| (*ev, n)),
                 _ => None,
             }).collect(),
             _ => vec![],
@@ -547,12 +547,12 @@ impl App {
     }
     /// In a passage the notes take the new value and the rests after them make room or fill up,
     /// so four eighths with rests become four quarters and the other way round. No note grows
-    /// over the next one of the passage.
+    /// over the next one of the passage, and no pitch is lost: see `rhythm.rs`.
     fn redur(&mut self, f: impl Fn(Dur) -> Dur) {
         let mut t = self.targets();
         let mut room: HashMap<Id, Tick> = HashMap::new();
+        let s = self.s();
         if let Sel::Range(r) = self.sel.clone() {
-            let s = self.s();
             let notes: Vec<Target> = t.iter().copied().filter(|x| s.find_event(x.0, x.1, x.2, x.3).is_some_and(|e| !e.1.is_rest())).collect();
             if !notes.is_empty() {
                 t = notes;
@@ -567,24 +567,34 @@ impl App {
             }
         }
         let mut short = false;
-        let kept = self.edit("Change note value", |s| {
-            let mut out = vec![];
-            // Back to front, so a longer note doesn't swallow one that is still to change.
-            for x in t.iter().rev() {
-                let Some((tick, e)) = s.find_event(x.0, x.1, x.2, x.3).map(|e| (e.0, e.1.clone())) else { continue };
-                let rest = e.is_rest();
-                let mut e = Event { dur: f(e.dur), ..e };
-                if let Some(&most) = room.get(&x.3).filter(|m| e.ticks() > **m) {
-                    short = true;
-                    let longest = (0..=7).flat_map(|b| (0..=1).map(move |d| Dur::new(b, d))).filter(|d| Event { dur: *d, ..e.clone() }.ticks() <= most).max_by_key(|d| d.ticks());
-                    e.dur = longest.unwrap_or(e.dur);
-                }
-                s.put(x.0, x.1, tick, x.2, e);
-                out.push(if rest { Elem::Rest { staff: x.0, bar: x.1, voice: x.2, ev: x.3 } } else { Elem::Note { staff: x.0, bar: x.1, voice: x.2, ev: x.3, n: 0 } });
-                s.fix_ties(x.0);
+        let mut kept = vec![];
+        let mut want: Vec<(Target, Dur)> = vec![];
+        for x in &t {
+            let Some(e) = s.find_event(x.0, x.1, x.2, x.3).map(|e| e.1.clone()) else { continue };
+            let rest = e.is_rest();
+            let mut e = Event { dur: f(e.dur), ..e };
+            if let Some(&most) = room.get(&x.3).filter(|m| e.ticks() > **m) {
+                short = true;
+                let longest = (0..=7).flat_map(|b| (0..=1).map(move |d| Dur::new(b, d))).filter(|d| Event { dur: *d, ..e.clone() }.ticks() <= most).max_by_key(|d| d.ticks());
+                e.dur = longest.unwrap_or(e.dur);
             }
-            out
+            want.push((*x, e.dur));
+            kept.push(if rest { Elem::Rest { staff: x.0, bar: x.1, voice: x.2, ev: x.3 } } else { Elem::Note { staff: x.0, bar: x.1, voice: x.2, ev: x.3, n: 0 } });
+        }
+        let fits = self.edit("Change note value", |s| {
+            let mut bars: Vec<(usize, usize, usize)> = want.iter().map(|w| (w.0 .0, w.0 .1, w.0 .2)).collect();
+            bars.sort();
+            bars.dedup();
+            // Back to front, so that a bar isn't changed again before its own turn.
+            bars.iter().rev().fold(true, |all, &(st, b, v)| {
+                let own: Vec<(Target, Dur)> = want.iter().filter(|w| (w.0 .0, w.0 .1, w.0 .2) == (st, b, v)).copied().collect();
+                s.revalue(st, b, v, &own) && all
+            })
         });
+        if !fits {
+            self.never_mind();
+            return self.warn("There is no room for that without losing a note. Shorten or delete what follows first.");
+        }
         if !matches!(self.sel, Sel::Range(_)) {
             self.select(Sel::Items(kept));
             self.prune();
@@ -973,6 +983,19 @@ impl App {
             }
             return self.paste_items(&clip, &p, (st, bar, tick), cue);
         }
+        let places = self.paste_places(&clip);
+        if places.len() > 1 {
+            // One copy for each of the selected bars.
+            self.edit(if cue { "Paste as cue" } else { "Paste into every bar" }, |s| {
+                for &(st, b, t) in &places {
+                    s.paste(&clip, st, b, t, cue);
+                }
+                if !cue {
+                    s.paste_picked(&clip.shared.clone().without_bars(), st, bar, s.bar_start(bar) + tick);
+                }
+            });
+            return self.prune();
+        }
         self.edit(if cue { "Paste as cue" } else { "Paste" }, |s| {
             s.paste(&clip, st, bar, tick, cue);
             if !cue {
@@ -985,6 +1008,40 @@ impl App {
             let s1 = (st + clip.staves.len() - 1).min(s.staves.len() - 1);
             self.caret = None;
             self.select(Sel::Range(Range { s0: st, s1, a: (bar, tick), b: (b, t + 1) }));
+        }
+    }
+    /// Where copies of a passage go when more is selected than was copied: one after the other
+    /// through all the selected bars, and in all the selected staves.
+    fn paste_places(&self, clip: &Clip) -> Vec<(usize, usize, Tick)> {
+        let s = self.s();
+        if self.caret.is_some() || clip.len <= 0 {
+            return vec![];
+        }
+        let own = |st: usize| s.staves[st].mirror.is_none();
+        match &self.sel {
+            Sel::Items(v) if v.len() > 1 => {
+                let mut bars: Vec<(usize, usize, Tick)> = v.iter().filter_map(|e| if let Elem::BarRest { staff, bar } = *e { Some((staff, bar, 0)) } else { None }).collect();
+                if bars.len() < v.len() || clip.staves.len() > 1 || bars.iter().any(|b| s.bar_len(b.1) != clip.len) {
+                    return vec![];
+                }
+                bars.sort();
+                bars
+            }
+            Sel::Range(r) => {
+                let (from, to) = (s.bar_start(r.a.0) + r.a.1, s.bar_start(r.b.0) + r.b.1);
+                let mut at = vec![];
+                if r.a.1 == 0 && (r.a.0..=r.b.0).any(|b| s.bar_len(b) == clip.len) {
+                    // Whole bars go into whole bars, also when others have another length.
+                    at.extend((r.a.0..=r.b.0).filter(|&b| s.bar_len(b) == clip.len && s.bar_start(b) + clip.len <= to).map(|b| (b, 0)));
+                } else {
+                    let n = (to - from) / clip.len;
+                    at.extend((0..n).filter_map(|i| s.locate(from + i * clip.len)));
+                }
+                let n = clip.staves.len().max(1);
+                let staves = (r.s0..=r.s1.min(s.staves.len() - 1)).step_by(n).filter(|&st| st == r.s0 || (st + n - 1 <= r.s1 && own(st)));
+                staves.flat_map(|st| at.iter().map(move |&(b, t)| (st, b, t))).collect()
+            }
+            _ => vec![],
         }
     }
     fn paste_items(&mut self, clip: &Clip, p: &crate::filter::Picked, (st, bar, tick): (usize, usize, Tick), cue: bool) {
@@ -1735,8 +1792,14 @@ fn clear_system(s: &mut Score, r: &Range) {
 fn delete_one(s: &mut Score, e: Elem, why: &mut Option<&'static str>, keep: &mut Vec<Elem>) -> bool {
     match e {
         Elem::Extra { staff, bar, voice, ev, what } => {
+            if let What::Hopo { n, tab } = what {
+                return s.unslur((staff, bar, voice, ev), n as usize, tab);
+            }
             let Some(e) = s.event_mut(staff, bar, voice, ev) else { return false };
             let moved = e.moved.remove(&what.key()).is_some();
+            if what.pulls() {
+                e.moved.retain(|k, _| k.trim_end_matches(['a', 'b']) != what.key());
+            }
             match what {
                 What::Art(b) => e.art &= !(1 << b),
                 What::Acc(n) => e.notes.iter_mut().skip(n as usize).take(1).for_each(|n| n.acc = AccMode::Hide),
@@ -1746,8 +1809,9 @@ fn delete_one(s: &mut Score, e: Elem, why: &mut Option<&'static str>, keep: &mut
                 What::Rh(n) => e.notes.iter_mut().skip(n as usize).take(1).for_each(|n| n.rh = None),
                 What::Str(n) => e.notes.iter_mut().skip(n as usize).take(1).for_each(|n| n.circled = false),
                 What::Arp => (e.arpeggio, e.arp_dir) = (false, 0),
+                What::Bend { n, .. } => e.notes.iter_mut().skip(n as usize).take(1).for_each(|n| n.bend = Curve::default()),
+                What::Hopo { .. } => {}
                 What::Slide { n, kind, .. } => {
-                    e.moved.retain(|k, _| k.trim_end_matches(['a', 'b']) != what.key());
                     e.notes.iter_mut().skip(n as usize).take(1).for_each(|n| match kind {
                         0 => n.slide = Slide::No,
                         1 => n.slide_in = 0,
@@ -2085,6 +2149,39 @@ mod tests {
         assert!(a.s().bars[5].repeat_end == 2 && a.s().bars.iter().all(|b| !b.repeat_start), "a single barline stays single");
     }
     #[test]
+    fn a_copied_bar_goes_into_every_selected_bar() {
+        let mut a = with("c4:q d4:q e4:h | r:w | g4:w | r:w");
+        whole_bar(&mut a, 0);
+        a.run("edit.copy");
+        let end = a.s().bar_len(3);
+        a.select(Sel::Range(Range { s0: 0, s1: 0, a: (1, 0), b: (3, end) }));
+        let n = a.undo.len();
+        a.run("edit.paste");
+        assert_eq!((0..4).map(|b| values(&a, b)).collect::<Vec<_>>(), ["4 4 2"; 4]);
+        assert_eq!(a.undo.len(), n + 1, "one step");
+        assert!(matches!(&a.sel, Sel::Range(r) if (r.a.0, r.b.0) == (1, 3)));
+        let mut ids: Vec<Id> = (0..4).flat_map(|b| a.s().cell(0, b).voices[0].iter().map(|e| e.id).collect::<Vec<_>>()).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 12);
+        // Two bars into four, and one bar into a single place as before.
+        let mut a = with("c4:w | d4:h e4:h | r:w | r:w");
+        let end = a.s().bar_len(1);
+        a.select(Sel::Range(Range { s0: 0, s1: 0, a: (0, 0), b: (1, end) }));
+        a.run("edit.copy");
+        a.select(Sel::Range(Range { s0: 0, s1: 1, a: (0, 0), b: (3, end) }));
+        a.run("edit.paste");
+        assert_eq!((0..4).map(|b| values(&a, b)).collect::<Vec<_>>(), ["1", "2 2", "1", "2 2"]);
+        assert_eq!(a.s().cell(1, 3).voices[0].len(), 2, "the other staff too");
+        // Empty bars picked one by one.
+        let mut a = with("c4:h d4:h");
+        whole_bar(&mut a, 0);
+        a.run("edit.copy");
+        a.select(Sel::Items([1, 3].map(|bar| Elem::BarRest { staff: 0, bar }).to_vec()));
+        a.run("edit.paste");
+        assert_eq!((0..4).map(|b| values(&a, b)).collect::<Vec<_>>(), ["2 2", "2 2", "", "2 2"]);
+    }
+    #[test]
     fn dots_switch_on_and_off() {
         let mut a = writing();
         a.run("note.0");
@@ -2140,7 +2237,7 @@ mod tests {
         let mut a = with("c4:q d4:q e4:q f4:q");
         a.select(Sel::Items(vec![Elem::Note { staff: 0, bar: 0, voice: 0, ev: a.s().cell(0, 0).voices[0][0].id, n: 0 }]));
         a.run("dur.1");
-        assert_eq!(values(&a, 0), "2 4 4");
+        assert_eq!(values(&a, 0), "2 8 8 4", "and the notes after it are still there");
     }
     #[test]
     fn zero_makes_a_rest_that_stays_selected() {

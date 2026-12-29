@@ -78,16 +78,22 @@ impl D<'_> {
         self.text(f, t, size, x - text_width(f, t, size) / 2.0, y, e);
     }
     /// A curve of the string from the number or note outwards. `tied`: it goes on from the note before.
-    fn bend(&mut self, c: &Curve, s: &Spot, limit: f32, top: f32, tied: bool, e: Option<Elem>) {
+    /// `pull`: how far its beginning and its end were pulled by hand.
+    fn bend(&mut self, c: &Curve, s: &Spot, limit: f32, top: f32, tied: bool, pull: [[f32; 2]; 2], e: Option<Elem>) {
         let sp = self.sp;
+        // It can be made small, but not turned inside out.
+        let top = (top.min(s.y - 1.4 * sp) + pull[1][1]).min(s.y - 1.1 * sp);
         let peak = c.peak();
         let height = |v: f32| if v.abs() < 0.05 { s.y } else if v < peak - 0.05 { top + 1.0 * sp } else { top };
-        let x0 = s.b + 0.15 * sp;
-        let wide = (limit - x0 - 0.5 * sp).clamp(1.4 * sp, 7.0 * sp);
+        let x0 = s.b + 0.15 * sp + pull[0][0];
+        // How far along the last thing is that shows, so that it follows the mouse exactly.
+        let last = c.0.windows(2).filter(|w| w[0].1.max(w[1].1).abs() >= 0.05).map(|w| w[1].0).fold(0.0, f32::max);
+        let last = if last > 0.1 { last } else { 1.0 };
+        let wide = ((limit - s.b - 0.65 * sp).clamp(1.4 * sp, 7.0 * sp) + (pull[1][0] - pull[0][0]) / last).max(0.9 * sp);
         let first = c.0[0];
-        let mut at = [x0, height(first.1)];
+        let mut at = [x0, height(first.1) + if first.1.abs() < 0.05 { pull[0][1] } else { 0.0 }];
         if first.1.abs() >= 0.05 && !tied {
-            let x = (s.a + s.b) / 2.0;
+            let x = (s.a + s.b) / 2.0 + pull[0][0];
             self.line([x, s.y - 0.55 * sp], [x, top + 0.5 * sp], 0.13, e);
             self.tip(x, top - 0.3 * sp, true, e);
             self.small(&bend_label(first.1), x, top - 0.6 * sp, e);
@@ -164,15 +170,24 @@ pub(super) fn notes(d: &mut D, ix: usize, ps: &[P], linked: bool, alone: bool, b
         let up = tab || if p.c.multi { p.c.high() } else { !p.c.up };
         let from = |j: usize, string: u8, f: &dyn Fn(&Note) -> bool| all[j].iter().any(|s| s.string == string && f(&ps[j].c.ev.notes[s.n]));
         let mut slurred = false;
+        // The note where the slur over this one begins.
+        let slur_of = |i: usize, s: &Spot| {
+            let (mut k, mut n) = (i, s.n);
+            while let Some(j) = prev[k].filter(|&j| from(j, s.string, &|n| n.hopo)) {
+                let Some(x) = all[j].iter().find(|x| x.string == s.string) else { break };
+                (k, n) = (j, x.n);
+            }
+            ps[k].part(ix, What::Hopo { n: n as u8, tab })
+        };
         for s in &all[i] {
             let note = &ev.notes[s.n];
-            let e = el(p, s.n);
             let to = next[i].and_then(|j| all[j].iter().find(|x| x.string == s.string).map(|x| (j, x)));
             // Hammer-ons and pull-offs: one slur over as many notes as the left hand plays by itself.
             // Dotted next to the notes, so that a plain slur keeps meaning a phrase.
+            let by = |d: &D, what: What| (d.by(&ev.moved, &what.key()), d.by(&ev.moved, &format!("{}a", what.key())), d.by(&ev.moved, &format!("{}b", what.key())));
             let begins = note.hopo && !prev[i].is_some_and(|j| from(j, s.string, &|n| n.hopo));
             if let (true, Some((j, x))) = (note.hopo && tab && d.s.style.hp_letters, to) {
-                letters.push(((s.b + x.a) / 2.0, if ps[j].c.ev.notes[x.n].pitch.midi() > note.pitch.midi() { "H" } else { "P" }, e));
+                letters.push(((s.b + x.a) / 2.0, if ps[j].c.ev.notes[x.n].pitch.midi() > note.pitch.midi() { "H" } else { "P" }, slur_of(i, s)));
             }
             let side = if up { -0.75 } else { 0.75 } * sp;
             if begins && (tab || !slurred) {
@@ -182,11 +197,12 @@ pub(super) fn notes(d: &mut D, ix: usize, ps: &[P], linked: bool, alone: bool, b
                     (k, last) = (j, Some([(x.a + x.b) / 2.0, x.y]));
                 }
                 let z = last.unwrap_or([end, s.y]);
-                d.arc([(s.a + s.b) / 2.0, s.y + side], [z[0], z[1] + side], up, !tab, e);
+                let what = What::Hopo { n: s.n as u8, tab };
+                let (all, u, v) = by(d, what);
+                d.arc([(s.a + s.b) / 2.0 + all[0] + u[0], s.y + side + all[1] + u[1]], [z[0] + all[0] + v[0], z[1] + side + all[1] + v[1]], up, !tab, p.part(ix, what));
                 slurred = true;
             }
             // Slides.
-            let by = |d: &D, what: What| (d.by(&ev.moved, &what.key()), d.by(&ev.moved, &format!("{}a", what.key())), d.by(&ev.moved, &format!("{}b", what.key())));
             // The line from one point to another, as far as it wasn't moved or pulled by hand.
             let draw = |d: &mut D, kind: u8, a: [f32; 2], b: [f32; 2]| {
                 let what = What::Slide { n: s.n as u8, kind, tab };
@@ -226,7 +242,9 @@ pub(super) fn notes(d: &mut D, ix: usize, ps: &[P], linked: bool, alone: bool, b
             }
             if let (Slide::Legato | Slide::Finger, Some((_, x))) = (note.slide, goal) {
                 if tab || !slurred {
-                    d.arc([(s.a + s.b) / 2.0, s.y + side], [(x.a + x.b) / 2.0, x.y + side], up, false, e);
+                    let what = What::Slide { n: s.n as u8, kind: 0, tab };
+                    let by = d.by(&ev.moved, &what.key());
+                    d.arc([(s.a + s.b) / 2.0 + by[0], s.y + side + by[1]], [(x.a + x.b) / 2.0 + by[0], x.y + side + by[1]], up, false, p.part(ix, what));
                     slurred = true;
                 }
             }
@@ -258,7 +276,10 @@ pub(super) fn notes(d: &mut D, ix: usize, ps: &[P], linked: bool, alone: bool, b
             for s in bent {
                 let note = &ev.notes[s.n];
                 let tied = prev[i].is_some_and(|j| from(j, s.string, &|n| n.tie && n.pitch == note.pitch));
-                d.bend(&note.bend, s, right, top, tied, el(p, s.n));
+                let what = What::Bend { n: s.n as u8, tab };
+                let [all, u, v] = ["", "a", "b"].map(|k| d.by(&ev.moved, &format!("{}{k}", what.key())));
+                let at = Spot { a: s.a + all[0], b: s.b + all[0], y: s.y + all[1], ..*s };
+                d.bend(&note.bend, &at, right + all[0], top + all[1], tied, [u, v], p.part(ix, what));
             }
         }
         d.ink = Ink::Ink;

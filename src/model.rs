@@ -815,6 +815,9 @@ pub struct Bend {
     pub b: [f32; 2],
     /// How much further a slur bulges.
     pub arc: f32,
+    /// The two ends of a glissando where it stands on tablature.
+    #[serde(skip_serializing_if = "is_def")]
+    pub tab: [[f32; 2]; 2],
 }
 /// A line between two positions. `t1` is the start of the last note covered.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]

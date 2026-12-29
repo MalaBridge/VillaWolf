@@ -1,7 +1,7 @@
 //! Notes that change their pitch: every selected head, together with the ones tied to it.
 
 use crate::app::{App, Sel};
-use crate::draw::{Elem, What};
+use crate::draw::Elem;
 use crate::model::*;
 use std::collections::{BTreeMap, HashMap};
 
@@ -58,7 +58,7 @@ impl App {
             for e in v {
                 match *e {
                     Elem::Note { staff, bar, voice, ev, n } => out.push((staff, bar, voice, ev, n)),
-                    Elem::Extra { staff, bar, voice, ev, what: What::Acc(n) | What::Tie(n) | What::Lh(n) | What::Rh(n) | What::Str(n) | What::Slide { n, .. } } => out.push((staff, bar, voice, ev, n as usize)),
+                    Elem::Extra { staff, bar, voice, ev, what } => out.extend(what.head().map(|n| (staff, bar, voice, ev, n))),
                     _ => {}
                 }
             }
@@ -121,7 +121,11 @@ impl App {
             for e in &mut v {
                 match e {
                     Elem::Note { ev, n, .. } => *n = went.get(&(*ev, *n)).copied().unwrap_or(*n),
-                    Elem::Extra { ev, what: What::Acc(n) | What::Tie(n) | What::Lh(n) | What::Rh(n) | What::Str(n) | What::Slide { n, .. }, .. } => *n = went.get(&(*ev, *n as usize)).map_or(*n, |x| *x as u8),
+                    Elem::Extra { ev, what, .. } => {
+                        if let Some(n) = what.head_mut() {
+                            *n = went.get(&(*ev, *n as usize)).map_or(*n, |x| *x as u8);
+                        }
+                    }
                     _ => {}
                 }
             }

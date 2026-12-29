@@ -279,13 +279,13 @@ impl<'s> D<'s> {
         if t == SAME {
             // Heavier than the sign that repeats a bar, and as tall as the letters around it.
             let u = set.size / 2.5 * self.sp;
-            let bar = vec![[x + 0.1 * u, y], [x + 0.95 * u, y], [x + 2.1 * u, y - 1.75 * u], [x + 1.25 * u, y - 1.75 * u]];
+            let bar = vec![[x + 0.1 * u, y], [x + 0.82 * u, y], [x + 1.97 * u, y - 1.75 * u], [x + 1.25 * u, y - 1.75 * u]];
             self.push(Shape::Poly(bar), Some(e), true);
-            for c in [[x + 0.42 * u, y - 1.32 * u], [x + 1.78 * u, y - 0.43 * u]] {
-                let dot = (0..16).map(|k| (k as f32 / 16.0 * std::f32::consts::TAU).sin_cos()).map(|(a, b)| [c[0] + a * 0.3 * u, c[1] + b * 0.3 * u]).collect();
+            for c in [[x + 0.4 * u, y - 1.32 * u], [x + 1.67 * u, y - 0.43 * u]] {
+                let dot = (0..16).map(|k| (k as f32 / 16.0 * std::f32::consts::TAU).sin_cos()).map(|(a, b)| [c[0] + a * 0.255 * u, c[1] + b * 0.255 * u]).collect();
                 self.push(Shape::Poly(dot), Some(e), true);
             }
-            return x + 2.2 * u;
+            return x + 2.07 * u;
         }
         let mut p = x;
         for (s, k, up) in chord_parts(t) {
@@ -646,9 +646,25 @@ pub fn staff(s: &Score, v: &View, sys: &Sys, ix: usize, an: &[StaffBar], is_top:
     }
     for g in mine.iter().filter(|x| matches!(x.kind, SpanKind::GlissLine | SpanKind::GlissWavy)) {
         let (Some(a), Some(b)) = (near(g.b0, g.t0, g.voice), near(g.b1, g.t1, g.voice)) else { continue };
+        if tab {
+            // From number to number, on the strings they stand on.
+            let end = |p: &P| -> Option<[f32; 3]> {
+                let list = tab_frets(&p.c.ev.notes, &strings);
+                let wide = list.iter().map(|f| text_width(text_font("PT Sans", true, false), &fretdraw::fret_text(&p.c.ev.notes[f.0], f.2, false), 1.75 * sp)).fold(0.0, f32::max);
+                let y = list.iter().map(|f| f.1 as f32).sum::<f32>() / list.len().max(1) as f32 * sp * d.gap;
+                (!list.is_empty()).then_some([p.x + 0.6 * sp - wide / 2.0, p.x + 0.6 * sp + wide / 2.0, y])
+            };
+            let (Some(m), Some(n)) = (end(a), end(b)) else { continue };
+            let sound = |p: &P| p.c.ev.notes.iter().map(|n| n.pitch.midi()).sum::<i32>() as f32 / p.c.ev.notes.len() as f32;
+            // On one string it leans the way it sounds, as slides do.
+            let lean = if (m[2] - n[2]).abs() > 0.1 * sp { 0.0 } else if sound(b) >= sound(a) { 0.35 * sp } else { -0.35 * sp };
+            let ([p, q], x, y) = (g.bend.tab, g.dx, g.dy);
+            glide(&mut d, [m[1] + (0.25 + x + p[0]) * sp, m[2] + lean + (y + p[1]) * sp], [n[0] - (0.25 - x - q[0]) * sp, n[2] - lean + (y + q[1]) * sp], g, if linked { Word::No } else { Word::Over });
+            continue;
+        }
         let (ya, yb) = ((a.top + a.bot) / 2.0, (b.top + b.bot) / 2.0);
         let (p, q) = (g.bend.a, g.bend.b);
-        glide(&mut d, [a.x + a.w + (0.4 + g.dx + p[0]) * sp, ya + (g.dy + p[1]) * sp], [b.x - (b.c.left + 0.4 - g.dx - q[0]) * sp, yb + (g.dy + q[1]) * sp], g);
+        glide(&mut d, [a.x + a.w + (0.4 + g.dx + p[0]) * sp, ya + (g.dy + p[1]) * sp], [b.x - (b.c.left + 0.4 - g.dx - q[0]) * sp, yb + (g.dy + q[1]) * sp], g, Word::Along);
     }
 
     tuplets(&mut d, ix, &ps, tab && linked);
@@ -1253,7 +1269,15 @@ fn slur(d: &mut D, sys: &Sys, x: &Span, ps: &[P], a: Option<&P>, b: Option<&P>, 
     }
 }
 
-fn glide(d: &mut D, a: [f32; 2], b: [f32; 2], g: &Span) {
+/// Where the word of a glissando goes: along its line, over the whole staff, or nowhere because the
+/// notation next to it says it already.
+#[derive(PartialEq)]
+enum Word {
+    Along,
+    Over,
+    No,
+}
+fn glide(d: &mut D, a: [f32; 2], b: [f32; 2], g: &Span, word: Word) {
     let e = Some(Elem::Span { id: g.id });
     let sp = d.sp;
     if b[0] <= a[0] {
@@ -1261,12 +1285,12 @@ fn glide(d: &mut D, a: [f32; 2], b: [f32; 2], g: &Span) {
     }
     if g.kind == SpanKind::GlissLine {
         d.line(a, b, 0.14, e);
-        if !g.text.is_empty() {
+        if !g.text.is_empty() && word != Word::No {
             // Over the middle, clear of the line on both sides, or over everything when it is short.
             let f = text_font(d.font, false, true);
             let w = text_width(f, &g.text, 1.6 * sp);
             let m = (a[0] + b[0] - w) / 2.0;
-            let y = if w < (b[0] - a[0]) * 0.9 {
+            let y = if word == Word::Along && w < (b[0] - a[0]) * 0.9 {
                 let at = |x: f32| a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0]);
                 at(m).min(at(m + w)) - 0.45 * sp
             } else {

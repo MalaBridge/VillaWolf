@@ -195,3 +195,94 @@ fn only_the_selected_staves_are_played() {
     assert!(a.channels().iter().all(|c| c.gain > 0.0));
     assert!(a.s().players.iter().all(|p| !p.solo));
 }
+#[test]
+fn a_glissando_goes_from_number_to_number_on_the_tablature() {
+    // From the second string to the first, as in Jessika's picture.
+    let mut a = open("guitar", "d5:q a5:q r:h");
+    a.edit("s", |s| {
+        let v = &mut s.cell_mut(0, 0).voices[0];
+        (v[0].notes[0].string, v[1].notes[0].string) = (Some(1), Some(0));
+    });
+    a.select(Sel::Items(vec![note(&a, 0, 0), note(&a, 0, 1)]));
+    a.run("gliss.text");
+    a.ensure_layout();
+    let id = a.s().spans.last().unwrap().id;
+    let st = a.layout.pages[0].systems[0].staves.iter().find(|q| a.s().staves[q.ix].kind == StaffKind::Tab).copied().unwrap();
+    let lines = |a: &App| drawn(a, |i| i.elem == Some(Elem::Span { id }) && matches!(i.shape, Shape::Line { .. }) && i.bb[3] > st.y - 1.0);
+    let l = lines(&a);
+    assert_eq!(l.len(), 1);
+    let Shape::Line { a: p, b: q, .. } = l[0].shape else { unreachable!() };
+    let string = |n: f32| st.y + n * st.sp * st.gap;
+    assert!((p[1] - string(1.0)).abs() < 0.05 && (q[1] - string(0.0)).abs() < 0.05, "{p:?} {q:?}");
+    // The word stands once, over the notation and not between the strings.
+    let words = drawn(&a, |i| matches!(&i.shape, Shape::Text { s, .. } if s == "gliss."));
+    assert!(words.len() == 1 && words[0].bb[3] < st.y);
+    // Its ends on the tablature are pulled by themselves.
+    assert_eq!(a.handles().len(), 4);
+    let sp = a.layout.sp;
+    pull(&mut a, 4, [0.5 * sp, 1.0 * sp]);
+    let Shape::Line { b: r, .. } = lines(&a)[0].shape else { unreachable!() };
+    assert!((r[1] - q[1] - sp).abs() < 0.05 && (r[0] - q[0] - 0.5 * sp).abs() < 0.05);
+    assert_eq!(a.s().spans.last().unwrap().bend.b, [0.0; 2]);
+    // Without the notation the word stands over the strings.
+    let p = a.s().players[0].id;
+    a.edit("v", |s| s.set_fret_view(p, FretView::Tab));
+    a.ensure_layout();
+    let st = a.layout.pages[0].systems[0].staves[0];
+    let words = drawn(&a, |i| matches!(&i.shape, Shape::Text { s, .. } if s == "gliss."));
+    assert!(words.len() == 1 && words[0].bb[3] < st.y);
+}
+#[test]
+fn bends_and_dotted_slurs_are_things_of_their_own() {
+    let mut a = open("guitar", "d5:q a4:q b4:q c5:q");
+    a.edit("s", |s| {
+        let v = &mut s.cell_mut(0, 0).voices[0];
+        v[0].notes[0].bend = Curve::up(2.0);
+        for n in &mut v[1..] {
+            n.notes[0].string = Some(1);
+        }
+        (v[1].notes[0].hopo, v[2].notes[0].hopo) = (true, true);
+    });
+    a.ensure_layout();
+    let sp = a.layout.sp;
+    let kinds = |a: &App| {
+        let mut v: Vec<Elem> = drawn(a, |i| matches!(i.elem, Some(Elem::Extra { what: What::Bend { .. } | What::Hopo { .. }, .. }))).iter().filter_map(|i| i.elem).collect();
+        v.sort_by_key(|e| format!("{e:?}"));
+        v.dedup();
+        v
+    };
+    let all = kinds(&a);
+    assert_eq!(all.len(), 4, "a bend and a slur on the tablature and on the notation: {all:?}");
+    for e in all {
+        let Elem::Extra { what, ev, .. } = e else { unreachable!() };
+        a.select(Sel::Items(vec![e]));
+        a.ensure_layout();
+        let was = a.handles();
+        assert_eq!(was.len(), 2, "{e:?}");
+        let bend = matches!(what, What::Bend { .. });
+        let d = [0.8 * sp, if bend { -1.0 } else { 0.5 } * sp];
+        pull(&mut a, 1, d);
+        let now = a.handles();
+        for k in 0..2 {
+            // A higher bend on the first system moves the staff down.
+            let staff = if bend && k == 1 { now[0].at[1] - was[0].at[1] } else { 0.0 };
+            assert!((now[1].at[k] - was[1].at[k] - staff - d[k]).abs() < 0.3 * sp, "{e:?} {was:?} {now:?}");
+            assert!((now[0].at[k] - was[0].at[k] - staff).abs() < 0.1 * sp, "the other end stays {e:?}");
+        }
+        a.shift_items(0.7, -0.6);
+        a.ensure_layout();
+        let far = a.handles();
+        assert!((far[0].at[0] - now[0].at[0] - 0.7 * sp).abs() < 0.05 * sp && (far[0].at[1] - now[0].at[1] + 0.6 * sp).abs() < 0.05 * sp, "{e:?}");
+        assert!(a.s().cell(0, 0).voices[0].iter().all(|e| (e.dx, e.dy) == (0.0, 0.0)), "the note stays where it is");
+        a.run("page.reset");
+        a.ensure_layout();
+        assert!((a.handles()[1].at[0] - was[1].at[0]).abs() < 0.05 * sp);
+        let notes = a.s().cell(0, 0).voices[0].iter().map(|e| e.notes[0].pitch).collect::<Vec<_>>();
+        a.run("edit.delete");
+        let v = &a.s().cell(0, 0).voices[0];
+        assert_eq!(v.iter().filter(|e| !e.is_rest()).map(|e| e.notes[0].pitch).collect::<Vec<_>>(), notes, "the notes are still there");
+        assert!(if bend { v.iter().find(|e| e.id == ev).unwrap().notes[0].bend.is_empty() } else { v.iter().all(|e| !e.notes[0].hopo) });
+        a.run("edit.undo");
+        a.ensure_layout();
+    }
+}

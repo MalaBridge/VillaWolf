@@ -49,6 +49,7 @@ mod perform;
 mod place;
 mod own;
 mod repitch;
+mod rhythm;
 mod sample;
 mod selftest;
 mod shell;

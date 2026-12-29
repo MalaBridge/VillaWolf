@@ -61,7 +61,7 @@ pub fn fill_tup(from: Tick, to: Tick, start: Tick, t: Tup) -> Vec<Event> {
 }
 
 /// Repeat `e` over several note values, tied together.
-fn pieces(e: &Event, durs: Vec<Dur>, tie_last: bool) -> Vec<Event> {
+pub fn pieces(e: &Event, durs: Vec<Dur>, tie_last: bool) -> Vec<Event> {
     let n = durs.len();
     durs.into_iter()
         .enumerate()

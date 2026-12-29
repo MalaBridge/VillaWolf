@@ -1,7 +1,7 @@
 //! The commands of the fretted instruments: what they do to a note or chord, and the window where
 //! bends and the whammy bar are drawn.
 
-use crate::draw::{Elem, What};
+use crate::draw::Elem;
 use crate::app::{App, Sel};
 use crate::look::{chip, narrow, Chip, Icon, Theme};
 use crate::model::{Event, TextStyle};
@@ -276,7 +276,7 @@ impl App {
         let heads: Vec<(crate::model::Id, usize)> = match (&self.caret, &self.sel) {
             (None, Sel::Items(v)) => v.iter().filter_map(|e| match *e {
                 Elem::Note { ev, n, .. } => Some((ev, n)),
-                Elem::Extra { ev, what: What::Slide { n, .. }, .. } => Some((ev, n as usize)),
+                Elem::Extra { ev, what, .. } => what.head().map(|n| (ev, n)),
                 _ => None,
             }).collect(),
             _ => vec![],
@@ -358,7 +358,11 @@ pub fn window(ui: &mut Ui, app: &mut App, t: &Theme, whammy: &mut bool) {
         }
     });
     let Some(x) = app.first_target() else { return say(ui, "Select a note first, then draw its bend here.") };
-    let n = if let Sel::Items(v) = &app.sel { v.iter().find_map(|e| if let crate::draw::Elem::Note { n, .. } = e { Some(*n) } else { None }).unwrap_or(0) } else { 0 };
+    let n = if let Sel::Items(v) = &app.sel { v.iter().find_map(|e| match e {
+        Elem::Note { n, .. } => Some(*n),
+        Elem::Extra { what, .. } => what.head(),
+        _ => None,
+    }).unwrap_or(0) } else { 0 };
     let Some(e) = app.s().find_event(x.0, x.1, x.2, x.3).map(|e| e.1.clone()).filter(|e| !e.is_rest()) else { return say(ui, "Select a note first, then draw its bend here.") };
     let now = if *whammy { e.play.whammy.clone() } else { e.notes.get(n).map(|n| n.bend.clone()).unwrap_or_default() };
     let mut new = now.clone();

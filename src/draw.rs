@@ -220,8 +220,26 @@ pub enum What {
     /// The line of a slide: 0 to the next note, 1 into the note, 2 out of it. The one on the
     /// tablature has its own place.
     Slide { n: u8, kind: u8, tab: bool },
+    /// The sign of a bend, and the slur of hammer-ons and pull-offs that begins at a note.
+    Bend { n: u8, tab: bool },
+    Hopo { n: u8, tab: bool },
 }
 impl What {
+    /// Which note of the chord it belongs to.
+    pub fn head(&self) -> Option<usize> {
+        let mut w = *self;
+        w.head_mut().map(|n| *n as usize)
+    }
+    pub fn head_mut(&mut self) -> Option<&mut u8> {
+        match self {
+            What::Acc(n) | What::Tie(n) | What::Lh(n) | What::Rh(n) | What::Str(n) | What::Slide { n, .. } | What::Bend { n, .. } | What::Hopo { n, .. } => Some(n),
+            _ => None,
+        }
+    }
+    /// Has two ends that can be pulled, each with a place of its own.
+    pub fn pulls(&self) -> bool {
+        matches!(self, What::Slide { .. } | What::Bend { .. } | What::Hopo { .. })
+    }
     pub fn key(&self) -> String {
         match self {
             What::Art(n) => format!("art{n}"),
@@ -235,6 +253,8 @@ impl What {
             What::Stem => "stem".into(),
             What::Arp => "arp".into(),
             What::Slide { n, kind, tab } => format!("slide{kind}{}{n}", if *tab { "t" } else { "" }),
+            What::Bend { n, tab } => format!("bend{}{n}", if *tab { "t" } else { "" }),
+            What::Hopo { n, tab } => format!("hopo{}{n}", if *tab { "t" } else { "" }),
         }
     }
 }

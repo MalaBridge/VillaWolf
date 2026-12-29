@@ -16,7 +16,7 @@ fn parts(e: &Event, (staff, bar, voice): (usize, usize, usize), head: Option<usi
         add(What::Acc(n as u8));
         add(What::Tie(n as u8));
         let x = &e.notes[n];
-        for (has, what) in [(x.lh.is_some(), What::Lh(n as u8)), (x.rh.is_some(), What::Rh(n as u8)), (x.circled, What::Str(n as u8))].into_iter().chain([x.slide != Slide::No, x.slide_in != 0, x.slide_out != 0].into_iter().zip(0..).flat_map(|(has, kind)| [false, true].map(|tab| (has, What::Slide { n: n as u8, kind, tab })))) {
+        for (has, what) in [(x.lh.is_some(), What::Lh(n as u8)), (x.rh.is_some(), What::Rh(n as u8)), (x.circled, What::Str(n as u8))].into_iter().chain([x.slide != Slide::No, x.slide_in != 0, x.slide_out != 0].into_iter().zip(0..).flat_map(|(has, kind)| [false, true].map(|tab| (has, What::Slide { n: n as u8, kind, tab })))).chain([false, true].into_iter().flat_map(|tab| [(!x.bend.is_empty(), What::Bend { n: n as u8, tab }), (x.hopo, What::Hopo { n: n as u8, tab })])) {
             if has {
                 add(what);
             }
@@ -211,7 +211,7 @@ impl Score {
                         }
                     }
                 }
-                Elem::Extra { staff, bar, voice, ev, what: what @ What::Slide { .. } } => {
+                Elem::Extra { staff, bar, voice, ev, what } if what.pulls() => {
                     if let Some(e) = self.event_mut(staff, bar, voice, ev) {
                         e.moved.retain(|k, _| k.trim_end_matches(['a', 'b']) != what.key());
                     }

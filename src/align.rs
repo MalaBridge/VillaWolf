@@ -69,13 +69,16 @@ fn tip(mine: &[&Item], right: bool, sp: f32) -> [f32; 2] {
     [if right { most } else { -most }, (lo + hi) / 2.0]
 }
 
+/// The handles 3 and 4 are the ends of a glissando on the tablature.
+const TAB_ENDS: u8 = 3;
+
 impl App {
     /// Handles to drag, when a single line is selected.
     pub fn handles(&self) -> Vec<Handle> {
         let id = match &self.sel {
             Sel::Items(v) => match v[..] {
                 [Elem::Span { id }] => id,
-                [e @ Elem::Extra { what: What::Slide { .. }, .. }] => return self.slide_ends(e),
+                [e @ Elem::Extra { what, .. }] if what.pulls() => return self.part_ends(e, what),
                 _ => return vec![],
             },
             _ => return vec![],
@@ -93,7 +96,19 @@ impl App {
                 let mine: Vec<&Item> = pg.items.iter().filter(|i| i.elem == Some(Elem::Span { id }) && system_at(l, page, middle(i)).is_some_and(|s| s.b0 == sys.b0)).collect();
                 // The word over a glissando isn't an end of its line.
                 let line = matches!(x.kind, SpanKind::GlissLine | SpanKind::GlissWavy);
-                let mine: Vec<&Item> = mine.into_iter().filter(|i| !line || !matches!(i.shape, Shape::Text { .. })).collect();
+                let mut mine: Vec<&Item> = mine.into_iter().filter(|i| !line || !matches!(i.shape, Shape::Text { .. })).collect();
+                if line {
+                    // The line on the tablature has its own ends.
+                    let tab = |i: &Item| {
+                        let far = |q: &crate::engrave::SysStaff| (q.y - middle(i)).max(middle(i) - q.y - q.height()).max(0.0);
+                        sys.staves.iter().min_by(|a, b| far(a).total_cmp(&far(b))).is_some_and(|q| self.s().staves[q.ix].kind == StaffKind::Tab)
+                    };
+                    let (low, high): (Vec<&Item>, Vec<&Item>) = mine.into_iter().partition(|i| tab(i));
+                    mine = high;
+                    if !low.is_empty() {
+                        out.extend([false, true].map(|end| Handle { e: Elem::Span { id }, which: TAB_ENDS + end as u8, page, at: tip(&low, end, l.sp), up: false }));
+                    }
+                }
                 if mine.is_empty() {
                     continue;
                 }
@@ -115,11 +130,27 @@ impl App {
         }
         out
     }
-    /// The two ends of the line of a slide.
-    fn slide_ends(&self, e: Elem) -> Vec<Handle> {
+    /// The two ends of a slide, of a slur over hammer-ons, or of the sign of a bend.
+    fn part_ends(&self, e: Elem, what: What) -> Vec<Handle> {
         let l = &self.layout;
         for (page, pg) in l.pages.iter().enumerate() {
-            let mine: Vec<&Item> = pg.items.iter().filter(|i| i.elem == Some(e) && matches!(i.shape, Shape::Line { .. })).collect();
+            let own = |i: &&Item| i.elem == Some(e) && !matches!(i.shape, Shape::Text { .. });
+            let lines: Vec<&Item> = pg.items.iter().filter(own).filter(|i| matches!(i.shape, Shape::Line { .. })).collect();
+            let all: Vec<&Item> = pg.items.iter().filter(own).collect();
+            if all.is_empty() {
+                continue;
+            }
+            let curve = all.iter().find_map(|i| if let Shape::Curve(p, _) = &i.shape { Some(*p) } else { None });
+            if let What::Bend { .. } = what {
+                // One where it leaves the string, the other at its highest point on the right.
+                let most = |k: usize, s: f32| all.iter().map(|i| i.bb[k] * s).fold(f32::MIN, f32::max) * s;
+                let from = curve.map_or([most(0, -1.0), most(3, 1.0)], |p| p[0]);
+                return [from, [most(2, 1.0), most(1, -1.0)]].into_iter().zip(0..).map(|(at, which)| Handle { e, which, page, at, up: false }).collect();
+            }
+            if let (Some(p), true) = (curve, matches!(what, What::Hopo { .. })) {
+                return [p[0], p[3]].into_iter().zip(0..).map(|(at, which)| Handle { e, which, page, at, up: false }).collect();
+            }
+            let mine = lines;
             if !mine.is_empty() {
                 return [false, true].map(|end| Handle { e, which: end as u8, page, at: tip(&mine, end, l.sp), up: false }).to_vec();
             }
@@ -134,7 +165,12 @@ impl App {
                 return;
             }
             let key = format!("{}{}", what.key(), if h.which == 1 { "b" } else { "a" });
-            return self.drag_from(base, "Resize slide", |s| {
+            let label = match what {
+                What::Bend { .. } => "Resize bend",
+                What::Hopo { .. } => "Resize slur",
+                _ => "Resize slide",
+            };
+            return self.drag_from(base, label, |s| {
                 if let Some(e) = s.event_mut(staff, bar, voice, ev) {
                     let was = moved(&e.moved, &key);
                     e.moved.insert(key, [was[0] + d[0], was[1] + d[1]]);
@@ -143,7 +179,10 @@ impl App {
         }
         let Some(x) = base.spans.iter().find(|x| Elem::Span { id: x.id } == h.e).cloned() else { return };
         let mut new = x.clone();
-        if h.which == 2 {
+        if h.which >= TAB_ENDS {
+            let p = &mut new.bend.tab[(h.which - TAB_ENDS) as usize];
+            *p = [p[0] + d[0], p[1] + d[1]];
+        } else if h.which == 2 {
             // The curve reaches three quarters of the height of its control points.
             new.bend.arc = x.bend.arc + if h.up { -d[1] } else { d[1] } / 0.75;
         } else {

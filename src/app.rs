@@ -779,6 +779,8 @@ impl App {
                 What::Str(n) => e.notes.get(n as usize).is_some_and(|n| n.circled),
                 What::Stem => !e.is_rest(),
                 What::Arp => e.arpeggio,
+                What::Bend { n, .. } => e.notes.get(n as usize).is_some_and(|n| !n.bend.is_empty()),
+                What::Hopo { n, .. } => e.notes.get(n as usize).is_some_and(|n| n.hopo),
                 What::Slide { n, kind, .. } => e.notes.get(n as usize).is_some_and(|n| [n.slide != Slide::No, n.slide_in != 0, n.slide_out != 0][kind as usize]),
             }),
             Elem::Number { bar } => bar < nb,
@@ -989,6 +991,8 @@ impl App {
                         What::Stem => "End of the stem",
                         What::Arp => "Arpeggio",
                         What::Slide { .. } => "Slide",
+                        What::Bend { .. } => "Bend",
+                        What::Hopo { .. } => "Slur of hammer-ons and pull-offs",
                     };
                     format!("{name}, {}, {}", s.player_of(staff).instr.name, place(bar, s.find_event(staff, bar, voice, ev).map_or(0, |e| e.0)))
                 }

@@ -120,6 +120,41 @@ impl Score {
             }
         }
     }
+    /// Take away the slur of hammer-ons and pull-offs that begins at a note, over all the notes it
+    /// covers. On tablature every string has its own slur, on the notation one stands for the chord.
+    pub fn unslur(&mut self, (staff, bar, voice, id): (usize, usize, usize, Id), n: usize, tab: bool) -> bool {
+        let open = self.tab_of(staff).map(|t| self.staves[t].open()).unwrap_or_default();
+        let on = |e: &Event| -> Vec<(usize, u8)> {
+            if open.is_empty() { (0..e.notes.len()).map(|i| (i, i as u8)).collect() } else { crate::staffdraw::tab_frets(&e.notes, &open).into_iter().map(|f| (f.0, f.1)).collect() }
+        };
+        let Some((t, first)) = self.find_event(staff, bar, voice, id) else { return false };
+        let mut held: Vec<u8> = on(first).into_iter().filter(|f| first.notes[f.0].hopo && (!tab || f.0 == n)).map(|f| f.1).collect();
+        let mut off: Vec<(usize, Id, Vec<usize>)> = vec![];
+        for b in bar..self.bars.len() {
+            let mut at = 0;
+            for e in &self.cell(staff, b).voices[voice] {
+                if (b, at) >= (bar, t) && !held.is_empty() {
+                    let mine: Vec<(usize, u8)> = on(e).into_iter().filter(|f| held.contains(&f.1) && e.notes[f.0].hopo).collect();
+                    held = mine.iter().map(|f| f.1).collect();
+                    off.push((b, e.id, mine.into_iter().map(|f| f.0).collect()));
+                }
+                at += e.ticks();
+            }
+            if held.is_empty() || at == 0 {
+                break;
+            }
+        }
+        let any = off.iter().any(|x| !x.2.is_empty());
+        for (b, id, notes) in off {
+            if let Some(e) = self.event_mut(staff, b, voice, id) {
+                notes.iter().for_each(|i| e.notes[*i].hopo = false);
+                if !notes.is_empty() {
+                    e.moved.retain(|k, _| !k.starts_with("hopo"));
+                }
+            }
+        }
+        any
+    }
 }
 
 /// Joins, lengthens and bends the notes of one staff.
