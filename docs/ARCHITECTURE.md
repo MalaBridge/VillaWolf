@@ -37,7 +37,8 @@ printed page use the same list, so they agree.
   down, so a drag is one step to undo and never adds up rounding.
 - **Every command is in one list** (`commands.rs`). Ribbon, search, shortcuts and tests all read it.
 - **Lobo Sounds plays recordings where the player is heard**, and rebuilt tones elsewhere. Winds, brass, piano, bowed strings, guitars,
-  bass and drums (sets that begin with `real.`) are recordings of whole notes: the real attack, the player's own vibrato, short notes played
+  bass and drums (sets that begin with `real.`) are recordings of whole notes: the real attack, the player's own vibrato (except the solo violin and double bass:
+  the tool takes theirs out, and `hand` in `voice.rs` gives every note one that goes slowly, faster and slowly again), short notes played
   short, and an end that goes round. Loudness inside a note changes their level and brightness, never the recording.
   Other bowing (muted, near the bridge, without vibrato) is rebuilt from the strength of the harmonics over time. No two
   players ever sound from the same recording or the same wave at once (`Manner::chair`): copies that drift against each

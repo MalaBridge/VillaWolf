@@ -1,6 +1,7 @@
 //! One note while it sounds.
 
 use super::breath::Breath;
+use super::room::Biquad;
 use super::book::{plan, Book, Buf, Plan, Sound, LAYERS};
 use super::read::{Family, Inst, Manner, Way};
 use super::string::Plucked;
@@ -61,6 +62,7 @@ pub struct Voice {
     pub force: f32,
     /// Seconds a glide takes.
     slow: f32,
+    body: Vec<(Biquad, f32)>,
     /// Where a recording from one microphone sits: left above 0.
     lean: f32,
 }
@@ -86,7 +88,7 @@ fn vibrato(i: Inst) -> (f32, f32) {
         Violin => (0.17, 5.9),
         Viola => (0.15, 5.6),
         Cello => (0.14, 5.3),
-        Contrabass => (0.07, 4.8),
+        Contrabass | Contrabasses => (0.07, 4.8),
         Flute => (0.08, 5.2),
         Piccolo => (0.06, 5.6),
         Oboe | CorAnglais => (0.08, 5.4),
@@ -98,6 +100,27 @@ fn vibrato(i: Inst) -> (f32, f32) {
         Singer => (0.4, 5.6),
         _ => (0.0, 5.0),
     }
+}
+/// The left hand of a string player: how fast and how wide the vibrato is at a place in the note,
+/// next to its usual self. It begins slowly, gets faster and wider and calms down again. A short
+/// note has no time for that.
+fn hand(along: f32, secs: f32, luck: f32) -> (f32, f32) {
+    let top = 0.44 + 0.16 * luck;
+    let u = along.clamp(0.0, 1.0);
+    let s = if u < top { u / top } else { (1.0 - u) / (1.0 - top) };
+    let s = s * s * (3.0 - 2.0 * s);
+    let much = ((secs - 0.3) / 0.7).clamp(0.0, 1.0);
+    (1.0 + much * (0.47 * s - 0.32), 1.0 + much * (0.55 * s - 0.5))
+}
+/// The body of a string instrument answers some tones more than others. The vibrato moves the
+/// harmonics across these places, and that makes it shimmer.
+fn body(i: Inst, rate: f32) -> Vec<(Biquad, f32)> {
+    let size = match i {
+        Inst::Violin => 1.0,
+        Inst::Viola => 0.78,
+        _ => 0.36,
+    };
+    [1050.0, 1390.0, 1830.0, 2400.0, 3100.0, 4000.0].iter().zip([0.4, -0.3, 0.4, -0.3, 0.4, -0.3]).map(|(f, g)| (Biquad::band(f * size, 28.0, rate), g)).collect()
 }
 /// Seconds to die away after the end, and the loudness in the orchestra in dB.
 fn habit(i: Inst) -> (f32, f32) {
@@ -189,6 +212,7 @@ impl Voice {
             drive: m.drive,
             force: 0.1 * 10f32.powf((h.vel - 1.0) * 1.7),
             slow: 0.022,
+            body: vec![],
             lean: 0.0,
         };
         let sax = matches!(m.inst, Inst::SopranoSax | Inst::AltoSax | Inst::TenorSax | Inst::BaritoneSax);
@@ -295,6 +319,9 @@ impl Voice {
                 }
                 v.gain *= b.gain;
                 scale = b.gain;
+                if family == Family::Bowed && !alive {
+                    v.body = body(m.inst, rate);
+                }
                 v.kind = Kind::Blown { s: s.clone(), at: at.max(0.0), up, lp: [0.0; 2], dark, deep: if alive { 0.0 } else { deep * m.vib * (0.85 + 0.3 * luck[1]) }, speed: speed * (0.95 + 0.1 * luck[2]), alive };
             }
             Plan::Held(id) => {
@@ -390,6 +417,8 @@ impl Voice {
             self.glide *= (-(n as f32) / (self.slow * rate)).exp();
             bend += self.glide;
         }
+        let bowed = self.inst.family() == Family::Bowed;
+        let (quick, far) = if bowed { hand(along, self.end as f32 / rate, self.luck[0]) } else { (1.0, 1.0) };
         let mut wobble = 1.0;
         let mut alive = true;
         let mut block = [0.0f32; 64];
@@ -400,8 +429,8 @@ impl Voice {
             Kind::Held { s, at, deep, speed } => {
                 let Some(Sound::Held(l)) = s.get() else { return false };
                 let from = if self.manner.legato { 0.05 } else { 0.16 };
-                let grow = ((secs - from) / 0.35).clamp(0.0, 1.0);
-                self.vib = (self.vib + *speed * n as f32 / rate).fract();
+                let grow = ((secs - from) / 0.35).clamp(0.0, 1.0) * far;
+                self.vib = (self.vib + *speed * quick * n as f32 / rate).fract();
                 let wave = (self.vib * TAU).sin() * grow;
                 // Nobody holds a tone quite still.
                 let drift = 0.018 * ((secs * 0.9 + self.luck[0] * 6.0).sin() + (secs * 2.3 + self.luck[1] * 6.0).sin()) + (self.luck[2] - 0.5) * 0.03;
@@ -469,12 +498,16 @@ impl Voice {
             Kind::Blown { s, at, up, lp, dark, deep, speed, alive: own } => {
                 let Some(Sound::Once(b)) = s.get() else { return false };
                 // In jazz it comes late, at the end of the longer notes, and goes further.
-                let from = if self.manner.jazz && !*own { (self.end as f32 / rate * 0.45).max(0.35) } else if self.manner.legato { 0.1 } else { 0.25 };
-                let grow = ((secs - from) / 0.5).clamp(0.0, 1.0);
-                self.vib = (self.vib + *speed * n as f32 / rate).fract();
+                let from = if self.manner.jazz && !*own && !bowed { (self.end as f32 / rate * 0.45).max(0.35) } else if bowed { if self.manner.legato { 0.05 } else { 0.14 } } else if self.manner.legato { 0.1 } else { 0.25 };
+                let grow = ((secs - from) / if bowed { 0.3 } else { 0.5 }).clamp(0.0, 1.0) * far;
+                self.vib = (self.vib + *speed * quick * n as f32 / rate).fract();
                 let wave = (self.vib * TAU).sin() * grow;
                 // The recorded player wavers already.
-                bend += wave * *deep + (self.luck[2] - 0.5) * if *own { 0.03 } else { 0.05 };
+                bend += wave * *deep + (self.luck[2] - 0.5) * if *own || bowed { 0.03 } else { 0.05 };
+                if bowed && !*own {
+                    // Nobody holds a tone quite still.
+                    bend += 0.012 * ((secs * 0.9 + self.luck[0] * 6.0).sin() + (secs * 2.3 + self.luck[1] * 6.0).sin());
+                }
                 wobble += wave * *deep * 0.6;
                 if self.manner.way == Way::Flutter {
                     wobble *= 0.68 + 0.42 * (secs * 25.0 * TAU).sin();
@@ -493,6 +526,12 @@ impl Voice {
                     let x = pick(b, &b.x, k, w) / 32768.0;
                     lp[0] += (x - lp[0]) * cut + 1e-18;
                     *o = if d < 0.0 || *dark < 1.0 { lp[0] } else { x + (x - lp[0]) * more };
+                }
+                if !self.body.is_empty() {
+                    for o in block.iter_mut() {
+                        let x = *o;
+                        *o += self.body.iter_mut().map(|(b, g)| b.run(x) * *g).sum::<f32>();
+                    }
                 }
                 *at = run.at();
                 self.step = to;

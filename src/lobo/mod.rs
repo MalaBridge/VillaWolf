@@ -118,6 +118,41 @@ mod tests {
             assert!(l[3].1 > l[0].1, "{i:?} {l:?}");
         }
     }
+    /// String players begin a vibrato slowly, get faster and calm down again.
+    #[test]
+    fn vibrato_goes_slow_fast_slow() {
+        let rate = 32000.0;
+        for (i, key) in [(Inst::Violin, 74), (Inst::Violin, 81), (Inst::Viola, 65), (Inst::Cello, 57)] {
+            let mut h = hit(i, key, 0.63, 3.0);
+            h.manner.vib = 1.8;
+            let x = alone(&h, 3.0, rate);
+            // The ground tone alone, and how high it is from wave to wave.
+            let mut cut = [0; 4].map(|_| super::room::Biquad::low(hz(key as f64) as f32 * 1.1, 0.7, rate));
+            let y: Vec<f32> = x.iter().map(|x| cut.iter_mut().fold(*x, |x, c| c.run(x))).collect();
+            let cross: Vec<f32> = (1..y.len()).filter(|i| y[i - 1] < 0.0 && y[*i] >= 0.0).map(|i| i as f32 - y[i] / (y[i] - y[i - 1])).collect();
+            let m = (hz(key as f64) * 0.02) as usize;
+            let high: Vec<(f32, f32)> = (0..cross.len() - m).map(|i| ((cross[i] + cross[i + m]) * 0.5 / rate, rate * m as f32 / (cross[i + m] - cross[i]))).collect();
+            let high: Vec<(f32, f32)> = (0..high.len()).map(|i| { let w = &high[i.saturating_sub(m)..(i + m).min(high.len())]; (high[i].0, w.iter().map(|h| h.1).sum::<f32>() / w.len() as f32) }).collect();
+            let (mut ups, mut down) = (vec![], false);
+            for i in 0..high.len() {
+                let near = &high[i.saturating_sub(16 * m)..(i + 16 * m).min(high.len())];
+                let mid = near.iter().map(|h| h.1).sum::<f32>() / near.len() as f32;
+                // A quarter of a usual swing: smaller ones are not the hand.
+                let least = mid * 0.0025;
+                if high[i].1 < mid - least {
+                    down = true;
+                } else if high[i].1 > mid + least && down {
+                    down = false;
+                    ups.push(high[i].0);
+                }
+            }
+            let speeds: Vec<(f32, f32)> = ups.windows(2).map(|w| (w[0], 1.0 / (w[1] - w[0]))).collect();
+            println!("{i:?} {key} {speeds:.2?}");
+            let of = |a: f32, z: f32| { let l: Vec<f32> = speeds.iter().filter(|s| (a..z).contains(&s.0)).map(|s| 1.0 / s.1).collect(); l.len() as f32 / l.iter().sum::<f32>() };
+            let (a, b, c) = (of(0.4, 0.8), of(1.1, 1.9), of(2.3, 3.0));
+            assert!(b > a * 1.15 && b > c * 1.15, "{i:?} {key}: {a} {b} {c}");
+        }
+    }
     #[test]
     fn jazz_words_change_the_player() {
         let l = solos();
@@ -332,6 +367,8 @@ mod tests {
             ("overdrive guitar", loud(say(one("electric-guitar", 0, 112.0, &[], &["a2+e3+a3:q. a2+e3+a3:e r:q c3+g3+c4 | d3+a3+d4:q. d3+a3+d4:e r:q c3+g3 | a2+e3+a3:q. a2+e3+a3:e r:q c3+g3+c4 | g2+d3+g3:h a2+e3+a3 | a4:q. c5:e d5:q e5 | g5:e e5 d5 c5 a4:h | c5:q d5:e c5 a4:q g4 | a4:w"]), &[(0, "overdrive"), (4, "dist.")]), &[(0, "mf"), (4, "f")])),
             ("jazz tenor sax", swing(loud(one("tenor-sax", 0, 112.0, &[], &["r:e d3 f3 a3 c4:q. a3:e | b3:e d4 a3 f3 g3:h | r:e e3 g3 b3 d4:q bb3:e g3 | e3:h. r:q | a3:e c4 e4 g4 f4:q d4 | b3:e g3 ab3 a3 b3:q d4 | c4:h. a3:q | g3:w"]), &[(0, "p"), (2, "mf"), (4, "f"), (6, "p")]))),
             ("upright bass", swing(loud(one("upright-bass", 0, 120.0, &[], &["d2:q f2 a2 ab2 | g2:q b2 d3 db3 | c3:q g2 e2 g2 | a2:q g2 f2 e2 | d2:q e2 f2 a2 | g2:q f2 d2 db2 | c2:q e2 g2 b2 | c3:h c2"]), &[(0, "mf"), (6, "f")]))),
+            ("violin vibrato", one("violin", 0, 66.0, w, &["a4:w | d5:w | f5:h e5 | d5:h a4 | bb4:w | a5:w | g5:h e5 | d5:w"])),
+            ("cello vibrato", one("cello", 0, 66.0, w, &["a2:w | d3:w | f3:h e3 | d3:h a2 | bb2:w | a3:w | g3:h e3 | d3:w"])),
             ("string quartet", quartet()),
             ("flute", one("flute", 0, 88.0, w, &["a4:q. b4:e c5:q e5 | d5:h. b4:q | e5:q. f5:e g5:q a5 | e5:w | a5:e! g5:! e5:! c5:! a4:q! c5:! | b4:e! b4:! d5:! e5:! g5:q! e5:! | c6:q b5 a5 e5 | a5:w"])),
             ("oboe", one("oboe", 0, 76.0, w, &["e4:q. f4:e g4:q b4 | a4:h. e4:q | c5:q. b4:e a4:q d5 | b4:w | e5:e! d5:! c5:! b4:! a4:q! e4:! | f4:e! f4:! a4:! c5:! b4:q! g4:! | c5:q e5 d5 b4 | a4:w"])),

@@ -250,6 +250,16 @@ fn shot(t: &Take, r: &Recipe, secs: f32, rate: f32, held: bool) -> Shot<'static>
         let mut lp = 0.0;
         x.iter_mut().for_each(|v| { lp += (*v - lp) * c; *v -= lp });
         x.truncate((secs * rate) as usize);
+        if recipe::STEADY.contains(&r.set) {
+            let size = |x: &[f32]| { let d = wander(x, rate, hz(t.key)); let d = &d[75.min(d.len() / 2)..d.len() * 3 / 4]; let q = |i: usize| { let w = &d[i.saturating_sub(6)..(i + 7).min(d.len())]; d[i] - w.iter().sum::<f32>() / w.len() as f32 }; ((d.iter().map(|v| v * v).sum::<f32>() / d.len() as f32).sqrt() * 1.41, d.iter().fold(0.0f32, |a, v| a.max(v.abs())), ((0..d.len()).map(|i| q(i) * q(i)).sum::<f32>() / d.len() as f32).sqrt()) };
+            let was = size(&x);
+            let y = steady(&x, rate, hz(t.key));
+            // Where the pitch can't be followed well, the recording stays as it was.
+            if size(&y).0 < was.0 * 0.5 {
+                x = y;
+            }
+            println!("     {} {:.1}: vibrato (size, most, quick) {was:.3?} half steps, now {:.3?}", r.set, t.key, size(&x));
+        }
         if recipe::DEEP.contains(&r.set) {
             deepen(&mut x, hz(t.key), rate);
         }

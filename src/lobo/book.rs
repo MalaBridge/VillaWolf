@@ -305,7 +305,7 @@ fn blown(h: &Hit) -> Option<Plan> {
             return Some(Plan::Blown { id, up, dark, alive: true });
         }
     }
-    find(base, if bowed { 4.5 } else { 12.0 }).map(|(id, up)| Plan::Blown { id, up, dark, alive: bowed })
+    find(base, if bowed { 4.5 } else { 12.0 }).map(|(id, up)| Plan::Blown { id, up, dark, alive: bowed && !matches!(name, "violin" | "contrabass") })
 }
 /// The recorded guitar for a way of touching the string.
 fn guitar(h: &Hit) -> Option<Plan> {

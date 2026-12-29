@@ -32,6 +32,8 @@ pub struct Recipe {
 /// Recordings that don't sound like their neighbours. The two of this note are nearly as pure as a
 /// flute, which stands out in a quartet.
 pub const SKIP: &[(&str, &str)] = &[("real.violin", "_C5_")];
+/// One player whose vibrato is taken out, because the engine lets it go slowly, faster and slowly again.
+pub const STEADY: &[&str] = &["real.violin", "real.contrabass"];
 /// Sets that get a stronger ground tone: a small string moves too little air for the lowest notes.
 pub const DEEP: &[&str] = &["real.bass"];
 fn tom(more: bool) -> Vec<(&'static str, f32)> {
