@@ -118,6 +118,78 @@ mod tests {
             assert!(l[3].1 > l[0].1, "{i:?} {l:?}");
         }
     }
+    /// Seconds from a tenth to nine tenths of the held loudness, and seconds to a tenth after the end.
+    fn shape(x: &[f32], rate: f32, end: f32, period: f32) -> (f32, f32) {
+        let hop = (rate * 0.002) as usize;
+        let win = ((rate * period * 2.0) as usize).max(hop * 2);
+        let e: Vec<f32> = (0..(x.len() - win) / hop).map(|i| rms(&x[i * hop..i * hop + win])).collect();
+        let at = |s: f32| (s / 0.002) as usize;
+        let held = { let mut l = e[at(0.3)..at(end - 0.1)].to_vec(); l.sort_by(f32::total_cmp); l[l.len() / 2] };
+        let ten = e.iter().position(|v| *v > held * 0.1).unwrap();
+        let ninety = e.iter().position(|v| *v > held * 0.9).unwrap();
+        let last = e[at(end - 0.05)];
+        let gone = e[at(end)..].iter().position(|v| *v < last * 0.1).unwrap_or(9999);
+        ((ninety - ten) as f32 * 0.002, gone as f32 * 0.002)
+    }
+    /// Harmonics over time, in dB: one line for every harmonic, a value every 50 ms.
+    fn harmonics(x: &[f32], key: u8, rate: f32, most: usize) -> Vec<Vec<f32>> {
+        let n = (rate * 0.05) as usize;
+        (1..=most).map(|h| x.windows(n * 2).step_by(n).map(|w| {
+            let f = hz(key as f64) * h as f64;
+            // The vibrato moves it a little, so its neighbours count too.
+            (-2..=2).map(|d| bin(w, f + d as f64 * 8.0, rate as f64)).fold(1e-9, f64::max).log10() as f32 * 20.0
+        }).collect()).collect()
+    }
+    #[test]
+    fn colours_move() {
+        for (i, k) in [(Inst::Violin, 62), (Inst::Violin, 74), (Inst::Viola, 57), (Inst::Cello, 45), (Inst::Cello, 57)] {
+            let h = harmonics(&alone(&hit(i, k, 0.63, 2.6), 2.5, 32000.0), k, 32000.0, 10);
+            let l: Vec<String> = h.iter().map(|v| { let v = &v[12..v.len() - 6]; let m = v.iter().sum::<f32>() / v.len() as f32; format!("{:.1}", (v.iter().map(|x| (x - m) * (x - m)).sum::<f32>() / v.len() as f32).sqrt()) }).collect();
+            println!("{i:?} {k}: swing of the harmonics in dB {}", l.join(" "));
+        }
+        for i in [Inst::Piano, Inst::NylonGuitar, Inst::SteelGuitar, Inst::ElectricGuitar] {
+            for k in [48, 60] {
+                let h = harmonics(&alone(&hit(i, k, 0.63, 7.0), 7.0, 32000.0), k, 32000.0, 12);
+                // The straight line that fits best from 0.1 to 3.6 s, or as long as it sounds: strings beat against each other,
+                // so two moments say little.
+                let fall = |a: usize, z: usize| {
+                    let sounds = (2..72).take_while(|t| h[0][*t] > -60.0).count();
+                    let l: Vec<f32> = (2..2 + sounds).map(|t| h[a..z].iter().map(|v| v[t]).sum::<f32>() / (z - a) as f32).collect();
+                    let (mid, mean) = ((sounds - 1) as f32 / 2.0, l.iter().sum::<f32>() / sounds as f32);
+                    let (up, down) = l.iter().enumerate().fold((0.0, 0.0), |s, (t, v)| (s.0 + (t as f32 - mid) * (v - mean), s.1 + (t as f32 - mid).powi(2)));
+                    up / down / 0.05
+                };
+                let (low, high) = (fall(0, 3), fall(6, 12));
+                println!("{i:?} {k}: dB a second, harmonics 1-3 {low:.1}, 7-12 {high:.1}");
+                assert!(low < 0.0 && high < low * 1.15, "{i:?} {k}: high harmonics die away sooner");
+            }
+        }
+    }
+    /// How notes begin and end, next to published measurements.
+    #[test]
+    fn envelopes() {
+        let of = |i: Inst| {
+            let k = (range(i).0 + range(i).1) / 2;
+            let s = shape(&alone(&hit(i, k, 0.63, 1.2), 2.4, 32000.0), 32000.0, 1.2, 1.0 / hz(k as f64) as f32);
+            println!("{i:?} {s:?}");
+            s
+        };
+        for i in [Inst::Violin, Inst::Viola, Inst::Cello] {
+            assert!((0.09..0.2).contains(&of(i).0), "{i:?}");
+        }
+        for i in [Inst::Flute, Inst::Clarinet] {
+            let s = of(i);
+            assert!((0.08..0.12).contains(&s.0) && (0.14..0.24).contains(&s.1), "{i:?}");
+        }
+        for i in [Inst::Oboe, Inst::Bassoon] {
+            assert!((0.01..0.03).contains(&of(i).0), "{i:?}");
+        }
+        let trumpet = of(Inst::Trumpet).0;
+        assert!(trumpet < 0.02 && of(Inst::Trombone).0 > 3.0 * trumpet);
+        for i in [Inst::Piano, Inst::NylonGuitar, Inst::SteelGuitar, Inst::ElectricGuitar] {
+            assert!(of(i).0 < 0.02, "{i:?}");
+        }
+    }
     /// String players begin a vibrato slowly, get faster and calm down again.
     #[test]
     fn vibrato_goes_slow_fast_slow() {

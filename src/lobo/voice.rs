@@ -63,6 +63,11 @@ pub struct Voice {
     /// Seconds a glide takes.
     slow: f32,
     body: Vec<(Biquad, f32)>,
+    /// Seconds from nothing to full strength; 0 when the beginning stays as it was recorded.
+    rise: f32,
+    /// Seconds since the recording began to go round, and a filter that closes from then on.
+    round: f32,
+    shade: [f32; 2],
     /// Where a recording from one microphone sits: left above 0.
     lean: f32,
 }
@@ -120,7 +125,43 @@ fn body(i: Inst, rate: f32) -> Vec<(Biquad, f32)> {
         Inst::Viola => 0.78,
         _ => 0.36,
     };
-    [1050.0, 1390.0, 1830.0, 2400.0, 3100.0, 4000.0].iter().zip([0.4, -0.3, 0.4, -0.3, 0.4, -0.3]).map(|(f, g)| (Biquad::band(f * size, 28.0, rate), g)).collect()
+    // A cello's vibrato is narrow, so its places are closer and stronger.
+    let (sharp, much) = if i == Inst::Cello { (40.0, 1.8) } else { (28.0, 1.0) };
+    let places = [1050.0, 1390.0, 1830.0, 2400.0, 3100.0, 4000.0, 5300.0, 6900.0];
+    places.iter().zip([0.4, -0.3].iter().cycle()).take(if i == Inst::Cello { 8 } else { 6 }).map(|(f, g)| (Biquad::band(f * size, sharp, rate), g * much)).collect()
+}
+/// Seconds in which a held tone rises from a tenth to nine tenths of its strength. Woodwinds, brass
+/// and solo strings follow published measurements: long for bows, S-shaped and near 0.1 s for flute
+/// and clarinet, very short for double reeds and the trumpet, much longer for the trombone.
+fn rises(i: Inst) -> Option<f32> {
+    use Inst::*;
+    Some(match i {
+        Violin => 0.12,
+        Viola => 0.135,
+        Cello => 0.15,
+        Contrabass => 0.17,
+        Violins | Violas => 0.15,
+        Cellos | Contrabasses => 0.18,
+        Flute | Clarinet => 0.1,
+        Piccolo | Recorder => 0.08,
+        BassClarinet => 0.11,
+        Oboe | CorAnglais | Bassoon => 0.02,
+        Contrabassoon => 0.035,
+        SopranoSax | AltoSax | TenorSax => 0.045,
+        BaritoneSax => 0.055,
+        Trumpet => 0.012,
+        Flugelhorn => 0.02,
+        Horn => 0.05,
+        Trombone => 0.075,
+        Euphonium => 0.07,
+        Tuba => 0.08,
+        Singer => 0.13,
+        Choir => 0.18,
+        Organ => 0.05,
+        Accordion => 0.06,
+        Bagpipe => 0.03,
+        _ => return None,
+    })
 }
 /// Seconds to die away after the end, and the loudness in the orchestra in dB.
 fn habit(i: Inst) -> (f32, f32) {
@@ -132,10 +173,11 @@ fn habit(i: Inst) -> (f32, f32) {
         Contrabass => (0.22, 1.0),
         Violins | Violas => (0.24, 2.0),
         Cellos | Contrabasses => (0.28, 3.0),
-        Flute | Recorder => (0.12, -1.0),
-        Piccolo => (0.1, -2.0),
+        Flute => (0.34, -1.0),
+        Recorder => (0.2, -1.0),
+        Piccolo => (0.26, -2.0),
         Oboe | CorAnglais => (0.09, -1.0),
-        Clarinet | BassClarinet => (0.1, -1.0),
+        Clarinet | BassClarinet => (0.34, -1.0),
         Bassoon | Contrabassoon => (0.1, 0.0),
         SopranoSax | AltoSax | TenorSax | BaritoneSax => (0.1, 1.0),
         Horn => (0.15, 2.0),
@@ -213,6 +255,9 @@ impl Voice {
             force: 0.1 * 10f32.powf((h.vel - 1.0) * 1.7),
             slow: 0.022,
             body: vec![],
+            rise: 0.0,
+            round: 0.0,
+            shade: [0.0; 2],
             lean: 0.0,
         };
         let sax = matches!(m.inst, Inst::SopranoSax | Inst::AltoSax | Inst::TenorSax | Inst::BaritoneSax);
@@ -343,8 +388,32 @@ impl Voice {
                     v.release = (-4.6 / (0.07 * rate)).exp();
                 }
                 let (deep, speed) = vibrato(m.inst);
+                if m.inst == Inst::Cello {
+                    v.body = body(m.inst, rate);
+                }
                 v.kind = Kind::Held { s: s.clone(), at, deep: deep * m.vib * (0.85 + 0.3 * luck[1]), speed: speed * (0.95 + 0.1 * luck[2]) };
             }
+        }
+        // ---- the way into the note
+        if let (Some(r), false, Way::Ord | Way::Harm | Way::Flutter) = (rises(m.inst), legato, m.way) {
+            if let Kind::Held { s, at, .. } | Kind::Blown { s, at, .. } = &mut v.kind {
+                let b = match s.get() {
+                    Some(Sound::Held(l)) => &l[1],
+                    Some(Sound::Once(b)) => b,
+                    None => return None,
+                };
+                // Louder and accented notes speak sooner, and a short note has to.
+                let r = (r * (1.25 - 0.45 * h.vel) * if m.accent > 0.08 { 0.6 } else { 1.0 }).min(secs * 0.28);
+                // From a tenth to nine tenths is 0.59 of a cosine's way.
+                v.rise = r / 0.59;
+                let from = b.rise.iter().position(|e| *e > 0.2).unwrap_or(0) as f64 * 0.004 - 0.004;
+                *at = (from * b.rate as f64).max(0.0);
+                v.attack = 1.0 / (rate * 0.004);
+            }
+        }
+        // A short note has no time to die away slowly either.
+        if matches!(family, Family::Wind) && !v.rings {
+            v.release = v.release.min((-4.6 / ((0.08 + 0.6 * secs) * rate)).exp());
         }
         // A jazz saxophone always has some air in its soft tones.
         if m.jazz && sax {
@@ -494,6 +563,18 @@ impl Voice {
                 }
                 *at = run.at();
                 alive &= *fell > 0.0006;
+                // High harmonics die away sooner. The part that goes round has all of them fall at the
+                // same speed, so a filter closes meanwhile.
+                if falls && round && self.inst.family() == Family::Struck {
+                    self.round += n as f32 / rate;
+                    let ground = 440.0 * 2f32.powf((self.key - 69.0) / 12.0);
+                    let c = 1.0 - (-TAU * (15000.0 * 2f32.powf(-1.6 * self.round)).max(ground * 2.5) / rate).exp();
+                    for (o, y) in block.iter_mut().zip(&mut wide) {
+                        self.shade[0] += (*o - self.shade[0]) * c + 1e-18;
+                        self.shade[1] += (*y - self.shade[1]) * c + 1e-18;
+                        (*o, *y) = (self.shade[0], self.shade[1]);
+                    }
+                }
             }
             Kind::Blown { s, at, up, lp, dark, deep, speed, alive: own } => {
                 let Some(Sound::Once(b)) = s.get() else { return false };
@@ -527,12 +608,6 @@ impl Voice {
                     lp[0] += (x - lp[0]) * cut + 1e-18;
                     *o = if d < 0.0 || *dark < 1.0 { lp[0] } else { x + (x - lp[0]) * more };
                 }
-                if !self.body.is_empty() {
-                    for o in block.iter_mut() {
-                        let x = *o;
-                        *o += self.body.iter_mut().map(|(b, g)| b.run(x) * *g).sum::<f32>();
-                    }
-                }
                 *at = run.at();
                 self.step = to;
             }
@@ -541,6 +616,10 @@ impl Voice {
                 s.render(block, bend);
                 alive = !s.silent();
             }
+        }
+        for (b, g) in &mut self.body {
+            // Side by side: each hears the tone nearly as it was.
+            block.iter_mut().for_each(|o| *o += b.run(*o) * *g);
         }
         if self.tick > 0.0005 {
             let d = (-1.0 / (0.006 * rate)).exp();
@@ -561,11 +640,33 @@ impl Voice {
                 b.run(block, *much * hush, rate);
             }
         }
+        // ---- the beginning: the player's own strength is evened out and rises as it should
+        let rise = if self.rise > 0.0 && secs < self.rise + 0.35 {
+            let e = match &self.kind {
+                Kind::Held { s, at, .. } | Kind::Blown { s, at, .. } => match s.get() {
+                    Some(Sound::Held(l)) => Some((&l[1], *at)),
+                    Some(Sound::Once(b)) => Some((b, *at)),
+                    None => None,
+                },
+                _ => None,
+            };
+            let e = e.map_or(1.0, |(b, at)| {
+                let p = at as f32 / b.rate / 0.004;
+                let of = |i: usize| b.rise.get(i).copied().unwrap_or(1.0);
+                of(p as usize) + (of(p as usize + 1) - of(p as usize)) * p.fract()
+            });
+            let t = secs + n as f32 / rate;
+            let s = if t < self.rise { 0.5 - 0.5 * (std::f32::consts::PI * t / self.rise).cos() } else { 1.0 };
+            let let_go = ((t - self.rise) / 0.35).clamp(0.0, 1.0);
+            s * (1.0 / e.max(0.05)).clamp(0.3, 5.0).powf(1.0 - let_go)
+        } else {
+            1.0
+        };
         // ---- together
         let loud = if matches!(self.kind, Kind::Held { .. } | Kind::Blown { .. }) || self.manner.way == Way::Stir { 10f32.powf((level - 1.0) * 1.7) * (level / 0.08).min(1.0) } else { 1.0 };
-        let to = loud * swell * wobble * self.gain;
+        let to = loud * swell * wobble * self.gain * rise;
         if self.t == 0 {
-            self.was = to;
+            self.was = if self.rise > 0.0 { 0.0 } else { to };
         }
         let d = (to - self.was) / n as f32;
         for (i, (o, x)) in out.iter_mut().zip(block.iter()).enumerate() {
