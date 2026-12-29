@@ -25,7 +25,7 @@ A reader refuses a `version` above the one it knows.
 | `bars` | what all staves share: `time`, `key`, `len` (pickup), `barline`, `repeat_start`, `repeat_end` (times played), `tempos`, `rehearsal`, `jumps`, `micro`, `stretch` |
 | `spans` | slurs, hairpins, octave lines, pedal, endings and so on, from `b0`/`t0` to the start of the last note, `b1`/`t1` |
 | `setup`, `style` | page set-up and house style of the full score |
-| `parts` | linked parts: `name`, `players`, and their own `setup`. They hold no music, so they can't drift from the score |
+| `parts` | linked parts: `name`, `players`, and their own `setup`. They hold no music, except in `own`: `cells` (`staff`, `bar`, `cell`) and `spans` (`id`, `span`, null where the line is left out) that were changed for that part only |
 | `concert` | show sounding pitch |
 | `recording` | sound to practise with: `path` (a name alone = beside the score), `link` (a video), `marks` (`[place of the bar in playing order, seconds]`) |
 
@@ -61,12 +61,12 @@ plop, fall, doit, golpe, damp all strings, let vibrate.
 
 | In | Names |
 | --- | --- |
-| an event | `art0` (by bit number) and on, `acc0`, `tie0` (by note, low to high), `tup`, `finger`, `lh0`, `rh0`, `str0` (by note), `stem`, `arp`, `grace`, `lyric0` (by verse) |
+| an event | `art0` (by bit number) and on, `acc0`, `tie0` (by note, low to high), `tup`, `finger`, `lh0`, `rh0`, `str0` (by note), `stem`, `arp`, `grace`, `lyric0` (by verse), `slide00a` (kind, note, end: kind 0 to the next note, 1 in, 2 out; `t` after the kind on tablature; end `a` or `b`) |
 | a cell | `rest`, `clef0` (by tick), `change` |
 | a bar | `key`, `time`, `number`, `jump0` (by place in `jumps`) |
 | `meta` | `0` title to `4` copyright, `name` and a staff's id |
 
-A `Words` **span** holds its words in `text`; a `Barre` span its roman number, with `C` or `½C` for a barré.
+A `Words` **span** holds its words in `text`; a `Barre` span its roman number, with `C` or `½C` for a barré. A hairpin with the text `o` comes from nothing or goes there. A glissando's `text` is written over its line.
 
 **Span** ends that were dragged: `bend` has `a` and `b`, each `[right, down]`, and `arc`, how much further a slur bulges.
 
@@ -86,7 +86,7 @@ A tempo with `capsule` shows its text as a jazz style, under a rounded bracket.
 `size` (times the usual size), `bold` and `italic`; what is missing follows the kind, then the house style.
 
 **Mark kinds:** `Dynamic`, `Text` (with style; `Capsule` = under a rounded bracket),
-`Chord` (`C/G` = C with G in the bass, `F|C` = the polychord F over C), `Frets` (lowest string first, −1 = not played), `Figures` (figured bass, lines from top to bottom with `/` between;
+`Chord` (`C/G` = C with G in the bass, `F|C` = the polychord F over C, `%` = the chord before again), `Frets` (lowest string first, −1 = not played), `Figures` (figured bass, lines from top to bottom with `/` between;
 `b`, `#`, `n`, `x` accidentals, `\` after a number = raised with a stroke, `-` = a line to the next number).
 
 ## Safety

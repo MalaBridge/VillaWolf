@@ -44,12 +44,12 @@ fn handle(ui: &mut Ui, r: Rect, p: Pane) -> Response {
     ui.interact(r, id(p, "title"), Sense::drag()).on_hover_and_drag_cursor(CursorIcon::Grab)
 }
 
-/// A small red light: this is the panel the number pad works on now.
-pub fn pad_light(ui: &mut Ui, app: &App, t: &Theme, p: Pane, at: Pos2) {
+/// A small red light before the title: this is the panel the number pad works on now.
+pub fn pad_light(ui: &mut Ui, app: &App, t: &Theme, p: Pane, at: Pos2) -> bool {
     let on = match p {
         Pane::Keypad => !app.fret_pad(),
         Pane::Fretted => app.fret_pad(),
-        _ => return,
+        _ => return false,
     };
     let g = ui.painter();
     if on {
@@ -62,6 +62,7 @@ pub fn pad_light(ui: &mut Ui, app: &App, t: &Theme, p: Pane, at: Pos2) {
     let words = if on { "The number pad works on this panel" } else { "The number pad works on the other panel" };
     let r = ui.interact(Rect::from_center_size(at, vec2(16.0, 18.0)), id(p, "light"), Sense::hover()).on_hover_text(words);
     r.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, words));
+    true
 }
 
 /// In the docked title: a grip that lifts the pane out when dragged, and a button for the same.
@@ -114,9 +115,11 @@ pub fn show(ctx: &Context, app: &mut App, t: &Theme, p: Pane, over: Rect) -> Opt
             // Title: grip, dock, close.
             let (r, _) = ui.allocate_exact_size(vec2(w - 14.0, 22.0), Sense::hover());
             let grip = handle(ui, r.with_max_x(r.right() - 52.0), p);
-            ui.painter().rect_filled(Rect::from_min_size(r.min + vec2(0.0, 3.0), vec2(6.0, 16.0)), 0.0, t.red);
-            let name = ui.painter().text(r.left_center() + vec2(13.0, 0.0), Align2::LEFT_CENTER, crate::panes::title(p, r.width()), look::poster(13.0), t.text);
-            pad_light(ui, app, t, p, pos2(name.right() + 12.0, r.center().y));
+            let light = pad_light(ui, app, t, p, r.left_center() + vec2(7.0, 0.0));
+            if !light {
+                ui.painter().rect_filled(Rect::from_min_size(r.min + vec2(0.0, 3.0), vec2(6.0, 16.0)), 0.0, t.red);
+            }
+            ui.painter().text(r.left_center() + vec2(if light { 18.0 } else { 13.0 }, 0.0), Align2::LEFT_CENTER, crate::panes::title(p, r.width()), look::poster(13.0), t.text);
             let at = |i: f32| Rect::from_min_size(pos2(r.right() - 24.0 - 27.0 * i, r.top()), vec2(24.0, 22.0));
             let k = shortcut(app, float);
             let dock = key(ui, t, at(1.0), id(p, "dock"), Sense::click(), Key1 { icon: Icon::Line("dock"), name: "Dock at the side", key: &k, on: false, dim: false });

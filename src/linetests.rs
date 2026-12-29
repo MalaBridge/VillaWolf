@@ -37,6 +37,10 @@ fn two_notes_are_joined_by_a_glissando() {
     assert_eq!((x.kind, x.t0, x.t1, x.text.as_str()), (SpanKind::GlissLine, Q, 2 * Q, "gliss."));
     let mine = |i: &Item| i.elem == Some(Elem::Span { id: x.id });
     assert!(drawn(&a, |i| mine(i) && matches!(&i.shape, Shape::Text { s, .. } if s == "gliss.")).len() == 1);
+    let l = drawn(&a, |i| mine(i) && matches!(i.shape, Shape::Line { .. }))[0].bb;
+    for h in a.handles() {
+        assert!(h.at[1] > l[1] - 0.1 && h.at[1] < l[3] + 0.1, "the handles are on the line, not on the word: {h:?} {l:?}");
+    }
     // Its ends go where they are pulled, a little further than the note as well.
     let sp = a.layout.sp;
     pull(&mut a, 1, [1.6 * sp, -2.0 * sp]);

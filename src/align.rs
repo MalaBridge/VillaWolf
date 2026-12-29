@@ -91,6 +91,9 @@ impl App {
                     continue;
                 }
                 let mine: Vec<&Item> = pg.items.iter().filter(|i| i.elem == Some(Elem::Span { id }) && system_at(l, page, middle(i)).is_some_and(|s| s.b0 == sys.b0)).collect();
+                // The word over a glissando isn't an end of its line.
+                let line = matches!(x.kind, SpanKind::GlissLine | SpanKind::GlissWavy);
+                let mine: Vec<&Item> = mine.into_iter().filter(|i| !line || !matches!(i.shape, Shape::Text { .. })).collect();
                 if mine.is_empty() {
                     continue;
                 }
