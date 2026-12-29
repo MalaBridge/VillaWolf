@@ -14,6 +14,7 @@ mod tuner;
 mod canvas;
 mod check;
 mod commands;
+mod copylayout;
 mod dialogs;
 mod draw;
 mod edit;
@@ -31,6 +32,8 @@ mod groove;
 mod guitar;
 #[cfg(test)]
 mod handtests;
+#[cfg(test)]
+mod laytests;
 #[cfg(test)]
 mod linetests;
 mod guitarpro;

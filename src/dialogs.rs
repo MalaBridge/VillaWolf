@@ -51,6 +51,18 @@ pub struct Form {
     notice: String,
     /// Micro-Rhythm: for the whole score rather than the selection.
     whole: bool,
+    copy: Copying,
+}
+/// What to copy a layout from and to.
+#[derive(Default)]
+struct Copying {
+    /// Page numbers as people count them.
+    page: f32,
+    other: f32,
+    pages: usize,
+    from: Option<Id>,
+    to: std::collections::BTreeSet<Id>,
+    breaks: bool,
 }
 impl Default for Form {
     fn default() -> Self {
@@ -85,6 +97,7 @@ impl Default for Form {
             changed: false,
             notice: String::new(),
             whole: true,
+            copy: Copying::default(),
             whammy: false,
         }
     }
@@ -202,6 +215,16 @@ pub fn show(ctx: &Context, app: &mut App, f: &mut Form, t: &Theme) {
         *f = keep;
         f.open = Some(d.clone());
         f.whole = !matches!(app.sel, Sel::Range(_)) || app.caret.is_some();
+        if d == Dialog::CopyPage {
+            let page = app.page_here() as f32 + 1.0;
+            f.copy = Copying { page, other: page + 1.0, ..Default::default() };
+        }
+        if let Dialog::CopyPart(id) = d {
+            let s = app.s();
+            let here = if let Showing::Part(p) = app.showing { Some(p) } else { None };
+            let from = id.or(here).or(s.parts.first().map(|p| p.id));
+            f.copy = Copying { from, to: s.parts.iter().map(|p| p.id).collect(), breaks: true, ..Default::default() };
+        }
         if let (Some(b), true) = (app.score.as_ref().and_then(|_| app.bar_range()), matches!(d, Dialog::Time | Dialog::Key)) {
             let ts = app.s().time_at(b.0);
             (f.num, f.den, f.symbol, f.key) = (ts.num as f32, ts.den, ts.symbol, app.s().key_at(b.0));
@@ -233,6 +256,8 @@ pub fn show(ctx: &Context, app: &mut App, f: &mut Form, t: &Theme) {
         Dialog::Recover(_) => ("Recovered work", 540.0),
         Dialog::Keys => ("Keyboard shortcuts", 720.0),
         Dialog::Pick(what) => (*what, 640.0),
+        Dialog::CopyPage => ("Copy page layout", 420.0),
+        Dialog::CopyPart(_) => ("Copy part layout", 420.0),
         Dialog::GoTo(page) => (if *page { "Go to page" } else { "Go to bar" }, 320.0),
         Dialog::MicroRhythm => ("Micro-Rhythm", 520.0),
         Dialog::Groove => ("Sample drum groove", 520.0),
@@ -266,6 +291,8 @@ pub fn show(ctx: &Context, app: &mut App, f: &mut Form, t: &Theme) {
                 false
             }
             Dialog::Pick(what) => pick(ui, app, t, what),
+            Dialog::CopyPage => copy_page(ui, app, f, t),
+            Dialog::CopyPart(_) => copy_part(ui, app, f, t),
             Dialog::GoTo(page) => go_to(ui, app, f, t, *page),
             Dialog::MicroRhythm => {
                 crate::micro::window(ui, app, t, &mut f.whole);
@@ -500,6 +527,88 @@ fn pick(ui: &mut Ui, app: &mut App, t: &Theme, what: &str) -> bool {
         app.run(id);
     }
     false
+}
+fn copy_page(ui: &mut Ui, app: &mut App, f: &mut Form, t: &Theme) -> bool {
+    use crate::copylayout::Pages;
+    // Counting pages takes a layout; the one on screen does unless it is one long line.
+    app.ensure_layout();
+    if app.strip {
+        note(ui, t, "Switch to page view first, so that there are pages to copy.");
+        return false;
+    }
+    let n = app.layout.pages.len();
+    note(ui, t, "Other pages get as many lines, as many bars on each line and the same distances between staves. The page itself doesn't change.");
+    if n < 2 {
+        note(ui, t, "There is only one page here.");
+        return false;
+    }
+    let c = &mut f.copy;
+    line(ui, t, "Copy from page", |ui| number(ui, "Copy from page", &mut c.page, 1.0..=n as f32, 0.05, ""));
+    c.page = c.page.round();
+    ui.radio_value(&mut c.pages, 0, "To every page after it");
+    ui.radio_value(&mut c.pages, 1, "To all other pages");
+    ui.horizontal(|ui| {
+        ui.radio_value(&mut c.pages, 2, "Only to page");
+        if number(ui, "Only to page", &mut c.other, 1.0..=n as f32, 0.05, "") {
+            c.pages = 2;
+        }
+    });
+    c.other = c.other.round().clamp(1.0, n as f32);
+    ui.add_space(8.0);
+    let to = match c.pages {
+        0 => Pages::After,
+        1 => Pages::Others,
+        _ => Pages::One(c.other as usize - 1),
+    };
+    let from = c.page as usize - 1;
+    let ok = match to {
+        Pages::After => from + 1 < n,
+        Pages::Others => true,
+        Pages::One(p) => p != from,
+    };
+    let go = main_button(ui, t, "Copy layout", ok);
+    if go {
+        app.copy_page(from, to);
+    }
+    go
+}
+fn copy_part(ui: &mut Ui, app: &mut App, f: &mut Form, t: &Theme) -> bool {
+    note(ui, t, "The parts you tick get the same paper, margins, staff size and spacing.");
+    let parts: Vec<(Id, String)> = app.s().parts.iter().map(|p| (p.id, p.name.clone())).collect();
+    let c = &mut f.copy;
+    line(ui, t, "Copy from", |ui| {
+        let now = parts.iter().find(|p| Some(p.0) == c.from).map_or("", |p| &p.1);
+        ComboBox::from_id_salt("copy-from").selected_text(now).width(210.0).show_ui(ui, |ui| {
+            for (id, name) in &parts {
+                ui.selectable_value(&mut c.from, Some(*id), name);
+            }
+        });
+    });
+    ui.horizontal(|ui| {
+        look::caption(ui, t, "To");
+        if ui.button("All").clicked() {
+            c.to = parts.iter().map(|p| p.0).collect();
+        }
+        if ui.button("None").clicked() {
+            c.to.clear();
+        }
+    });
+    ScrollArea::vertical().max_height(260.0).auto_shrink([false, true]).show(ui, |ui| {
+        for (id, name) in parts.iter().filter(|p| Some(p.0) != c.from) {
+            let mut on = c.to.contains(id);
+            if ui.checkbox(&mut on, name).changed() {
+                if on { c.to.insert(*id) } else { c.to.remove(id) };
+            }
+        }
+    });
+    ui.checkbox(&mut c.breaks, "Also its breaks and staves moved by hand");
+    ui.add_space(8.0);
+    let ok = c.from.is_some() && c.to.iter().any(|id| Some(*id) != c.from);
+    let go = main_button(ui, t, "Copy layout", ok);
+    if let (true, Some(from)) = (go, c.from) {
+        app.copy_part(from, &c.to, c.breaks);
+    }
+    go
 }
 fn go_to(ui: &mut Ui, app: &mut App, f: &mut Form, t: &Theme, page: bool) -> bool {
     app.ensure_layout();
@@ -748,6 +857,11 @@ fn page(ui: &mut Ui, app: &mut App, t: &Theme) -> bool {
         });
     }
     ui.checkbox(&mut p.justify, "Spread systems to fill each page");
+    let bars = app.s().bars.len();
+    let mut neat = p.neat.len() >= bars;
+    if ui.checkbox(&mut neat, "Keep the layout organised").on_hover_text("As after Organise layout: comfortable lines, more air between families and systems, level dynamics.").changed() {
+        p.neat = if neat { (0..bars).collect() } else { Default::default() };
+    }
     ui.checkbox(&mut p.hide_empty, "Hide staves that are empty for a whole line");
     ui.checkbox(&mut p.multirest, "Join empty bars into long rests");
     if p != old {

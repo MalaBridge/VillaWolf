@@ -12,6 +12,7 @@ printed page use the same list, so they agree.
 | `lobo/` | Lobo Sounds: `read` how a note is played; `bank` the sound file; `book` prepares what a score needs; `voice`, `string` play it; `amp` a player's overdriven amplifier; `room` the reverb. `tools/lobo` makes the sound file from recordings |
 | `files`, `musicxml`, `midi_in` | projects, backups, recovery, PDF, SVG, PNG, MIDI and WAV; MusicXML; MIDI keyboards |
 | `finale`, `xmllook` | Finale files, through the program in `tools/denigma`; the look of imported MusicXML: distances, stems, beams, colours |
+| `organise`, `copylayout` | Organise layout; copying the layout of a page or a part. Organising marks bars (`PageSetup.neat`) and clears what was moved by hand; `engrave` then lays those bars out by stricter rules, so no breaks are written and the page stays tidy when the music changes |
 | `guitar`, `check`, `sample` | chord shapes; score checks; sample score and templates |
 | `app`, `act`, `commands` | open score, undo and selection; what each command does; the command list |
 | `keypad` | the six pages, tied to the places of the number pad; `vendor/egui-winit` tells that pad from the top row |

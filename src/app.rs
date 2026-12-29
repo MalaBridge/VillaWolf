@@ -304,6 +304,9 @@ pub enum Dialog {
     /// Go to a page, or else to a bar.
     GoTo(bool),
     MicroRhythm,
+    /// Give other pages the layout of one page, or other parts the layout of one part.
+    CopyPage,
+    CopyPart(Option<Id>),
     /// Ready-made drum patterns.
     Groove,
 }

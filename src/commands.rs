@@ -403,6 +403,7 @@ pub static LIST: &[Command] = &[
     k("page.system", "System break after this bar", "Page", "", Line("break"), "Line break", "new line"),
     k("page.page", "Page break after this bar", "Page", "Ctrl+Enter", Line("page-break"), "Page break", ""),
     k("page.organise", "Organise layout", "Page", "", Line("organise"), "Organise layout", "professional engraving tidy clean up spacing align automatic beautify"),
+    k("page.copy", "Copy the layout of a page to other pages", "Page", "", Line("copy-layout"), "Copy page layout", "transfer same format apply"),
     k("page.four", "Organise bars in groups of 4", "Page", "", Line("groups"), "Groups of 4", "auto breaks system every four bars layout"),
     k("page.makesystem", "Make selection into a system", "Page", "Alt+Shift+M", Line("into-system"), "Into system", "one line together"),
     k("page.makepage", "Make selection into a page", "Page", "Ctrl+Alt+Shift+M", Line("into-page"), "Into page", "together"),
@@ -431,6 +432,7 @@ pub static LIST: &[Command] = &[
     k("players.concert", "Show concert pitch", "Players", "Ctrl+Shift+T", Word("C"), "Concert pitch", "transposing sounding"),
     k("players.ossia", "Add an ossia above", "Players", "", Line("ossia"), "Ossia", "alternative staff"),
     k("parts.make", "Make a part for every player", "Players", "", Line("part"), "Make parts", "linked"),
+    k("parts.copy", "Copy the layout of a part to other parts", "Players", "", Line("copy-layout"), "Copy part layout", "transfer same format page set-up"),
     k("parts.extract", "Save this part as its own score", "Players", "", Line("extract"), "Extract", ""),
     k("parts.own", "Changes in a part: for the score too, or for this part only", "Players", "", Line("unlink"), "This part only", "independent override link unlink"),
     k("parts.follow", "Let the part follow the score again", "Players", "", Line("link"), "Follow the score", "reset relink part"),
@@ -614,7 +616,7 @@ pub const TABS: &[(&str, &[(&str, &[&str])])] = &[
             ("View", &["view.pages", "view.strip", "view.vertical", "zoom.fit", "zoom.width"]),
             ("Paper", &["page.setup", "page.landscape"]),
             ("Staff size", &["page.bigger", "page.smaller"]),
-            ("Layout", &["page.organise"]),
+            ("Layout", &["page.organise", "page.copy"]),
             ("Breaks", &["page.four", "page.makesystem", "page.makepage", "page.system", "page.page", "page.lock", "page.unlock"]),
             ("Spacing", &["page.wider", "page.narrower", "page.reset"]),
             ("Align", &["align.row", "align.column"]),
@@ -636,7 +638,7 @@ pub const TABS: &[(&str, &[(&str, &[&str])])] = &[
             ("Players", &["players.open", "players.change", "players.ossia", "players.concert"]),
             ("Guitar shows", &["gtr.view.both", "gtr.view.tab", "gtr.view.notation", "gtr.tuning", "gtr.ring"]),
             ("Teach", &["gtr.lesson", "gtr.finger.left", "gtr.finger.right", "gtr.finger.strings", "gtr.finger.clear"]),
-            ("Linked parts", &["pane.parts", "parts.make", "parts.next", "parts.own", "parts.follow", "parts.extract"]),
+            ("Linked parts", &["pane.parts", "parts.make", "parts.copy", "parts.next", "parts.own", "parts.follow", "parts.extract"]),
             ("Arrange", &["arr.explode", "arr.reduce", "arr.double", "arr.halve", "arr.retro", "arr.invert"]),
         ],
     ),
@@ -1260,6 +1262,12 @@ impl App {
                 p.whole.clear();
             }),
             "page.organise" => self.organise(),
+            "page.copy" => {
+                self.ensure_layout();
+                self.dialog = Some(Dialog::CopyPage);
+            }
+            "parts.copy" if self.s().parts.len() < 2 => self.warn("Make parts first. Then one can take over the layout of another."),
+            "parts.copy" => self.dialog = Some(Dialog::CopyPart(Option::None)),
             "page.four" => self.group_bars(4),
             "page.makesystem" => self.make_into(Break::System),
             "page.makepage" => self.make_into(Break::Page),

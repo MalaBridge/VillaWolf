@@ -80,6 +80,9 @@ everyone else slides between even and `ratio`.
 bar; `gaps_strip` does the same for the continuous view; `edges` maps the first bar of a system to how far its `left`
 and `right` ends stand in from the margins.
 
+`neat` lists the bars that Organise layout looks after: their lines and distances follow stricter rules. `spread` lists the last
+bars of pages that end at a break and still fill the page.
+
 A tempo with `capsule` shows its text as a jazz style, under a rounded bracket.
 
 **Fonts.** `style.text_font` is the family for all text. `style.fonts` holds looks for whole kinds of text by name

@@ -536,6 +536,10 @@ fn parts(ui: &mut Ui, app: &mut App, t: &Theme) {
                             });
                         }
                     }
+                    if list.len() > 1 && ui.button("Copy its layout to other parts…").clicked() {
+                        app.dialog = Some(Dialog::CopyPart(Some(p.id)));
+                        ui.close_menu();
+                    }
                     if ui.button("Remove this part").clicked() {
                         let id = p.id;
                         app.show(Showing::Full);
