@@ -186,14 +186,37 @@ pub(super) fn notes(d: &mut D, ix: usize, ps: &[P], linked: bool, alone: bool, b
                 slurred = true;
             }
             // Slides.
-            if note.slide != Slide::No && !tab {
-                let (b, y) = to.map_or((end, s.y), |(j, x)| (x.a - (ps[j].c.left + 0.15) * sp, x.y));
-                let a = s.b + if ev.dur.dots > 0 { 0.9 } else { 0.2 } * sp;
+            let by = |d: &D, what: What| (d.by(&ev.moved, &what.key()), d.by(&ev.moved, &format!("{}a", what.key())), d.by(&ev.moved, &format!("{}b", what.key())));
+            // The line from one point to another, as far as it wasn't moved or pulled by hand.
+            let draw = |d: &mut D, kind: u8, a: [f32; 2], b: [f32; 2]| {
+                let what = What::Slide { n: s.n as u8, kind, tab };
+                let (all, u, v) = by(d, what);
+                let (a, b) = ([a[0] + all[0] + u[0], a[1] + all[1] + u[1]], [b[0] + all[0] + v[0], b[1] + all[1] + v[1]]);
+                d.line(a, b, 0.13, p.part(ix, what));
+                (a, b)
+            };
+            // The note it goes to may be on another string after all.
+            let goal = to.or_else(|| next[i].and_then(|j| crate::strings::goal(&ev.notes, s.n, &ps[j].c.ev.notes).and_then(|n| all[j].iter().find(|x| x.n == n)).map(|x| (j, x))));
+            if note.slide != Slide::No {
+                let e = p.part(ix, What::Slide { n: s.n as u8, kind: 0, tab });
+                let (b, y) = match (goal, next[i]) {
+                    (Some((j, x)), _) => (x.a - if tab { 0.25 } else { ps[j].c.left + 0.15 } * sp, x.y),
+                    (None, Some(j)) => ((ps[j].x - 0.5 * sp).min(s.b + 3.0 * sp), s.y),
+                    (None, None) => (end, s.y),
+                };
+                let a = s.b + if tab { 0.25 } else if ev.dur.dots > 0 { 0.9 } else { 0.2 } * sp;
                 if b > a + 0.3 * sp {
-                    let slope = if to.is_none() { 0.0 } else if (y - s.y).abs() < 0.1 * sp { 0.3 } else { 0.0 } * sp;
-                    d.line([a, s.y + slope], [b, y - slope], 0.13, e);
+                    let slope = if tab {
+                        let rises = goal.is_none_or(|(j, x)| ps[j].c.ev.notes[x.n].pitch.midi() > note.pitch.midi());
+                        if rises { 0.35 } else { -0.35 }
+                    } else if goal.is_some() && (y - s.y).abs() < 0.1 * sp {
+                        0.3
+                    } else {
+                        0.0
+                    } * sp;
+                    let ([a, _], [b, _]) = draw(d, 0, [a, s.y + slope], [b, y - slope]);
                     // The word sets a slide that is heard apart from a silent shift of the finger.
-                    if note.slide != Slide::Finger && b - a > 3.4 * sp && !slurred {
+                    if note.slide != Slide::Finger && b - a > 3.4 * sp && !slurred && !tab {
                         let f = text_font(d.font, false, true);
                         let m = (a + b) / 2.0 - text_width(f, "gliss.", 1.5 * sp) / 2.0;
                         let y = d.above(m, m + 3.0 * sp, 0.3, 0.6);
@@ -201,22 +224,22 @@ pub(super) fn notes(d: &mut D, ix: usize, ps: &[P], linked: bool, alone: bool, b
                     }
                 }
             }
-            if let (Slide::Legato | Slide::Finger, Some((_, x))) = (note.slide, to) {
+            if let (Slide::Legato | Slide::Finger, Some((_, x))) = (note.slide, goal) {
                 if tab || !slurred {
                     d.arc([(s.a + s.b) / 2.0, s.y + side], [(x.a + x.b) / 2.0, x.y + side], up, false, e);
                     slurred = true;
                 }
             }
-            let short = |d: &mut D, x: f32, rises: bool| {
+            let short = |d: &mut D, kind: u8, x: f32, rises: bool| {
                 let k = if rises { 0.4 } else { -0.4 } * sp;
-                d.line([x, s.y + k], [x + 1.1 * sp, s.y - k], 0.13, e);
+                draw(d, kind, [x, s.y + k], [x + 1.1 * sp, s.y - k]);
             };
             if note.slide_in != 0 {
                 let acc = if tab { 0.0 } else { p.c.left * sp };
-                short(d, s.a - acc - 1.25 * sp, note.slide_in > 0);
+                short(d, 1, s.a - acc - 1.25 * sp, note.slide_in > 0);
             }
             if note.slide_out != 0 {
-                short(d, s.b + 0.15 * sp, note.slide_out > 0);
+                short(d, 2, s.b + 0.15 * sp, note.slide_out > 0);
             }
             // Left to ring.
             if ev.art & art::LV != 0 && reads {

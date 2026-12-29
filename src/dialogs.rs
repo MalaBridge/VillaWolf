@@ -220,6 +220,7 @@ pub fn show(ctx: &Context, app: &mut App, f: &mut Form, t: &Theme) {
         Dialog::Transpose => ("Transpose", 420.0),
         Dialog::Tuning => ("Tuning and capo", 430.0),
         Dialog::Curve => ("Bend and whammy bar", 520.0),
+        Dialog::Strings => ("Choose the string", 460.0),
         Dialog::Tuplet => ("Other tuplet", 360.0),
         Dialog::Time => ("Time signature", 440.0),
         Dialog::Key => ("Key signature", 440.0),
@@ -282,6 +283,7 @@ pub fn show(ctx: &Context, app: &mut App, f: &mut Form, t: &Theme) {
                 crate::fretcmd::window(ui, app, t, &mut f.whammy);
                 false
             }
+            Dialog::Strings => crate::strpick::window(ui, app, t),
             Dialog::Tuplet => {
                 ui.horizontal(|ui| {
                     number(ui, "Notes", &mut f.n, 2.0..=64.0, 0.08, "");
@@ -448,7 +450,7 @@ pub fn show(ctx: &Context, app: &mut App, f: &mut Form, t: &Theme) {
 /// A gallery of buttons. The arrow keys move between them, Enter presses one.
 fn pick(ui: &mut Ui, app: &mut App, t: &Theme, what: &str) -> bool {
     let ids: &[&str] = match what {
-        "Lines" => &["span.0", "span.1", "span.2", "span.3", "span.4", "span.5", "span.6", "span.7", "span.8", "span.9", "span.10", "span.11", "span.12", "span.13", "span.14", "volta.1", "volta.2"],
+        "Lines" => &["span.0", "span.1", "span.2", "span.3", "span.4", "span.5", "span.6", "span.7", "span.8", "span.9", "span.10", "gliss.text", "niente.in", "niente.out", "span.11", "span.12", "span.13", "span.14", "volta.1", "volta.2"],
         "Clefs" => &["clef.0", "clef.1", "clef.2", "clef.3", "clef.4", "clef.5", "clef.6", "clef.7", "clef.8"],
         _ => &["art.10", "art.11", "art.12", "art.13", "art.14", "art.5", "art.15", "art.16", "art.6", "art.7", "art.8", "art.9", "art.17", "mark.arpeggio", "mark.arpup", "mark.arpdown", "trem.1", "trem.2", "trem.3", "trem.6", "jump.0", "jump.1", "rep.simile"],
     };

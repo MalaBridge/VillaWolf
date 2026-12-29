@@ -58,7 +58,7 @@ impl App {
             for e in v {
                 match *e {
                     Elem::Note { staff, bar, voice, ev, n } => out.push((staff, bar, voice, ev, n)),
-                    Elem::Extra { staff, bar, voice, ev, what: What::Acc(n) | What::Tie(n) | What::Lh(n) | What::Rh(n) | What::Str(n) } => out.push((staff, bar, voice, ev, n as usize)),
+                    Elem::Extra { staff, bar, voice, ev, what: What::Acc(n) | What::Tie(n) | What::Lh(n) | What::Rh(n) | What::Str(n) | What::Slide { n, .. } } => out.push((staff, bar, voice, ev, n as usize)),
                     _ => {}
                 }
             }
@@ -121,7 +121,7 @@ impl App {
             for e in &mut v {
                 match e {
                     Elem::Note { ev, n, .. } => *n = went.get(&(*ev, *n)).copied().unwrap_or(*n),
-                    Elem::Extra { ev, what: What::Acc(n) | What::Tie(n) | What::Lh(n) | What::Rh(n) | What::Str(n), .. } => *n = went.get(&(*ev, *n as usize)).map_or(*n, |x| *x as u8),
+                    Elem::Extra { ev, what: What::Acc(n) | What::Tie(n) | What::Lh(n) | What::Rh(n) | What::Str(n) | What::Slide { n, .. }, .. } => *n = went.get(&(*ev, *n as usize)).map_or(*n, |x| *x as u8),
                     _ => {}
                 }
             }

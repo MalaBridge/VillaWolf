@@ -171,11 +171,21 @@ impl Shape {
                 SpanKind::Dim => -1.0,
                 _ => continue,
             };
-            let (a, z) = ((x.b0, x.t0), (x.b1, x.t1));
+            let (a, mut z) = ((x.b0, x.t0), (x.b1, x.t1));
             let v0 = at(a);
+            if x.niente() && (up < 0.0 || a == z) {
+                // It takes the whole last note to get there.
+                let on = s.staves.iter().position(|q| q.id == x.staff).unwrap_or(staff);
+                let ends = s.cell(on, z.0).voices.iter().filter_map(|v| v.iter().scan(0, |q, e| { let r = *q; *q += e.ticks(); Some((r, *q)) }).find(|q| q.0 == z.1).map(|q| q.1));
+                z.1 = ends.max().unwrap_or(z.1 + 1);
+            }
             // Aim for the next mark if there is one close by, else about one step.
             let next = points.iter().find(|p| p.0 > a && p.0 .0 <= z.0 + 1).map(|p| p.1).filter(|v| (v - v0) * up > 0.0);
-            ramps.push((a, z, v0, next.unwrap_or((v0 + 0.16 * up).clamp(0.08, 1.0))));
+            ramps.push(match (x.niente(), up > 0.0) {
+                (true, true) => (a, z, 0.0, points.iter().find(|p| p.0 > a && p.0 .0 <= z.0 + 1).map_or(v0, |p| p.1)),
+                (true, false) => (a, z, v0, 0.0),
+                _ => (a, z, v0, next.unwrap_or((v0 + 0.16 * up).clamp(0.08, 1.0))),
+            });
         }
         ramps.sort_by_key(|r| r.0);
         Shape { points, ramps }
@@ -184,6 +194,10 @@ impl Shape {
     fn moves(&self, s: &Score, a: Tick, z: Tick) -> bool {
         self.ramps.iter().any(|r| s.bar_start(r.0 .0) + r.0 .1 < z && s.bar_start(r.1 .0) + r.1 .1 > a)
     }
+    /// Whether this is in a hairpin that comes from nothing or goes there.
+    fn silent(&self, s: &Score, at: Tick) -> bool {
+        self.ramps.iter().any(|r| r.2.min(r.3) == 0.0 && s.bar_start(r.0 .0) + r.0 .1 <= at && at < s.bar_start(r.1 .0) + r.1 .1)
+    }
     fn level(&self, s: &Score, p: (usize, Tick)) -> f32 {
         let mark = self.points.iter().rev().find(|x| x.0 <= p);
         let ramp = self.ramps.iter().rev().find(|r| r.0 <= p);
@@ -191,6 +205,10 @@ impl Shape {
             (Some(m), Some(r)) if r.0 >= m.0 => {
                 let abs = |q: (usize, Tick)| s.bar_start(q.0) + q.1;
                 let (a, z, x) = (abs(r.0), abs(r.1), abs(p));
+                // After silence the music comes back as it was.
+                if r.3 == 0.0 && x >= z {
+                    return r.2;
+                }
                 r.2 + (r.3 - r.2) * ((x - a) as f32 / (z - a).max(1) as f32).min(1.0)
             }
             (Some(m), _) => m.1,
@@ -382,6 +400,10 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
                     let abs = starts[b] + t;
                     let within = |r: &[(Tick, Tick)]| r.iter().find(|x| x.0 <= abs && abs <= x.1).copied();
                     let mut vel = shape.level(s, (b, t));
+                    if !full && shape.silent(s, abs) {
+                        // One loudness for the whole note: the one it has halfway.
+                        vel = shape.level(s, (b, t + e.ticks() / 2));
+                    }
                     if e.art & art::ACCENT != 0 {
                         vel += 0.13;
                     }
@@ -743,7 +765,7 @@ fn swell(s: &Score, shape: &Shape, si: usize, b: usize, abs: Tick, (t, end): (Ti
         return vec![];
     }
     let n = ((end - t) / (Q / 4)).clamp(2, 64);
-    (0..=n).map(|i| t + (end - t) * i / n).map(|x| (sec(x), shape.level(s, (b, x)))).collect()
+    (0..=n).map(|i| t + (end - t) * i / n).map(|x| (sec(x), shape.level(s, (b, x.min(end - 1))))).collect()
 }
 fn swell_at(c: &[(f64, f32)], t: f64) -> Option<f32> {
     let i = c.partition_point(|p| p.0 <= t);

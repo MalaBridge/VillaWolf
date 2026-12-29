@@ -13,7 +13,7 @@ use std::sync::Arc;
 /// A handle of a selected line: 0 its beginning, 1 its end, 2 the bulge of a slur.
 #[derive(Clone, Copy, Debug)]
 pub struct Handle {
-    pub id: Id,
+    pub e: Elem,
     pub which: u8,
     pub page: usize,
     pub at: [f32; 2],
@@ -75,6 +75,7 @@ impl App {
         let id = match &self.sel {
             Sel::Items(v) => match v[..] {
                 [Elem::Span { id }] => id,
+                [e @ Elem::Extra { what: What::Slide { .. }, .. }] => return self.slide_ends(e),
                 _ => return vec![],
             },
             _ => return vec![],
@@ -97,7 +98,7 @@ impl App {
                 let (a, b) = curve.map_or_else(|| (tip(&mine, false, l.sp), tip(&mine, true, l.sp)), |p| (p[0], p[3]));
                 let mid = curve.map(|p| bezier(&p, 0.5));
                 let up = mid.is_some_and(|m| m[1] < (a[1] + b[1]) / 2.0);
-                let mut add = |which, at| out.push(Handle { id, which, page, at, up });
+                let mut add = |which, at| out.push(Handle { e: Elem::Span { id }, which, page, at, up });
                 if starts {
                     add(0, a);
                 }
@@ -111,10 +112,33 @@ impl App {
         }
         out
     }
+    /// The two ends of the line of a slide.
+    fn slide_ends(&self, e: Elem) -> Vec<Handle> {
+        let l = &self.layout;
+        for (page, pg) in l.pages.iter().enumerate() {
+            let mine: Vec<&Item> = pg.items.iter().filter(|i| i.elem == Some(e) && matches!(i.shape, Shape::Line { .. })).collect();
+            if !mine.is_empty() {
+                return [false, true].map(|end| Handle { e, which: end as u8, page, at: tip(&mine, end, l.sp), up: false }).to_vec();
+            }
+        }
+        vec![]
+    }
     /// Drag a handle to a place on a page. `l` is the layout `base` had.
     pub fn pull_end(&mut self, base: &Arc<Score>, l: &Layout, h: &Handle, page: usize, to: [f32; 2]) {
-        let Some(x) = base.spans.iter().find(|x| x.id == h.id).cloned() else { return };
         let d = [(to[0] - h.at[0]) / l.sp, (to[1] - h.at[1]) / l.sp];
+        if let Elem::Extra { staff, bar, voice, ev, what } = h.e {
+            if page != h.page {
+                return;
+            }
+            let key = format!("{}{}", what.key(), if h.which == 1 { "b" } else { "a" });
+            return self.drag_from(base, "Resize slide", |s| {
+                if let Some(e) = s.event_mut(staff, bar, voice, ev) {
+                    let was = moved(&e.moved, &key);
+                    e.moved.insert(key, [was[0] + d[0], was[1] + d[1]]);
+                }
+            });
+        }
+        let Some(x) = base.spans.iter().find(|x| Elem::Span { id: x.id } == h.e).cloned() else { return };
         let mut new = x.clone();
         if h.which == 2 {
             // The curve reaches three quarters of the height of its control points.
@@ -131,7 +155,11 @@ impl App {
             let free = between_notes(x.kind);
             places.retain(|p| if end { *p > other || (!free && *p == other) } else { *p < other || (!free && *p == other) });
             let far = |p: &(usize, Tick)| natural(l, x.kind, end, *p).map_or(f32::MAX, |n| (n - want).abs());
-            let Some(p) = places.into_iter().min_by(|a, b| far(a).total_cmp(&far(b))) else { return };
+            // The line of a glissando is as long as one likes; near another note it jumps there.
+            let slides = matches!(x.kind, SpanKind::GlissWavy | SpanKind::GlissLine);
+            let own = (sys.b0..sys.b1).contains(&was.0);
+            let near = places.into_iter().filter(|p| !slides || !own || *p == was || far(p) < l.sp);
+            let Some(p) = near.min_by(|a, b| far(a).total_cmp(&far(b))) else { return };
             let old = if end { x.bend.b } else { x.bend.a };
             let mut off = [old[0] + (want - natural(l, x.kind, end, p).unwrap_or(want)) / l.sp, old[1] + d[1]];
             if x.kind == SpanKind::Volta || (free && p != was) {

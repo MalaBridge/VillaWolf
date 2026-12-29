@@ -99,6 +99,10 @@ fn header(ui: &mut Ui, app: &mut App, t: &Theme, p: Pane, left: bool, i: usize, 
         let (r, _) = ui.allocate_exact_size(vec2(6.0, 16.0), Sense::hover());
         ui.painter().rect_filled(r, 0.0, t.red);
         ui.label(RichText::new(title(p, ui.available_width())).font(look::poster(13.0)).color(t.text));
+        if matches!(p, Pane::Keypad | Pane::Fretted) {
+            let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+            crate::float::pad_light(ui, app, t, p, r.center());
+        }
         crate::float::pull_out(ui, app, t, p);
         ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
             let m = ui.menu_button(RichText::new("···").font(bold(14.0)), |ui| {

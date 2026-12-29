@@ -5,6 +5,7 @@ mod act;
 mod align;
 mod app;
 mod backing;
+mod bar;
 mod fingering;
 mod neck;
 mod practice;
@@ -29,6 +30,8 @@ mod fretpad;
 mod guitar;
 #[cfg(test)]
 mod handtests;
+#[cfg(test)]
+mod linetests;
 mod guitarpro;
 mod help;
 mod icons;
@@ -52,6 +55,7 @@ mod shell;
 mod sound;
 mod staffdraw;
 mod strings;
+mod strpick;
 #[cfg(test)]
 mod tests;
 mod technique;

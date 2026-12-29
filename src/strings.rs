@@ -66,8 +66,78 @@ pub fn tone_of(words: &str) -> Option<Tone> {
     })
 }
 
+/// The note of the next chord that a sliding note `i` goes to: the same one from below when both
+/// chords are as large, else the nearest.
+pub fn goal(from: &[Note], i: usize, to: &[Note]) -> Option<usize> {
+    if from.len() == to.len() {
+        return Some(i);
+    }
+    let m = from.get(i)?.pitch.midi();
+    (0..to.len()).min_by_key(|j| (to[*j].pitch.midi() - m).abs())
+}
+impl Score {
+    /// A slide stays on its string: gives the note it goes to the same one where that can be
+    /// played, or finds another string for both.
+    pub fn same_string(&mut self, (staff, bar, voice, id): (usize, usize, usize, Id)) {
+        let Some(tab) = self.tab_of(staff) else { return };
+        let open = self.staves[tab].open();
+        let Some((t, e)) = self.find_event(staff, bar, voice, id).map(|x| (x.0, x.1.clone())) else { return };
+        if e.notes.iter().all(|n| n.slide == Slide::No) {
+            return;
+        }
+        let mut next = None;
+        'all: for b in bar..(bar + 2).min(self.bars.len()) {
+            let mut at = 0;
+            for x in &self.cell(staff, b).voices[voice] {
+                if (b, at) > (bar, t) {
+                    next = Some((b, x.clone()));
+                    break 'all;
+                }
+                at += x.ticks();
+            }
+        }
+        let Some((b, x)) = next.filter(|x| !x.1.is_rest()) else { return };
+        let (here, there) = (crate::staffdraw::tab_frets(&e.notes, &open), crate::staffdraw::tab_frets(&x.notes, &open));
+        let pairs: Vec<(usize, usize)> = (0..e.notes.len()).filter(|i| e.notes[*i].slide != Slide::No).filter_map(|i| Some((i, goal(&e.notes, i, &x.notes)?))).collect();
+        // Strings that the rest of the two chords needs.
+        let mut used: Vec<u8> = here.iter().filter(|f| !pairs.iter().any(|p| p.0 == f.0)).chain(there.iter().filter(|f| !pairs.iter().any(|p| p.1 == f.0))).map(|f| f.1).collect();
+        let mut set = vec![];
+        for (i, j) in pairs {
+            let frets = |s: u8| [&e.notes[i], &x.notes[j]].map(|n| n.pitch.midi() - open[s as usize] as i32);
+            let fits = |s: &u8| !used.contains(s) && frets(*s).iter().all(|f| (0..=24).contains(f));
+            let own = here.iter().find(|f| f.0 == i).map(|f| f.1).filter(fits);
+            if let Some(s) = own.or_else(|| (0..open.len() as u8).filter(fits).min_by_key(|s| frets(*s).into_iter().max())) {
+                used.push(s);
+                set.push((i, j, s));
+            }
+        }
+        for (i, j, s) in set {
+            if let Some(n) = self.event_mut(staff, bar, voice, id).and_then(|e| e.notes.get_mut(i)) {
+                n.string = Some(s);
+            }
+            if let Some(n) = self.event_mut(staff, b, voice, x.id).and_then(|e| e.notes.get_mut(j)) {
+                n.string = Some(s);
+            }
+        }
+    }
+}
+
 /// Joins, lengthens and bends the notes of one staff.
 pub fn play(hits: &mut [Hit], list: &mut [Touch], stops: &[f64]) {
+    // A slide takes its string along, wherever the tablature shows the note it goes to.
+    list.sort_by(|x, y| x.a.total_cmp(&y.a));
+    for i in 0..list.len() {
+        let (a, z, string, m) = (list[i].a, list[i].z, list[i].string, list[i].note.pitch.midi());
+        if list[i].note.slide == Slide::No {
+            continue;
+        }
+        let after: Vec<usize> = (i + 1..list.len()).filter(|&j| list[j].a > a + 0.01 && list[j].a < z + 0.03).collect();
+        if !after.iter().any(|&j| list[j].string == string) {
+            if let Some(j) = after.into_iter().min_by_key(|&j| (list[j].note.pitch.midi() - m).abs()) {
+                list[j].string = string;
+            }
+        }
+    }
     list.sort_by(|x, y| x.string.cmp(&y.string).then(x.a.total_cmp(&y.a)));
     let damps: Vec<f64> = list.iter().filter(|t| t.damp).map(|t| t.a).chain(stops.iter().copied()).collect();
     // Points of each touch: moment and half steps from the key of its hit.

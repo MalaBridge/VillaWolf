@@ -217,6 +217,9 @@ pub enum What {
     /// The end of the stem. Under a beam the first one carries the beam and the last one its slant.
     Stem,
     Arp,
+    /// The line of a slide: 0 to the next note, 1 into the note, 2 out of it. The one on the
+    /// tablature has its own place.
+    Slide { n: u8, kind: u8, tab: bool },
 }
 impl What {
     pub fn key(&self) -> String {
@@ -231,6 +234,7 @@ impl What {
             What::Str(n) => format!("str{n}"),
             What::Stem => "stem".into(),
             What::Arp => "arp".into(),
+            What::Slide { n, kind, tab } => format!("slide{kind}{}{n}", if *tab { "t" } else { "" }),
         }
     }
 }

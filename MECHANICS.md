@@ -54,6 +54,7 @@ isn't known. VillaWolf is an original design, so its look, words and layout were
 | Loudness, pppp to ffff | .10 .17 .27 .39 .51 .63 .76 .88 .95 1 | estimated |
 | Loudness with no mark | 0.6 | estimated |
 | Hairpin with no goal | ± 0.16 | estimated |
+| Hairpin from or to nothing | 0 at the ring; the dynamic before it holds again afterwards | standard (niente) |
 | Sounding share of a note: plain / slurred | 92 % / 102 % | estimated |
 | Staccato / staccatissimo / marcato / tenuto / palm mute | 50 / 28 / 75 / 100 / 35 % | estimated |
 | Ritardando / accelerando ends at | 72 % / 130 % of the tempo | estimated |

@@ -156,7 +156,17 @@ impl Canvas {
 
     /// Everything about the score area for one frame.
     pub fn show(&mut self, ui: &mut Ui, app: &mut App, t: &Theme) {
-        let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+        let (mut rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+        // The scroll bar keeps its edge: below pages in a row, at the side of pages in a column.
+        let upright = app.prefs.vertical && !app.strip;
+        let mut edge = rect;
+        if upright {
+            rect.max.x -= crate::bar::THICK;
+            edge.min.x = rect.max.x;
+        } else {
+            rect.max.y -= crate::bar::THICK;
+            edge.min.y = rect.max.y;
+        }
         // One stable identity, so keyboard focus and screen readers can find it again.
         let resp = ui.interact(rect, canvas_id(), Sense::click_and_drag()).union(resp);
         self.rect = rect;
@@ -199,6 +209,14 @@ impl Canvas {
             self.reveal(app, &l, &at);
         }
         self.pointer(ui, &resp, app, &l, &at);
+        if let Some(p) = l.pages.first() {
+            let starts: Vec<f32> = at.iter().map(|o| if upright { o.y } else { o.x }).collect();
+            let (pan, view, size) = if upright { (self.pan.y, rect.height(), p.h) } else { (self.pan.x, rect.width(), l.pages.last().map_or(p.w, |q| q.w)) };
+            if let Some(to) = crate::bar::show(ui, t, edge, upright, pan, view / self.k(), &starts, size) {
+                *(if upright { &mut self.pan.y } else { &mut self.pan.x }) = to;
+                ui.ctx().request_repaint();
+            }
+        }
         app.ensure_layout();
         let l = app.layout.clone();
         let at = self.spots(&l, app.prefs.vertical);

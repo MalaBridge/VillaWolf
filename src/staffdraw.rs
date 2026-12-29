@@ -276,6 +276,17 @@ impl<'s> D<'s> {
             self.chord_symbol(over, look, x + (w - a) / 2.0, line - 0.5 * ts * sp, e);
             return x + w;
         }
+        if t == SAME {
+            // Heavier than the sign that repeats a bar, and as tall as the letters around it.
+            let u = set.size / 2.5 * self.sp;
+            let bar = vec![[x + 0.1 * u, y], [x + 0.95 * u, y], [x + 2.1 * u, y - 1.75 * u], [x + 1.25 * u, y - 1.75 * u]];
+            self.push(Shape::Poly(bar), Some(e), true);
+            for c in [[x + 0.42 * u, y - 1.32 * u], [x + 1.78 * u, y - 0.43 * u]] {
+                let dot = (0..16).map(|k| (k as f32 / 16.0 * std::f32::consts::TAU).sin_cos()).map(|(a, b)| [c[0] + a * 0.3 * u, c[1] + b * 0.3 * u]).collect();
+                self.push(Shape::Poly(dot), Some(e), true);
+            }
+            return x + 2.2 * u;
+        }
         let mut p = x;
         for (s, k, up) in chord_parts(t) {
             let (f, size) = (set.font, set.size * k * self.sp);
@@ -292,6 +303,9 @@ impl<'s> D<'s> {
             let w = chord_width(over, &self.s.style, look).max(chord_width(under, &self.s.style, look)) * self.sp;
             let (a, b) = (self.chord_box(over, look, x, y - 2.8 * ts * self.sp), self.chord_box(under, look, x, y));
             return [x - 0.2 * self.sp, a[1], x + w + 0.2 * self.sp, b[3]];
+        }
+        if t == SAME {
+            return [x, y - 1.75 * ts * self.sp, x + 2.2 * ts * self.sp, y];
         }
         let mut r = [x, y, x + chord_width(t, &self.s.style, look) * self.sp, y];
         for (s, k, up) in chord_parts(t) {
@@ -336,6 +350,8 @@ impl<'s> D<'s> {
 pub fn digit(base: u32, c: char) -> char {
     char::from_u32(base + c.to_digit(10).unwrap_or(0)).unwrap()
 }
+/// Written in place of a chord: the one before goes on.
+pub const SAME: &str = "%";
 /// Split a chord name into runs: text, relative size, height in spaces.
 pub fn chord_parts(t: &str) -> Vec<(String, f32, f32)> {
     let acc = |s: &str| {
@@ -381,6 +397,9 @@ pub fn chord_width(t: &str, st: &Style, look: &Look) -> f32 {
         return chord_width(a, st, look).max(chord_width(b, st, look));
     }
     let set = st.set(Kind::Chords, look);
+    if t == SAME {
+        return 2.2 * set.size / 2.5;
+    }
     chord_parts(t).iter().map(|(s, k, _)| text_width(set.font, s, set.size * k)).sum()
 }
 fn dyn_glyphs(t: &str) -> Option<String> {
@@ -1242,6 +1261,19 @@ fn glide(d: &mut D, a: [f32; 2], b: [f32; 2], g: &Span) {
     }
     if g.kind == SpanKind::GlissLine {
         d.line(a, b, 0.14, e);
+        if !g.text.is_empty() {
+            // Over the middle, clear of the line on both sides, or over everything when it is short.
+            let f = text_font(d.font, false, true);
+            let w = text_width(f, &g.text, 1.6 * sp);
+            let m = (a[0] + b[0] - w) / 2.0;
+            let y = if w < (b[0] - a[0]) * 0.9 {
+                let at = |x: f32| a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0]);
+                at(m).min(at(m + w)) - 0.45 * sp
+            } else {
+                d.above(m, m + w, 0.4, 0.6)
+            };
+            d.text(f, &g.text, 1.6 * sp, m, y, e);
+        }
     } else {
         let n = ((b[0] - a[0]) / (0.55 * sp)).ceil().max(1.0) as usize;
         let at = |i: usize| [a[0] + (b[0] - a[0]) * i as f32 / n as f32, a[1] + (b[1] - a[1]) * i as f32 / n as f32];
@@ -1405,7 +1437,23 @@ fn rows(d: &mut D, ix: usize, bars: &[&SysBar], ps: &[P], mine: &[&Span], ends: 
                 let h = (0.15 * (b - a) / sp).clamp(0.45, 0.65) * sp;
                 // A hairpin cut by a line break keeps a small opening.
                 let (l, r) = if x.kind == SpanKind::Cresc { (if st { 0.0 } else { h * 0.4 }, h) } else { (h, if en { 0.0 } else { h * 0.4 }) };
+                // From nothing, or down to nothing: a small ring at the point.
+                let ring = |d: &mut D, x: f32, y: f32| {
+                    let r = 0.32 * sp;
+                    let k = 0.5523 * r;
+                    for (u, v) in [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)] {
+                        d.push(Shape::Curve([[x + u * r, y], [x + u * r, y + v * k], [x + u * k, y + v * r], [x, y + v * r]], 0.14 * sp), e, true);
+                    }
+                    2.0 * r
+                };
                 let (p, q) = (c + if st { x.bend.a[1] } else { 0.0 } * sp, c + if en { x.bend.b[1] } else { 0.0 } * sp);
+                let (mut a, mut b) = (a, b);
+                if x.niente() && x.kind == SpanKind::Cresc && st {
+                    a += ring(d, a + 0.32 * sp, p);
+                }
+                if x.niente() && x.kind == SpanKind::Dim && en {
+                    b -= ring(d, b - 0.32 * sp, q);
+                }
                 d.line([a, p - l], [b, q - r], 0.14, e);
                 d.line([a, p + l], [b, q + r], 0.14, e);
             }
@@ -1835,7 +1883,6 @@ fn tab_notes(d: &mut D, ix: usize, ps: &[P], tuning: &[u8], linked: bool) {
     let sp = d.sp;
     let f = text_font("PT Sans", true, false);
     let mut held: Vec<(usize, i32)> = vec![];
-    let mut last: Vec<(usize, u8, [f32; 2])> = vec![];
     for p in ps {
         let c = p.c;
         d.ink = Ink::Ink;
@@ -1846,12 +1893,10 @@ fn tab_notes(d: &mut D, ix: usize, ps: &[P], tuning: &[u8], linked: bool) {
         let frets = tab_frets(&c.ev.notes, tuning);
         let was: Vec<i32> = held.iter().filter(|h| h.0 == c.v).map(|h| h.1).collect();
         held.retain(|h| h.0 != c.v);
-        let mut now = vec![];
         for &(n, string, fret) in &frets {
             let note = &c.ev.notes[n];
             let y = string as f32 * sp * d.gap;
             let e = Some(Elem::Note { staff: ix, bar: p.bar, voice: c.v, ev: c.ev.id, n });
-            let slid = last.iter().find(|l| l.0 == c.v && l.1 == string).copied();
             // A held note is only shown again where the bar starts.
             let tied = was.contains(&note.pitch.midi());
             if note.tie {
@@ -1879,18 +1924,7 @@ fn tab_notes(d: &mut D, ix: usize, ps: &[P], tuning: &[u8], linked: bool) {
             d.push(Shape::Poly(vec![[x - 0.15 * sp, y - 0.4 * sp], [x + w + 0.15 * sp, y - 0.4 * sp], [x + w + 0.15 * sp, y + 0.4 * sp], [x - 0.15 * sp, y + 0.4 * sp]]), None, false);
             d.ink = c.ev.color.map_or(Ink::Ink, Ink::Rgb);
             d.text(f, &t, size, x, y + 0.62 * sp, e);
-            if let Some((_, _, from)) = slid {
-                let up = if from[1] > 0.0 { 0.35 } else { -0.35 } * sp;
-                d.line([from[0], y + up], [x - 0.25 * sp, y - up], 0.12, e);
-            }
-            if note.slide != Slide::No {
-                let next = ps.iter().find(|q| q.c.v == c.v && (q.bar, q.c.t) > (p.bar, c.t) && !q.c.ev.is_rest());
-                let rises = next.map_or(true, |q| q.c.ev.notes.iter().map(|n| n.pitch.midi()).max() > Some(note.pitch.midi()));
-                now.push((c.v, string, [x + w + 0.25 * sp, if rises { 1.0 } else { -1.0 }]));
-            }
         }
-        last.retain(|l| l.0 != c.v);
-        last.extend(now);
     }
     if !linked {
         tab_rhythm(d, ix, ps);

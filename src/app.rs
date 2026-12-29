@@ -284,6 +284,8 @@ pub enum Dialog {
     Tuning,
     /// Bends and the whammy bar, drawn as curves.
     Curve,
+    /// The strings a note on tablature can be written on.
+    Strings,
     Tuplet,
     Time,
     Key,
@@ -369,6 +371,8 @@ pub struct App {
     /// Where playback last began, in seconds.
     pub began: f64,
     pub looping: bool,
+    /// Players that sound on their own because their staves were selected when playback began.
+    pub alone: Option<Vec<usize>>,
     pub metro: bool,
     pub midi_in: crate::midi_in::MidiIn,
 
@@ -434,6 +438,7 @@ impl App {
             speed: 1.0,
             began: 0.0,
             looping: false,
+            alone: None,
             metro: false,
             midi_in: crate::midi_in::MidiIn::new(&prefs.midi_port, quiet),
             session: if quiet { None } else { Some(files::Session::start()) },
@@ -774,6 +779,7 @@ impl App {
                 What::Str(n) => e.notes.get(n as usize).is_some_and(|n| n.circled),
                 What::Stem => !e.is_rest(),
                 What::Arp => e.arpeggio,
+                What::Slide { n, kind, .. } => e.notes.get(n as usize).is_some_and(|n| [n.slide != Slide::No, n.slide_in != 0, n.slide_out != 0][kind as usize]),
             }),
             Elem::Number { bar } => bar < nb,
             Elem::Change { staff, bar } => staff < ns && bar < nb,
@@ -951,6 +957,7 @@ impl App {
                 Elem::Mark { staff, bar, id } => s.cell(staff, bar).marks.iter().find(|m| m.id == id).map_or(String::new(), |m| match &m.kind {
                     MarkKind::Dynamic(t) => format!("Dynamic {t}"),
                     MarkKind::Text(t, _) => format!("Text “{t}”"),
+                    MarkKind::Chord(t) if t == crate::staffdraw::SAME => "Repeat of the chord before".into(),
                     MarkKind::Chord(t) if t.contains('|') => format!("Polychord {}", t.replace('|', " over ")),
                     MarkKind::Chord(t) => format!("Chord symbol {t}"),
                     MarkKind::Frets(_) => "Chord diagram".into(),
@@ -981,6 +988,7 @@ impl App {
                         What::Str(_) => "String number",
                         What::Stem => "End of the stem",
                         What::Arp => "Arpeggio",
+                        What::Slide { .. } => "Slide",
                     };
                     format!("{name}, {}, {}", s.player_of(staff).instr.name, place(bar, s.find_event(staff, bar, voice, ev).map_or(0, |e| e.0)))
                 }
@@ -1244,8 +1252,22 @@ impl App {
         let solo = s.players.iter().any(|p| p.solo);
         s.players.iter().map(|p| Channel { gain: if p.mute || (solo && !p.solo) { 0.0 } else { p.volume }, pan: p.pan }).collect()
     }
+    /// The players of the selected staves, when that isn't everyone.
+    pub fn picked_players(&self) -> Option<Vec<usize>> {
+        let (Sel::Range(r), Some(s)) = (&self.sel, &self.score) else { return None };
+        let mut v: Vec<usize> = (r.s0..=r.s1).filter_map(|i| s.staves.get(i)).filter_map(|x| s.players.iter().position(|p| p.id == x.player)).collect();
+        v.dedup();
+        let seen = self.view().staves.iter().filter_map(|i| s.staves.get(*i)).any(|x| !v.iter().any(|p| s.players[*p].id == x.player));
+        (seen && !v.is_empty()).then_some(v)
+    }
     pub fn send_mix(&self) {
-        self.speaker.send(Msg::Mix(self.channels(), self.prefs.volume));
+        let mut ch = self.channels();
+        if let Some(v) = &self.alone {
+            for (i, (c, p)) in ch.iter_mut().zip(&self.s().players).enumerate() {
+                c.gain = if v.contains(&i) { p.volume } else { 0.0 };
+            }
+        }
+        self.speaker.send(Msg::Mix(ch, self.prefs.volume));
     }
     /// The time of the end of a passage. The start of a bar after a repeat isn't the end of the one
     /// before, so ends are looked up in the bar they close.
@@ -1284,6 +1306,13 @@ impl App {
         }
         self.refresh_sound();
         self.began = at;
+        self.alone = self.picked_players();
+        self.send_mix();
+        if let Some(v) = &self.alone {
+            let names: Vec<String> = v.iter().map(|p| self.s().players[*p].instr.name.clone()).collect();
+            let names = if names.len() > 3 { format!("{} instruments", names.len()) } else { names.join(", ") };
+            self.say(&format!("Playing only the selected staves: {names}. Press Escape first to hear everyone."));
+        }
         self.play_changed();
         self.send_practice(at);
         self.speaker.play(at);

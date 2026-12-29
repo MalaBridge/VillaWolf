@@ -1,6 +1,7 @@
 //! The commands of the fretted instruments: what they do to a note or chord, and the window where
 //! bends and the whammy bar are drawn.
 
+use crate::draw::{Elem, What};
 use crate::app::{App, Sel};
 use crate::look::{chip, narrow, Chip, Icon, Theme};
 use crate::model::{Event, TextStyle};
@@ -253,11 +254,53 @@ impl App {
             return false;
         }
         let on = !self.is_on(id);
+        if matches!(id, "gtr.slide" | "gtr.slide.legato" | "gtr.slide.finger") {
+            self.slides(id, on, name);
+            return true;
+        }
         self.with_strings(name, |e, one, open| set(id, on, e, one, open));
         if id == "gtr.harm.nat" && on && !self.is_on(id) && self.caret.is_none() && !self.targets().is_empty() {
             self.warn("No open string gives this note as a harmonic. Try the frets 12, 7, 5, 4 or 9.");
         }
         true
+    }
+    /// Slides from each selected note to the next. The last of several is where they arrive.
+    fn slides(&mut self, id: &str, on: bool, name: &str) {
+        let at = match self.caret {
+            Some(_) => self.prev_event().into_iter().collect(),
+            None => self.targets(),
+        };
+        if at.is_empty() {
+            return self.warn("Select one or more notes first.");
+        }
+        let heads: Vec<(crate::model::Id, usize)> = match (&self.caret, &self.sel) {
+            (None, Sel::Items(v)) => v.iter().filter_map(|e| match *e {
+                Elem::Note { ev, n, .. } => Some((ev, n)),
+                Elem::Extra { ev, what: What::Slide { n, .. }, .. } => Some((ev, n as usize)),
+                _ => None,
+            }).collect(),
+            _ => vec![],
+        };
+        self.edit(name, |s| {
+            for (i, t) in at.iter().enumerate() {
+                let line = |x: &&crate::app::Target| (x.0, x.2) == (t.0, t.2);
+                if on && at[..i].iter().any(|x| line(&x)) && !at[i + 1..].iter().any(|x| line(&x)) {
+                    continue;
+                }
+                let mut mine: Vec<Option<usize>> = heads.iter().filter(|h| h.0 == t.3).map(|h| Some(h.1)).collect();
+                if mine.is_empty() {
+                    mine.push(None);
+                }
+                for one in mine {
+                    if let Some(e) = s.event_mut(t.0, t.1, t.2, t.3) {
+                        set(id, on, e, one, &[]);
+                    }
+                }
+                if on {
+                    s.same_string((t.0, t.1, t.2, t.3));
+                }
+            }
+        });
     }
     /// A word for the player; over several notes it gets a line as far as it holds.
     fn say_strings(&mut self, w: &str) {

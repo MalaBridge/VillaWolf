@@ -154,6 +154,7 @@ impl App {
             }
             return;
         }
+        let before = self.prev_event();
         let end = self.edit(if notes.is_empty() { "Write rest" } else { "Write note" }, |s| {
             let mut e = Event::new(pen.dur, notes);
             e.tup = s.tup_at(c.staff, c.bar, pen.voice, c.tick).map(|t| t.0);
@@ -168,6 +169,10 @@ impl App {
                 x.notes.iter_mut().for_each(|n| n.tie = true);
             }
             s.fix_ties(c.staff);
+            // The note before slides into this one.
+            if let Some(p) = before {
+                s.same_string((p.0, p.1, p.2, p.3));
+            }
             // Always leave a fresh bar to write into.
             if advance && r.0 .0 >= s.bars.len() {
                 s.insert_bars(s.bars.len(), 1);
@@ -487,7 +492,7 @@ impl App {
         let one: Vec<(Id, usize)> = match &self.sel {
             Sel::Items(v) => v.iter().filter_map(|e| match e {
                 Elem::Note { ev, n, .. } => Some((*ev, *n)),
-                Elem::Extra { ev, what: What::Acc(n) | What::Tie(n) | What::Lh(n) | What::Rh(n) | What::Str(n), .. } => Some((*ev, *n as usize)),
+                Elem::Extra { ev, what: What::Acc(n) | What::Tie(n) | What::Lh(n) | What::Rh(n) | What::Str(n) | What::Slide { n, .. }, .. } => Some((*ev, *n as usize)),
                 _ => None,
             }).collect(),
             _ => vec![],
@@ -841,7 +846,7 @@ impl App {
         }
         match &self.sel {
             Sel::Items(v) => match v.first().copied() {
-                Some(Elem::Note { .. }) => self.note_opt("respell"),
+                Some(Elem::Note { .. }) => self.respell(),
                 Some(Elem::Barline { .. } | Elem::Repeat { .. } | Elem::BarRest { .. } | Elem::Rest { .. }) => self.toggle_break(Break::System),
                 Some(e) if v.len() == 1 => self.retype(e),
                 _ => {}
@@ -1268,6 +1273,22 @@ impl App {
         let sel: Vec<Elem> = new.iter().map(|x| Elem::Span { id: x.id }).collect();
         self.edit(&format!("Add {}", kind.name().to_lowercase()), |s| s.spans.extend(new));
         self.select(Sel::Items(sel));
+    }
+    /// A hairpin from or to silence: a new one, or the ring at the point of the selected ones.
+    pub fn niente(&mut self, kind: SpanKind) {
+        let ids: Vec<Id> = match &self.sel {
+            Sel::Items(v) => v.iter().filter_map(|e| if let Elem::Span { id } = e { Some(*id) } else { None }).collect(),
+            _ => vec![],
+        };
+        let mine: Vec<Id> = self.s().spans.iter().filter(|x| x.kind == kind && ids.contains(&x.id)).map(|x| x.id).collect();
+        if mine.is_empty() {
+            return self.add_span(kind, NIENTE);
+        }
+        self.edit("Change hairpin", |s| {
+            for x in s.spans.iter_mut().filter(|x| mine.contains(&x.id)) {
+                x.text = if x.niente() { String::new() } else { NIENTE.into() };
+            }
+        });
     }
     pub fn set_clef(&mut self, clef: Clef) {
         let Some((st, bar, tick)) = self.need_anchor() else { return };
@@ -1725,6 +1746,14 @@ fn delete_one(s: &mut Score, e: Elem, why: &mut Option<&'static str>, keep: &mut
                 What::Rh(n) => e.notes.iter_mut().skip(n as usize).take(1).for_each(|n| n.rh = None),
                 What::Str(n) => e.notes.iter_mut().skip(n as usize).take(1).for_each(|n| n.circled = false),
                 What::Arp => (e.arpeggio, e.arp_dir) = (false, 0),
+                What::Slide { n, kind, .. } => {
+                    e.moved.retain(|k, _| k.trim_end_matches(['a', 'b']) != what.key());
+                    e.notes.iter_mut().skip(n as usize).take(1).for_each(|n| match kind {
+                        0 => n.slide = Slide::No,
+                        1 => n.slide_in = 0,
+                        _ => n.slide_out = 0,
+                    });
+                }
                 What::Stem | What::Tup => {
                     *why = Some(if what == What::Tup { "The number belongs to the tuplet. Select its notes to change them." } else { "Stems and beams belong to their notes." });
                     return moved;

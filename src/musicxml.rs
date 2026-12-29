@@ -334,6 +334,8 @@ fn bar_out(s: &Score, staves: &[usize], b: usize, first: bool, lines: &HashMap<I
             for x in s.spans.iter().filter(|x| if x.kind.system() { first && k == 0 } else { x.staff == sid }) {
                 let n = lines[&x.id];
                 let (a, z, above) = match x.kind {
+                    SpanKind::Cresc if x.niente() => (format!("<wedge type=\"crescendo\" number=\"{n}\" niente=\"yes\"/>"), format!("<wedge type=\"stop\" number=\"{n}\"/>"), false),
+                    SpanKind::Dim if x.niente() => (format!("<wedge type=\"diminuendo\" number=\"{n}\"/>"), format!("<wedge type=\"stop\" number=\"{n}\" niente=\"yes\"/>"), false),
                     SpanKind::Cresc => (format!("<wedge type=\"crescendo\" number=\"{n}\"/>"), format!("<wedge type=\"stop\" number=\"{n}\"/>"), false),
                     SpanKind::Dim => (format!("<wedge type=\"diminuendo\" number=\"{n}\"/>"), format!("<wedge type=\"stop\" number=\"{n}\"/>"), false),
                     SpanKind::Oct8va | SpanKind::Oct15ma => {
@@ -577,7 +579,7 @@ fn note_out(s: &Score, lines: &HashMap<Id, u8>, staff: usize, k: usize, bar: usi
                             match x.kind {
                                 SpanKind::Slur => nt += &format!("<slur type=\"{ty}\" number=\"{id}\"/>"),
                                 SpanKind::Trill => waves.push((ty == "stop", format!("<wavy-line type=\"{ty}\" number=\"{id}\"/>"))),
-                                k => nt += &format!("<glissando type=\"{ty}\" number=\"{id}\" line-type=\"{}\"/>", if k == SpanKind::GlissWavy { "wavy" } else { "solid" }),
+                                k => nt += &format!("<glissando type=\"{ty}\" number=\"{id}\" line-type=\"{}\">{}</glissando>", if k == SpanKind::GlissWavy { "wavy" } else { "solid" }, if ty == "start" { esc(&x.text) } else { String::new() }),
                             }
                         }
                     }
@@ -1456,7 +1458,7 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
                                 match x.attribute("type") {
                                     Some("start") => {
                                         // A stop on this very note may still be open under the same number.
-                                        open.insert(key, Span { id: new_id(), kind, staff: sids[k], b0: b, t0: start, b1: b, t1: start, voice: v_ix, text: String::new(), side: 0, dx: 0.0, dy: 0.0, bend: Bend::default() });
+                                        open.insert(key, Span { id: new_id(), kind, staff: sids[k], b0: b, t0: start, b1: b, t1: start, voice: v_ix, text: if kind == SpanKind::GlissLine { x.text().unwrap_or("").trim().into() } else { String::new() }, side: 0, dx: 0.0, dy: 0.0, bend: Bend::default() });
                                     }
                                     Some("stop") => {
                                         if let Some(mut z) = open.remove(&key) {
@@ -1878,6 +1880,9 @@ fn direction(s: &mut Score, n: Node, b: usize, at: Tick, base: usize, nst: usize
                         best = best.max((t1 - 1).max(0) / Q * Q);
                     }
                     (x.b1, x.t1) = (bb, best);
+                    if tag == "wedge" && !extra.is_empty() {
+                        x.text = extra.into();
+                    }
                     s.spans.push(x);
                 }
             }
@@ -1946,7 +1951,9 @@ fn direction(s: &mut Score, n: Node, b: usize, at: Tick, base: usize, nst: usize
         }
         return;
     }
-    if !text.is_empty() {
+    if text == crate::staffdraw::SAME {
+        mark(s, MarkKind::Chord(text), *words[0]);
+    } else if !text.is_empty() {
         let w = words[0];
         let style = if w.attribute("enclosure") == Some("bracket") {
             TextStyle::Capsule
@@ -1971,7 +1978,7 @@ fn direction(s: &mut Score, n: Node, b: usize, at: Tick, base: usize, nst: usize
                     }
                 }
             }
-            "wedge" => span(s, Some(if ty == Some("diminuendo") { SpanKind::Dim } else { SpanKind::Cresc }), "wedge", no, ty, ""),
+            "wedge" => span(s, Some(if ty == Some("diminuendo") { SpanKind::Dim } else { SpanKind::Cresc }), "wedge", no, ty, if t.attribute("niente") == Some("yes") { NIENTE } else { "" }),
             "octave-shift" => {
                 let big = t.attribute("size") == Some("15");
                 let kind = match (ty, big) {

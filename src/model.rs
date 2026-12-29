@@ -769,6 +769,14 @@ pub enum SpanKind {
     /// Where the first finger stands, in roman numbers, with C or ½C when it holds down several strings.
     Barre,
 }
+impl Span {
+    /// A hairpin that begins or ends in silence.
+    pub fn niente(&self) -> bool {
+        matches!(self.kind, SpanKind::Cresc | SpanKind::Dim) && self.text == NIENTE
+    }
+}
+/// The words of a hairpin from or to nothing: the small ring at its point.
+pub const NIENTE: &str = "o";
 impl SpanKind {
     pub const ALL: [(SpanKind, &'static str); 18] = [
         (SpanKind::Slur, "Slur"),
