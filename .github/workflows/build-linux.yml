@@ -38,6 +38,8 @@ jobs:
             ~/.cargo/registry
             target
           key: linux-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
+          # A new version number alone shouldn't mean building everything again.
+          restore-keys: linux-
 
       - name: Build
         run: cargo build --release --locked
