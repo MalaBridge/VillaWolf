@@ -487,8 +487,9 @@ fn random_editing() {
                 if step % 26 == 0 {
                     a.ensure_layout();
                     perform::perform(a.s());
-                    let t = files::to_text(a.s());
-                    assert!(files::from_text(&t).map_or(false, |x| x == *a.s()), "file round trip after {trail:?}");
+                    let whole = a.whole();
+                    let t = files::to_text(&whole);
+                    assert!(files::from_text(&t).map_or(false, |x| x == *whole), "file round trip after {trail:?}");
                 }
                 done += 1;
             }

@@ -323,6 +323,8 @@ pub struct App {
     pub rev: u64,
 
     pub showing: Showing,
+    /// Changes made in a part stay in that part.
+    pub part_only: bool,
     pub strip: bool,
     pub layout: Arc<Layout>,
     layout_for: Option<(usize, Showing, bool)>,
@@ -393,6 +395,7 @@ impl App {
             last_edit: None,
             rev: 0,
             showing: Showing::Full,
+            part_only: false,
             strip: false,
             layout: Default::default(),
             layout_for: None,
@@ -473,6 +476,7 @@ impl App {
         self.caret = None;
         self.typing = None;
         self.showing = Showing::Full;
+        self.part_only = false;
         self.dialog = None;
         self.opened += 1;
         self.practice.new_score();
@@ -533,9 +537,9 @@ impl App {
         let Some(s) = self.score.clone() else { return false };
         let p = if p.extension().is_none() { p.with_extension(files::EXT) } else { p };
         if self.prefs.backups {
-            files::backup(p.file_stem().and_then(|s| s.to_str()).unwrap_or("Score"), &s);
+            files::backup(p.file_stem().and_then(|s| s.to_str()).unwrap_or("Score"), &self.whole());
         }
-        match files::write_safely(&p, files::to_text(&s).as_bytes()) {
+        match files::write_safely(&p, files::to_text(&self.whole()).as_bytes()) {
             Ok(()) => {
                 self.saved = Some(s);
                 self.path = Some(p.clone());
@@ -559,8 +563,8 @@ impl App {
             return;
         }
         self.autosaved = (self.rev, Instant::now());
-        if let (Some(ss), Some(s)) = (&self.session, &self.score) {
-            if let Err(e) = ss.autosave(&files::to_text(s)) {
+        if let (Some(ss), Some(_)) = (&self.session, &self.score) {
+            if let Err(e) = ss.autosave(&files::to_text(&self.whole())) {
                 self.warn(&format!("The recovery copy couldn't be written. {e}"));
             }
         }
@@ -574,7 +578,7 @@ impl App {
         self.toasts.push(Toast { text: t.into(), bad: true, at: Instant::now() });
     }
 
-    fn changed(&mut self) {
+    pub fn changed(&mut self) {
         self.rev += 1;
         self.sel_rev += 1;
         // A new score can land at the address of one that is gone, so the address alone won't do.
@@ -589,6 +593,7 @@ impl App {
         let old = self.score.clone().expect("a score is open");
         let mut s = (*old).clone();
         let r = f(&mut s);
+        self.settle(&old, &mut s);
         self.undo.push((label.into(), old));
         if self.undo.len() > 400 {
             self.undo.remove(0);
@@ -611,8 +616,10 @@ impl App {
     }
     /// Part of the step before it: no undo entry of its own.
     pub fn edit_quietly(&mut self, f: impl FnOnce(&mut Score)) {
-        let mut s = (**self.score.as_ref().expect("a score is open")).clone();
+        let old = self.score.clone().expect("a score is open");
+        let mut s = (*old).clone();
         f(&mut s);
+        self.settle(&old, &mut s);
         self.score = Some(Arc::new(s));
         self.changed();
     }
@@ -621,6 +628,7 @@ impl App {
     pub fn drag_from(&mut self, base: &Arc<Score>, label: &str, f: impl FnOnce(&mut Score)) {
         let mut s = (**base).clone();
         f(&mut s);
+        self.settle(base, &mut s);
         if !self.undo.last().is_some_and(|u| Arc::ptr_eq(&u.1, base)) {
             self.undo.push((label.into(), base.clone()));
             if self.undo.len() > 400 {
@@ -649,6 +657,7 @@ impl App {
         if let Some((l, s)) = self.undo.pop() {
             self.redo.push((l.clone(), self.score.replace(s).unwrap()));
             self.last_edit = None;
+            self.place_own();
             self.changed();
             self.say(&format!("Undid: {l}"));
         }
@@ -657,6 +666,7 @@ impl App {
         if let Some((l, s)) = self.redo.pop() {
             self.undo.push((l.clone(), self.score.replace(s).unwrap()));
             self.last_edit = None;
+            self.place_own();
             self.changed();
             self.say(&format!("Redid: {l}"));
         }
@@ -689,12 +699,13 @@ impl App {
         });
     }
     pub fn ensure_layout(&mut self) {
-        let Some(s) = self.score.clone() else { return };
-        if let Showing::Part(id) = self.showing {
+        if let (Showing::Part(id), Some(s)) = (self.showing, &self.score) {
             if !s.parts.iter().any(|p| p.id == id) {
                 self.showing = Showing::Full;
+                self.place_own();
             }
         }
+        let Some(s) = self.score.clone() else { return };
         let key = (ptr(&s), self.showing, self.strip);
         if self.layout_for != Some(key) {
             let t = Instant::now();
@@ -749,6 +760,7 @@ impl App {
             Elem::Rehearsal { bar } => bar < nb && s.bars[bar].rehearsal.is_some(),
             Elem::Jump { bar, ix } => bar < nb && ix < s.bars[bar].jumps.len(),
             Elem::Barline { bar } | Elem::Key { bar } | Elem::Time { bar } => bar < nb,
+            Elem::Repeat { bar } => bar < nb && s.bars[bar].repeat_start,
             Elem::Clef { staff, bar, .. } => staff < ns && bar < nb,
             Elem::Name { staff } => staff < ns,
             Elem::Extra { staff, bar, voice, ev, what } => staff < ns && bar < nb && s.find_event(staff, bar, voice, ev).map_or(false, |(_, e)| match what {
@@ -854,7 +866,7 @@ impl App {
                 Elem::Span { id } => self.s().spans.iter().find(|x| x.id == id).and_then(|x| Some((self.s().staves.iter().position(|y| y.id == x.staff)?, x.b0, x.t0))),
                 Elem::Clef { staff, bar, tick } => Some((staff, bar, tick)),
                 Elem::Barline { bar } => Some((top(), (bar + 1).min(self.s().bars.len() - 1), 0)),
-                Elem::Key { bar } | Elem::Time { bar } | Elem::Rehearsal { bar } | Elem::Tempo { bar, .. } | Elem::Jump { bar, .. } => Some((top(), bar, 0)),
+                Elem::Repeat { bar } | Elem::Key { bar } | Elem::Time { bar } | Elem::Rehearsal { bar } | Elem::Tempo { bar, .. } | Elem::Jump { bar, .. } => Some((top(), bar, 0)),
                 _ => None,
             }),
             Sel::None => None,
@@ -952,6 +964,7 @@ impl App {
                 Elem::Rehearsal { .. } => "Rehearsal mark".into(),
                 Elem::Jump { bar, ix } => s.bars[bar].jumps[ix].text().into(),
                 Elem::Barline { bar } => format!("Barline after bar {}", num(bar)),
+                Elem::Repeat { bar } => format!("Start repeat before bar {}", num(bar)),
                 Elem::Clef { .. } => "Clef".into(),
                 Elem::Key { bar } => format!("Key signature, {}", key_name(s.key_at(bar))),
                 Elem::Time { bar } => format!("Time signature {}/{}", s.time_at(bar).num, s.time_at(bar).den),

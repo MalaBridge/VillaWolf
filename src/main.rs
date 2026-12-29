@@ -44,6 +44,8 @@ mod xmllook;
 mod panes;
 mod perform;
 mod place;
+mod own;
+mod repitch;
 mod sample;
 mod selftest;
 mod shell;

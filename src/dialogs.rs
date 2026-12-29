@@ -865,7 +865,7 @@ fn export(ui: &mut Ui, app: &mut App, f: &mut Form, t: &Theme) -> bool {
 }
 /// Write the chosen kind of file. Returns remarks for the person.
 pub fn run_export(app: &mut App, what: usize, path: &std::path::Path, all_parts: bool, dpi: f32) -> Result<Vec<String>, String> {
-    let s = app.s().clone();
+    let (s, shown) = (app.whole(), app.score.clone().expect("a score is open"));
     let with = |tail: &str| {
         let stem = path.file_stem().and_then(|x| x.to_str()).unwrap_or("score").to_string();
         let safe: String = tail.chars().map(|c| if "/\\:*?\"<>|".contains(c) { '-' } else { c }).collect();
@@ -873,16 +873,16 @@ pub fn run_export(app: &mut App, what: usize, path: &std::path::Path, all_parts:
     };
     match what {
         0..=2 => {
-            let mut jobs: Vec<(String, View)> = vec![];
+            let mut jobs: Vec<(String, std::sync::Arc<Score>, View)> = vec![];
             if all_parts {
-                jobs.push((String::new(), View::full(&s)));
-                jobs.extend(s.parts.iter().map(|p| (format!(" - {}", p.name), View::part(&s, p))));
+                jobs.push((String::new(), s.clone(), View::full(&s)));
+                jobs.extend(s.parts.iter().map(|p| (format!(" - {}", p.name), std::sync::Arc::new(s.placed_for(Some(p.id))), View::part(&s, p))));
             } else {
-                jobs.push((String::new(), View { strip: false, ..app.view() }));
+                jobs.push((String::new(), shown.clone(), View { strip: false, ..app.view() }));
             }
             let mut n = 0;
-            for (tail, v) in &jobs {
-                let l = layout(&s, v);
+            for (tail, s, v) in &jobs {
+                let l = layout(s, v);
                 if what == 0 {
                     files::write_safely(&with(tail), &files::pdf(&l, &s.meta.title, &s.meta.composer))?;
                     n += 1;
@@ -912,7 +912,7 @@ pub fn run_export(app: &mut App, what: usize, path: &std::path::Path, all_parts:
             Ok(std::iter::once("The file is ready. These things have no place in Guitar Pro or were simplified:".to_string()).chain(notes).collect())
         }
         _ => {
-            let p = std::sync::Arc::new(crate::perform::perform_as(&s, app.prefs.lobo));
+            let p = std::sync::Arc::new(crate::perform::perform_as(&shown, app.prefs.lobo));
             files::write_safely(path, &crate::sound::wav(p, app.channels(), app.prefs.volume, app.prefs.lobo_room()))?;
             Ok(vec![])
         }

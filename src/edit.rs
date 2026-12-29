@@ -320,16 +320,21 @@ impl Score {
 
     /// Turn a note into a rest of the same length.
     pub fn silence(&mut self, staff: usize, bar: usize, voice: usize, id: Id) {
+        self.hush(staff, bar, voice, id);
         let cell = self.cell_mut(staff, bar);
-        if let Some(e) = cell.voices[voice].iter_mut().find(|e| e.id == id) {
-            *e = Event { id: e.id, tup: e.tup, ..Event::rest(e.dur) };
-        }
         if cell.voices[voice].iter().all(|e| e.is_rest() && e.tup.is_none()) {
             cell.voices[voice].clear();
         }
         self.fix_ties(staff);
     }
 
+    /// A rest of the same length, even when it leaves nothing but rests.
+    pub fn hush(&mut self, staff: usize, bar: usize, voice: usize, id: Id) {
+        if let Some(e) = self.cell_mut(staff, bar).voices[voice].iter_mut().find(|e| e.id == id) {
+            *e = Event { id: e.id, tup: e.tup, ..Event::rest(e.dur) };
+        }
+        self.fix_ties(staff);
+    }
     /// Drop ties whose next note no longer has the same pitch.
     pub fn fix_ties(&mut self, staff: usize) {
         let s = self.source(staff);
@@ -398,6 +403,7 @@ impl Score {
                 s.b1 += n;
             }
         }
+        self.shift_own(|k| Some(if k >= at { k + n } else { k }));
         for p in self.setups() {
             let to = |k: usize| if k >= at { k + n } else { k };
             for m in [&mut p.breaks, &mut p.whole] {
@@ -469,6 +475,7 @@ impl Score {
         });
         let count = self.bars.len();
         self.spans.retain(|s| s.b0 < count && s.b1 < count);
+        self.shift_own(|k| if k < a { Some(k) } else if k >= b { Some(k - n) } else { None });
         for p in self.setups() {
             let to = |k: usize| if k < a { Some(k) } else if k >= b { Some(k - n) } else { None };
             for m in [&mut p.breaks, &mut p.whole] {
@@ -742,7 +749,7 @@ impl Score {
         let name = def.instrument().name;
         let same = self.parts.iter().filter(|p| p.name.starts_with(&name)).count();
         let name = if same > 0 { format!("{name} {}", same + 1) } else { name };
-        self.parts.push(Part { id: new_id(), name, players: vec![id], setup: part_setup(&self.setup) });
+        self.parts.push(Part { id: new_id(), name, players: vec![id], setup: part_setup(&self.setup), own: Default::default() });
         let order: Vec<Id> = self.players.iter().map(|p| p.id).collect();
         self.parts.sort_by_key(|p| p.players.first().and_then(|x| order.iter().position(|o| o == x)));
         id
@@ -899,7 +906,8 @@ impl Score {
         s.spans.retain(|x| x.kind.system() || keep.contains(&x.staff));
         s.spans.iter_mut().filter(|x| !keep.contains(&x.staff)).for_each(|x| x.staff = first);
         s.setup = part.setup.clone();
-        s.parts = vec![part.clone()];
+        s.parts = vec![Part { own: Default::default(), ..part.clone() }];
+        s.placed = None;
         if s.meta.subtitle.is_empty() {
             s.meta.subtitle = part.name.clone();
         }
@@ -945,6 +953,7 @@ pub fn blank(title: &str, composer: &str, players: &[&str], bars: usize, ts: Tim
         style: Style::default(),
         parts: vec![],
         concert: false,
+        placed: None,
     };
     let b = s.bar_mut(0);
     b.time = Some(ts);

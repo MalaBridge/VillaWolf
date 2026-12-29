@@ -145,7 +145,7 @@ impl<'s> D<'s> {
     /// them gives way: not the marks next to them, nor the staves, nor the page.
     fn keep(&mut self, b: [f32; 4], e: Option<Elem>) {
         let [x, y] = match e {
-            None | Some(Elem::Note { .. } | Elem::Rest { .. } | Elem::Barline { .. } | Elem::Extra { what: What::Stem, .. }) => [0.0; 2],
+            None | Some(Elem::Note { .. } | Elem::Rest { .. } | Elem::Barline { .. } | Elem::Repeat { .. } | Elem::Extra { what: What::Stem, .. }) => [0.0; 2],
             Some(e) => self.s.shift_of(e).unwrap_or_default().map(|v| v * self.sp),
         };
         self.b.reserve([b[0] - x, b[1] - y, b[2] - x, b[3] - y]);
@@ -1939,7 +1939,8 @@ pub fn system_frame(s: &Score, v: &View, sys: &Sys, sp: f32, first: bool, out: &
             }
             let (y0, y1) = if y1 - y0 < 0.1 { (y0 - sp, y1 + sp) } else { (*y0, *y1) };
             let thick = 0.5;
-            let mut dots = |x: f32| {
+            let open = Some(Elem::Repeat { bar: sb.bar });
+            let mut dots = |x: f32, e: Option<Elem>| {
                 for &r in g {
                     let m = st[r].y + st[r].height() / 2.0;
                     for dy in [-0.5, 0.5] {
@@ -1948,18 +1949,19 @@ pub fn system_frame(s: &Score, v: &View, sys: &Sys, sp: f32, first: bool, out: &
                 }
             };
             if bar.repeat_end > 0 {
-                dots(x - 1.5 * sp);
+                dots(x - 1.5 * sp, e);
             }
             if s.bars[sb.bar].repeat_start {
                 let at = if sb.bar == sys.b0 { sb.start - 1.6 * sp } else { sb.x0 };
-                dots(at + 1.4 * sp);
+                dots(at + 1.4 * sp, open);
             }
-            let mut line = |a: [f32; 2], b: [f32; 2], w: f32| out.push(Item::new(Shape::Line { a, b, w: w * sp }, e));
+            let mut line = |a: [f32; 2], b: [f32; 2], w: f32, e: Option<Elem>| out.push(Item::new(Shape::Line { a, b, w: w * sp }, e));
             if s.bars[sb.bar].repeat_start {
                 let at = if sb.bar == sys.b0 { sb.start - 1.6 * sp } else { sb.x0 };
-                line([at + thick / 2.0 * sp, y0], [at + thick / 2.0 * sp, y1], thick);
-                line([at + 0.95 * sp, y0], [at + 0.95 * sp, y1], bw);
+                line([at + thick / 2.0 * sp, y0], [at + thick / 2.0 * sp, y1], thick, open);
+                line([at + 0.95 * sp, y0], [at + 0.95 * sp, y1], bw, open);
             }
+            let mut line = |a, b, w| line(a, b, w, e);
             match bar.barline {
                 _ if bar.repeat_end > 0 => {
                     line([x - thick / 2.0 * sp, y0], [x - thick / 2.0 * sp, y1], thick);

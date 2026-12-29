@@ -45,8 +45,8 @@ enum Drag {
     Note(Arc<Score>, Pos2),
     /// Selected things follow the pointer, from the score and the place where that began.
     Move(Arc<Score>, Pos2),
-    /// Notes change pitch: height where it began, steps so far.
-    Pitch(f32, i32),
+    /// Notes change pitch: height where it began, steps so far, what was selected then.
+    Pitch(f32, i32, Sel),
     /// A bar line, the end of a system or a staff. The last one: leave everything else in place.
     Grip(Arc<Score>, Grip, Pos2, bool),
     /// The end of a line, in the layout it was taken from, and how far beside it the pointer was.
@@ -320,7 +320,7 @@ impl Canvas {
                     if d > tol {
                         continue;
                     }
-                    if matches!(e, Elem::Barline { .. }) { 60.0 } else { 6.0 + d }
+                    if matches!(e, Elem::Repeat { .. }) { 50.0 } else if matches!(e, Elem::Barline { .. }) { 60.0 } else { 6.0 + d }
                 }
                 Shape::Curve(p, _) => {
                     let pts: Vec<[f32; 2]> = (0..=12).map(|i| bezier(p, i as f32 / 12.0)).collect();
@@ -419,7 +419,7 @@ impl Canvas {
                     // Wait until it is clear which way the hand goes; up and down is the usual one.
                     let d = pos - from;
                     if d.y.abs() >= d.x.abs() {
-                        self.drag = Drag::Pitch(from.y, 0);
+                        self.drag = Drag::Pitch(from.y, 0, app.sel.clone());
                         ui.ctx().request_repaint();
                     } else if d.x.abs() > 8.0 {
                         self.drag = Drag::Move(base, from);
@@ -441,20 +441,19 @@ impl Canvas {
                         app.pull_end(&base, &was, &h, page, [x - off[0], y - off[1]]);
                     }
                 }
-                Drag::Pitch(y0, was) => {
+                Drag::Pitch(y0, was, sel) => {
                     let sp = app.first_target().and_then(|t| l.find(t.1).and_then(|f| f.1.staves.iter().find(|s| s.ix == t.0).map(|s| s.sp))).unwrap_or(l.sp);
                     let k = ((y0 - pos.y) / self.k() / (sp / 2.0)).round() as i32;
                     if k != was {
                         // Always measured from the start, as one undoable step.
-                        let sel = app.sel.clone();
                         if was != 0 {
                             app.never_mind();
                         }
-                        app.select(sel);
+                        app.select(sel.clone());
                         if k != 0 {
                             app.nudge_sel(k, 0);
                         }
-                        self.drag = Drag::Pitch(y0, k);
+                        self.drag = Drag::Pitch(y0, k, sel);
                     }
                 }
                 _ => {}
@@ -506,10 +505,12 @@ impl Canvas {
                 Some(e) => {
                     // A right click on a selected thing keeps the selection.
                     if !(resp.secondary_clicked() && self.chosen.contains(&e)) {
-                        if mods.shift && self.stretch(app, e) {
+                        // Ctrl adds one thing at a time, with Shift or without.
+                        let one = mods.command || mods.ctrl;
+                        if mods.shift && !one && self.stretch(app, e) {
                             return;
                         }
-                        self.pick(app, e, mods.command || mods.ctrl);
+                        self.pick(app, e, one);
                     }
                 }
                 None => {
@@ -575,6 +576,7 @@ impl Canvas {
             return match e {
                 Elem::Note { .. } | Elem::Rest { .. } => Drag::Note(base, from),
                 Elem::Barline { bar } => app.grip_bar(bar).map_or(Drag::Pan, |g| Drag::Grip(base, g, from, false)),
+                Elem::Repeat { bar } => bar.checked_sub(1).and_then(|b| app.grip_bar(b)).map_or(Drag::Pan, |g| Drag::Grip(base, g, from, false)),
                 _ => Drag::Move(base, from),
             };
         }
@@ -587,6 +589,8 @@ impl Canvas {
     fn pick(&mut self, app: &mut App, e: Elem, add: bool) {
         let mut v = match &app.sel {
             Sel::Items(v) => v.clone(),
+            // A passage becomes the things in it, so one more can join or leave.
+            Sel::Range(r) if add => place::contents(app.s(), r, app.takes_all(r)),
             _ => vec![],
         };
         if add {
@@ -896,7 +900,12 @@ impl Canvas {
         if !below {
             pos.y -= 26.0;
         }
-        pos.x = pos.x.clamp(self.rect.left() + 4.0, (self.rect.right() - 230.0).max(self.rect.left() + 4.0));
+        // As wide as the words, up to the width of the page view.
+        let most = (self.rect.width() - 24.0).max(160.0);
+        let words = ui.fonts(|f| f.layout_no_wrap(ty.text.clone(), narrow(17.0), t.text).size().x);
+        let hint = ui.fonts(|f| f.layout_no_wrap("Polychord, such as F/C and more".into(), narrow(17.0), t.text).size().x);
+        let w = (words + 40.0).max(hint).min(most);
+        pos.x = pos.x.clamp(self.rect.left() + 4.0, (self.rect.right() - (w + 20.0).max(230.0)).max(self.rect.left() + 4.0));
         pos.y = pos.y.clamp(self.rect.top() + 4.0, (self.rect.bottom() - 64.0).max(self.rect.top() + 4.0));
         let (title, hints): (&str, &[&str]) = match ty.what {
             Words::Lyric(v) => (["Verse 1", "Verse 2", "Verse 3", "Verse 4"][v.min(3) as usize], &[]),
@@ -929,7 +938,10 @@ impl Canvas {
         Area::new(id.with("area")).order(Order::Foreground).fixed_pos(pos).show(ui.ctx(), |ui| {
             Frame::new().fill(t.pane).stroke(Stroke::new(2.0_f32, t.red)).inner_margin(4).show(ui, |ui| {
                 ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
-                let w = ui.fonts(|f| f.layout_no_wrap(ty.text.clone(), narrow(17.0), t.text).size().x).max(120.0) + 30.0;
+                // Backspace in an empty box goes back a beat.
+                let back = matches!(ty.what, Words::Chord | Words::Figures) && !ty.fresh && ty.text.is_empty() && ui.input(|i| i.key_pressed(Key::Backspace));
+                // Otherwise the box would stay as narrow as it was when it opened.
+                ui.set_max_width(most.max(430.0));
                 let r = ui.add(TextEdit::singleline(&mut ty.text).id(id).font(narrow(17.0)).desired_width(w).hint_text(title));
                 r.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, title));
                 if ty.fresh {
@@ -940,6 +952,9 @@ impl Canvas {
                     ty.fresh = false;
                 }
                 let moves_on = matches!(ty.what, Words::Lyric(_) | Words::Chord | Words::Figures);
+                if back {
+                    done = Some(Some(crate::act::BACK));
+                }
                 if moves_on && r.changed() {
                     if let Some(c) = ty.text.chars().last().filter(|c| *c == ' ' || (*c == '-' && matches!(ty.what, Words::Lyric(_)))) {
                         ty.text.pop();
@@ -956,7 +971,7 @@ impl Canvas {
                         }
                     });
                 } else if moves_on {
-                    ui.label(RichText::new(if ty.what == Words::Figures { "Space: next note or beat   Enter: done" } else if ty.what == Words::Chord { "Space: next beat   Enter: done" } else { "Space: next note   -: next syllable   Enter: done" }).font(narrow(12.5)).color(t.dim));
+                    ui.label(RichText::new(if ty.what == Words::Figures { "Space: next note or beat   Backspace: the one before   Enter: done" } else if ty.what == Words::Chord { "Space: next beat   Backspace: beat before   Enter: done" } else { "Space: next note   -: next syllable   Enter: done" }).font(narrow(12.5)).color(t.dim));
                 }
                 let (enter, esc) = ui.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
                 if esc {

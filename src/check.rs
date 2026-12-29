@@ -87,7 +87,7 @@ pub fn check(s: &Score) -> Vec<(String, Elem, bool)> {
     let mut open = false;
     for (bar, b) in s.bars.iter().enumerate() {
         if b.repeat_start && open {
-            out.push((format!("Bar {}: a repeat starts before the one before it has ended.", start(bar)), Elem::Barline { bar: bar.max(1) - 1 }, true));
+            out.push((format!("Bar {}: a repeat starts before the one before it has ended.", start(bar)), Elem::Repeat { bar }, true));
         }
         open |= b.repeat_start;
         if b.repeat_end > 0 {
@@ -106,7 +106,7 @@ pub fn check(s: &Score) -> Vec<(String, Elem, bool)> {
     }
     if open {
         let bar = s.bars.iter().rposition(|b| b.repeat_start).unwrap();
-        out.push((format!("Bar {}: this repeat is never closed.", start(bar)), Elem::Barline { bar: bar.max(1) - 1 }, true));
+        out.push((format!("Bar {}: this repeat is never closed.", start(bar)), Elem::Repeat { bar }, true));
     }
     out.sort_by_key(|o| !o.2);
     out

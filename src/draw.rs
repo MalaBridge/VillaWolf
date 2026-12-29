@@ -182,6 +182,8 @@ pub enum Elem {
     Rehearsal { bar: usize },
     Jump { bar: usize, ix: usize },
     Barline { bar: usize },
+    /// The sign that opens a repeat, before a bar.
+    Repeat { bar: usize },
     Clef { staff: usize, bar: usize, tick: Tick },
     Key { bar: usize },
     Time { bar: usize },

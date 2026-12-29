@@ -190,6 +190,8 @@ const LINE: &[(&str, &str)] = &[
     ("line", include_str!("../assets/icons/lucide/slash.svg")),
     ("align-column", include_str!("../assets/icons/villawolf/align-column.svg")),
     ("align-row", include_str!("../assets/icons/villawolf/align-row.svg")),
+    ("link", include_str!("../assets/icons/villawolf/link.svg")),
+    ("unlink", include_str!("../assets/icons/villawolf/unlink.svg")),
     ("lock", include_str!("../assets/icons/lucide/lock.svg")),
     ("loop", include_str!("../assets/icons/lucide/repeat.svg")),
     ("lyric", include_str!("../assets/icons/lucide/mic-vocal.svg")),

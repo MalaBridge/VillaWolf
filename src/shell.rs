@@ -73,7 +73,6 @@ const ON_GUITAR: Groups = &[
 const ON_BARS: Groups = &[
     ("Passage", &["edit.copy", "edit.paste", "edit.repeat", "edit.delete", "pitch.transpose", "play.loop"]),
     ("Bars", &["bars.insert", "bars.delete", "bar.time", "bar.key"]),
-    ("Barlines", &["line.0", "line.1", "line.2", "rep.start", "rep.end", "rep.simile", "volta.1", "volta.2"]),
     ("Layout", &["page.makesystem", "page.makepage", "page.four", "page.system", "page.page", "page.wider", "page.narrower", "page.reset", "align.row", "align.column"]),
     ("Arrange", &["arr.explode", "arr.reduce", "arr.double", "arr.halve", "arr.retro", "arr.invert"]),
     ("More staves", &["players.ossia", "players.change"]),
@@ -516,6 +515,19 @@ impl Shell {
                 }
                 ui.add_space(8.0);
             }
+            // Whether a change in a part is for everyone.
+            if let Showing::Part(_) = self.app.showing {
+                let (only, n) = (self.app.part_only, self.app.own_count());
+                let mut tip = if only { "What you change now stays in this part. Click to change the score too." } else { "What you change now changes the score too. Click to change only this part." }.to_string();
+                if n > 0 {
+                    tip += &format!(" {n} bars or lines of this part differ from the score. PLAYERS > Follow the score makes them the same again.");
+                }
+                let label = if only { "Changes: this part only" } else { "Changes: score and part" };
+                if chip(ui, t, Chip { icon: Icon::Line(if only { "unlink" } else { "link" }), label, name: "Changes go to the score", tip, on: only, enabled: true, size: vec2(30.0, 20.0) }).clicked() {
+                    self.app.run("parts.own");
+                }
+                ui.add_space(8.0);
+            }
             let mut to = None;
             ScrollArea::horizontal().id_salt("parts").scroll_bar_visibility(scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
                 for (s, n) in &list {
@@ -603,12 +615,14 @@ impl Shell {
         }
     }
     fn toasts(&mut self, ctx: &Context, t: &Theme) {
-        self.app.toasts.retain(|x| x.at.elapsed().as_secs_f32() < if x.bad { 6.0 } else { 2.6 });
+        self.app.toasts.retain(|x| x.at.elapsed().as_secs_f32() < (if x.bad { 6.0_f32 } else { 2.6 }).max(x.text.len() as f32 / 16.0));
         if self.app.toasts.is_empty() {
             return;
         }
         ctx.request_repaint_after(std::time::Duration::from_millis(200));
         Area::new(Id::new("toasts")).order(Order::Tooltip).interactable(false).anchor(Align2::CENTER_BOTTOM, vec2(0.0, -44.0)).show(ctx, |ui| {
+            // Otherwise the room would stay as narrow as the first message needed.
+            ui.set_max_width((ctx.screen_rect().width() - 60.0).clamp(200.0, 760.0));
             for x in self.app.toasts.iter().rev().take(3).rev() {
                 Frame::new().fill(if x.bad { t.red } else { t.text }).inner_margin(Margin::symmetric(14, 7)).show(ui, |ui| {
                     let r = ui.label(RichText::new(&x.text).font(bold(15.0)).color(if x.bad { t.on_red } else { t.ground }));
@@ -623,7 +637,7 @@ impl Shell {
         }
         let (h, b) = TOUR[self.tour.min(TOUR.len() - 1)];
         let mut end = false;
-        let w = if self.app.prefs.right.is_empty() { 260.0 } else { 196.0 };
+        let w = if self.app.prefs.right.is_empty() { 330.0 } else { 260.0 };
         Area::new(Id::new("tour")).order(Order::Middle).anchor(Align2::RIGHT_BOTTOM, vec2(-7.0, -34.0)).show(ctx, |ui| {
             Frame::new().fill(t.pane).stroke(Stroke::new(1.0_f32, t.edge)).inner_margin(12).show(ui, |ui| {
                 ui.set_width(w);

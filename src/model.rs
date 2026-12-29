@@ -23,7 +23,7 @@ pub fn reserve_ids(max: Id) {
     NEXT_ID.fetch_max(max + 1, Ordering::Relaxed);
 }
 
-fn is_def<T: Default + PartialEq>(t: &T) -> bool {
+pub fn is_def<T: Default + PartialEq>(t: &T) -> bool {
     *t == T::default()
 }
 fn one() -> f32 {
@@ -1055,6 +1055,8 @@ pub struct Part {
     pub name: String,
     pub players: Vec<Id>,
     pub setup: PageSetup,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub own: crate::own::Own,
 }
 
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
@@ -1093,6 +1095,9 @@ pub struct Score {
     /// Show sounding pitch instead of what transposing players read.
     #[serde(default)]
     pub concert: bool,
+    /// The part whose own bars and lines stand in the staves at the moment. Never in a file.
+    #[serde(skip)]
+    pub placed: Option<Id>,
 }
 
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]

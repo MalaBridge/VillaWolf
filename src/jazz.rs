@@ -21,6 +21,11 @@ pub fn swings(t: &str) -> Option<bool> {
         None
     }
 }
+/// Words for one player, as opposed to the name of a style.
+pub fn cue(t: &str) -> bool {
+    let cues = ["time", "fill", "solo", "soli", "break", "kick", "hit", "stop", "play", "comp", "cue", "tacet", "tutti", "walk", "pizz", "arco", "brush", "stick", "enter", "out", "in", "lay", "open", "mute", "with", "follow", "ad"];
+    t.to_lowercase().split(|c: char| !c.is_alphabetic()).any(|w| cues.iter().any(|c| w == *c || c.len() > 3 && w.strip_prefix(c).is_some_and(|r| matches!(r, "s" | "es" | "ing"))))
+}
 /// "F/C" typed as a polychord becomes "F|C"; a bass note after that stays a bass note.
 pub fn stack(t: &str) -> String {
     let t: String = t.chars().filter(|c| !c.is_whitespace()).collect();
@@ -307,6 +312,9 @@ impl App {
     /// A style over the score and every part. Pressing the same one again takes it away.
     pub fn style_mark(&mut self, text: &str) {
         let Some((_, bar, tick)) = self.need_anchor() else { return };
+        self.put_style(bar, tick, text);
+    }
+    pub fn put_style(&mut self, bar: usize, tick: Tick, text: &str) {
         let now = self.s().bars[..=bar].iter().flat_map(|b| b.tempos.iter()).last().map_or(120.0, |x| x.quarter_bpm() as f32);
         self.edit("Style", |s| {
             let v = &mut s.bar_mut(bar).tempos;

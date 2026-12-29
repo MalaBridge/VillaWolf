@@ -37,7 +37,7 @@ pub fn contents(s: &Score, r: &Range, all: bool) -> Vec<Elem> {
         return vec![];
     }
     let system = |e: &Elem| match e {
-        Elem::Tempo { .. } | Elem::Rehearsal { .. } | Elem::Jump { .. } | Elem::Barline { .. } => true,
+        Elem::Tempo { .. } | Elem::Rehearsal { .. } | Elem::Jump { .. } | Elem::Barline { .. } | Elem::Repeat { .. } => true,
         Elem::Span { id } => s.spans.iter().any(|x| x.id == *id && x.kind.system()),
         _ => false,
     };
@@ -113,7 +113,7 @@ pub fn free(e: Elem) -> (bool, bool) {
     match e {
         Elem::Extra { what: What::Stem, .. } => (false, true),
         Elem::Extra { what: What::Acc(_), .. } | Elem::Note { .. } | Elem::Rest { .. } | Elem::Grace { .. } | Elem::Clef { .. } | Elem::Key { .. } | Elem::Time { .. } => (true, false),
-        Elem::Barline { .. } => (false, false),
+        Elem::Barline { .. } | Elem::Repeat { .. } => (false, false),
         _ => (true, true),
     }
 }
@@ -190,7 +190,7 @@ impl Score {
             Elem::Meta(_) => small(&self.meta.moved),
             Elem::Name { staff } => Some(moved(&self.meta.moved, &format!("name{}", self.staves[staff].id))),
             Elem::Tuning { staff } => Some(moved(&self.meta.moved, &format!("tuning{}", self.staves[staff].id))),
-            Elem::Barline { .. } => None,
+            Elem::Barline { .. } | Elem::Repeat { .. } => None,
         }
     }
     /// Put things back where VillaWolf would place them.

@@ -423,6 +423,8 @@ pub static LIST: &[Command] = &[
     k("players.ossia", "Add an ossia above", "Players", "", Line("ossia"), "Ossia", "alternative staff"),
     k("parts.make", "Make a part for every player", "Players", "", Line("part"), "Make parts", "linked"),
     k("parts.extract", "Save this part as its own score", "Players", "", Line("extract"), "Extract", ""),
+    k("parts.own", "Changes in a part: for the score too, or for this part only", "Players", "", Line("unlink"), "This part only", "independent override link unlink"),
+    k("parts.follow", "Let the part follow the score again", "Players", "", Line("link"), "Follow the score", "reset relink part"),
     k("parts.next", "Next part", "Players", "Ctrl+Alt+Period Ctrl+' Alt+W", Line("next-part"), "", "switch"),
     k("arr.explode", "Spread chords over the staves below", "Arrange", "", Line("explode"), "Spread", "explode"),
     k("arr.reduce", "Gather staves into chords", "Arrange", "", Line("reduce"), "Gather", "reduce"),
@@ -568,7 +570,6 @@ pub const TABS: &[(&str, &[(&str, &[&str])])] = &[
             ("Dynamics", &["dyn.pp", "dyn.p", "dyn.mp", "dyn.mf", "dyn.f", "dyn.ff", "dyn.sfz", "dyn.fp", "span.1", "span.2"]),
             ("Lines", &["span.0", "span.7", "span.3", "span.4", "span.8", "span.9", "span.11", "span.12"]),
             ("Articulation", &["art.0", "art.1", "art.2", "art.3", "art.4", "art.5", "art.6", "art.7", "art.8", "art.9", "art.17", "art.15", "art.16"]),
-            ("Jazz", &["art.18", "art.19", "art.20", "art.21"]),
             ("Ornaments", &["art.10", "art.11", "art.12", "art.13", "art.14", "mark.arpeggio", "mark.arpup", "mark.arpdown", "trem.1", "trem.2", "trem.3", "trem.6"]),
             ("Clefs", &["clef.0", "clef.1", "clef.2", "clef.3", "clef.4", "clef.8"]),
             ("Barlines", &["line.0", "line.1", "line.2", "line.3", "rep.start", "rep.end", "rep.simile", "volta.1", "volta.2"]),
@@ -625,7 +626,7 @@ pub const TABS: &[(&str, &[(&str, &[&str])])] = &[
             ("Players", &["players.open", "players.change", "players.ossia", "players.concert"]),
             ("Guitar shows", &["gtr.view.both", "gtr.view.tab", "gtr.view.notation", "gtr.tuning", "gtr.ring"]),
             ("Teach", &["gtr.lesson", "gtr.finger.left", "gtr.finger.right", "gtr.finger.strings", "gtr.finger.clear"]),
-            ("Linked parts", &["pane.parts", "parts.make", "parts.next", "parts.extract"]),
+            ("Linked parts", &["pane.parts", "parts.make", "parts.next", "parts.own", "parts.follow", "parts.extract"]),
             ("Arrange", &["arr.explode", "arr.reduce", "arr.double", "arr.halve", "arr.retro", "arr.invert"]),
         ],
     ),
@@ -773,7 +774,8 @@ impl App {
             "edit.redo" => !self.redo.is_empty(),
             "filter.off" => self.filter_active(),
             "edit.paste" | "edit.cue" => self.clip.is_some(),
-            "parts.extract" => matches!(self.showing, Showing::Part(_)),
+            "parts.extract" | "parts.own" => matches!(self.showing, Showing::Part(_)),
+            "parts.follow" => self.own_count() > 0,
             "parts.next" | "parts.prev" | "parts.switch" => !self.s().parts.is_empty(),
             _ => true,
         }
@@ -783,6 +785,7 @@ impl App {
         match id {
             "app.paper" => return self.prefs.dark_paper,
             "play.hear" => return self.prefs.hear_notes,
+            "parts.own" => return self.part_only && matches!(self.showing, Showing::Part(_)),
             "play.midi" => return self.midi_in.open.is_some(),
             _ => {}
         }
@@ -1309,7 +1312,7 @@ impl App {
                         let same = s.players.iter().filter(|x| x.instr.name == p.instr.name).count();
                         let name = if same > 1 { format!("{} {}", p.instr.name, c) } else { p.instr.name.clone() };
                         let setup = part_setup(&s.setup);
-                        s.parts.push(Part { id: new_id(), name, players: vec![p.id], setup });
+                        s.parts.push(Part { id: new_id(), name, players: vec![p.id], setup, own: Default::default() });
                     }
                 });
                 if self.s().parts.len() == n {
@@ -1322,6 +1325,11 @@ impl App {
                     }
                 }
             }
+            "parts.own" => {
+                self.part_only = !self.part_only;
+                self.say(if self.part_only { "Changes you make in a part now stay in that part." } else { "Changes you make in a part now go to the score too." });
+            }
+            "parts.follow" => self.follow_score(),
             "parts.next" | "parts.prev" => {
                 // The full score is number 0, the parts follow.
                 let p = &self.s().parts;
@@ -1350,7 +1358,7 @@ impl App {
             "parts.extract" => {
                 if let Showing::Part(pid) = self.showing {
                     let part = self.s().parts.iter().find(|x| x.id == pid).cloned().unwrap();
-                    let sc = self.s().extract(&part);
+                    let sc = self.s().placed_for(Some(pid)).extract(&part);
                     let name = format!("{} - {}", self.title(), part.name);
                     if let Some(p) = pick_save(&name, files::EXT, "VillaWolf score") {
                         match files::write_safely(&p, files::to_text(&sc).as_bytes()) {
@@ -1404,6 +1412,7 @@ impl App {
     }
     pub fn show(&mut self, to: Showing) {
         self.showing = to;
+        self.place_own();
         self.caret = Option::None;
         self.typing = Option::None;
         // Keep the selection only where it can be seen.

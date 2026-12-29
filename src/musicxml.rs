@@ -1643,7 +1643,7 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
     }
     let name = s.player(pid).unwrap().instr.name.clone();
     let setup = part_setup(&s.setup);
-    s.parts.push(Part { id: new_id(), name, players: vec![pid], setup });
+    s.parts.push(Part { id: new_id(), name, players: vec![pid], setup, own: Default::default() });
     Ok(())
 }
 
