@@ -52,7 +52,7 @@ pub const PRESETS: [(&str, &str); 6] = [
     ("Straight rock", "Even sixteenths, a little loose, the backbeat a touch late."),
     ("Shuffle", "The half-time rock shuffle: eighths at 1.79 : 1, just short of a triplet."),
     ("Blues", "Eighths at 1.7 : 1, relaxed."),
-    ("Gnawa", "Two layers: the krakebs, on a percussion staff, play even; the guembri and everyone else slide between even and 2 : 1."),
+    ("Gnawa", "Two layers: the krakebs, on a percussion staff, play even; the guembri and everyone else slide between even and 2\u{a0}:\u{a0}1."),
 ];
 pub fn preset(name: &str) -> Micro {
     let swung = |ratio, loose, back| Micro { split: 4, style: SWUNG.into(), ratio, loose, back, ..Default::default() };
