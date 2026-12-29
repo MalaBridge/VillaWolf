@@ -173,7 +173,8 @@ impl Shell {
         let a = &self.app;
         let s = a.score.as_ref()?;
         if a.caret.is_some() {
-            return Some(("WRITING", ON_CARET));
+            let c = self.app.caret.filter(|c| self.app.score.as_ref().is_some_and(|s| s.staves[c.staff].kind == StaffKind::Percussion));
+            return Some(("WRITING", if c.is_some() { ON_DRUM_CARET } else { ON_CARET }));
         }
         match &a.sel {
             Sel::None => None,

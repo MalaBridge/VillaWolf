@@ -43,6 +43,8 @@ pub struct Pass {
     pub end: f64,
     /// Micro-rhythm: how the notes inside its beats are moved.
     pub feel: Option<Feel>,
+    /// Seconds a stroke can come early.
+    pub early: f64,
 }
 #[derive(Clone, Default, Debug)]
 pub struct Performance {
@@ -297,6 +299,8 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
             }
             let abs = starts[b] + w[0];
             let mut now = bpm;
+            // Wandering is for the ear only; tempo marks and MIDI files stay steady.
+            let wander = if micros[b].split != 0 && micros[b].drift > 0.0 { micros[b].wander(grids.len() as f64 + w[0] as f64 / len.max(1) as f64) } else { 0.0 };
             if let Some(g) = grad.iter().find(|g| g.0 <= abs && abs < g.1) {
                 now *= 1.0 + (g.2 - 1.0) * (abs - g.0) as f64 / (g.1 - g.0) as f64;
             }
@@ -307,7 +311,7 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
                 p.tempo.push((tick + w[0], now));
             }
             grid.push((w[0], at));
-            at += (w[1] - w[0]) as f64 / Q as f64 * 60.0 / now;
+            at += (w[1] - w[0]) as f64 / Q as f64 * 60.0 / (now + wander).max(5.0);
         }
         grid.push((len, at));
         // Clicks on the beat.
@@ -318,7 +322,7 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
             c += ts.beat();
         }
         let feel = Feel::new(&micros[b], ts, len, b == 0 && bar.len.is_some());
-        p.passes.push(Pass { bar: b, tick, len, at: at0, end: at, feel });
+        p.passes.push(Pass { bar: b, tick, len, at: at0, end: at, feel, early: if micros[b].split != 0 { micros[b].loose.clamp(0.0, 40.0) as f64 / 1000.0 } else { 0.0 } });
         // A micro-rhythm takes the place of the style's swing, also where it leaves the beats even.
         let swing = swing && micros[b].split == 0;
         swung.push(swing);
@@ -370,15 +374,32 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
                 let inst = Inst::of(s.instr_at(si, b));
                 let glides = full && (matches!(inst.family(), Family::Bowed | Family::Voice | Family::Fretted) || matches!(inst, Inst::Trombone | Inst::Timpani | Inst::Synth));
                 let grid = &grids[k];
-                let grids = pass.feel.as_ref().map(|f| (f, f.grids(st.cells[b_src].voices[v].iter().scan(0, |t, e| {
+                let drums = st.kind == StaffKind::Percussion;
+                let micro = micros[b].layer(drums, k);
+                let own = if micros[b].layers { Feel::new(&micro, s.time_at(b), pass.len, b == 0 && s.bars[b].len.is_some()) } else { None };
+                let begins: Vec<Tick> = st.cells[b_src].voices[v].iter().scan(0, |t, e| {
                     *t += e.ticks();
                     Some(*t - e.ticks())
-                }))));
-                let sec = |t: Tick| {
+                }).chain([pass.len]).collect();
+                let feel = if own.is_some() { &own } else { &pass.feel };
+                let grids = feel.as_ref().map(|f| (f, f.grids(begins[..begins.len() - 1].iter().copied())));
+                let even = |t: Tick| {
                     let t = grids.as_ref().map_or(t, |(f, g)| f.at(t, g));
                     let t = if swung[k] && t % Q == Q / 2 { t + Q / 6 } else { t };
                     if t <= pass.len { lookup(grid, t) } else { pass.end + (t - pass.len) as f64 / Q as f64 * 0.5 }
                 };
+                // Loose playing: every stroke strays a little, and the note before ends with it.
+                let stray: HashMap<Tick, f64> = if micro.split != 0 && micro.loose > 0.0 {
+                    begins.iter().enumerate().map(|(i, &t)| {
+                        let near = |j: Option<&Tick>| j.map_or(f64::MAX, |j| (even(*j) - even(t)).abs());
+                        let room = near(i.checked_sub(1).and_then(|i| begins.get(i))).min(near(begins.get(i + 1)));
+                        // The end of this bar is the first stroke of the next one.
+                        (t, if t == pass.len { micro.stray(pi, k + 1, 0, room) } else { micro.stray(pi, k, t, room) })
+                    }).collect()
+                } else {
+                    HashMap::new()
+                };
+                let sec = |t: Tick| even(t) + stray.get(&t).copied().unwrap_or(0.0);
                 let mut t = 0;
                 if st.cells[b_src].voices[v].is_empty() {
                     open.clear();
@@ -526,8 +547,12 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
                         let ring = ring.map(|x| within(&rings).filter(|r| r.1 > starts[b] + pass.len).map_or(x, |r| pass.end + (r.1 - starts[b] - pass.len) as f64 * (pass.end - pass.at) / pass.len.max(1) as f64));
                         Some(Touch { hit, string, a, z, note: e.notes[i].clone(), whammy: e.play.whammy.clone(), damp: e.art & art::DAMP != 0, ring, cents: cents.get(string as usize).copied().unwrap_or(0) })
                     };
+                    let beat = s.time_at(b).beat();
+                    let back = if drums && micro.split != 0 && s.bars[b].len.is_none() && t % beat == 0 && t / beat % 2 == 1 { micro.back.clamp(0.0, 40.0) as f64 / 1000.0 } else { 0.0 };
                     for (ord, &i) in order.iter().enumerate() {
                         let (key, tied, note) = keys[i];
+                        // The snare leans back on 2 and 4.
+                        let a = if matches!(key, 37 | 38 | 40) { a + back } else { a };
                         let ghost = note.paren && (st.kind == StaffKind::Percussion || tab.is_some());
                         let vel = if ghost { vel * GHOST } else { vel };
                         let stop = if tied { z } else { (a + (z - a) * gate).max(ring.unwrap_or(0.0)) };
@@ -851,7 +876,7 @@ impl Performance {
     pub fn time_of(&self, bar: usize, tick: Tick) -> f64 {
         self.passes.iter().find(|p| p.bar == bar).map_or(0.0, |p| {
             let tick = p.feel.as_ref().map_or(tick, |f| f.early(tick));
-            p.at + (p.end - p.at) * tick as f64 / p.len.max(1) as f64
+            (p.at + (p.end - p.at) * tick as f64 / p.len.max(1) as f64 - p.early).max(0.0)
         })
     }
     /// Written position at a time.

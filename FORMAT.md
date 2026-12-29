@@ -61,17 +61,20 @@ plop, fall, doit, golpe, damp all strings, let vibrate.
 
 | In | Names |
 | --- | --- |
-| an event | `art0` (by bit number) and on, `acc0`, `tie0` (by note, low to high), `tup`, `finger`, `lh0`, `rh0`, `str0` (by note), `stem`, `arp`, `grace`, `lyric0` (by verse), `slide00a` (kind, note, end: kind 0 to the next note, 1 in, 2 out; `t` after the kind on tablature; end `a` or `b`) |
+| an event | `art0` (by bit number) and on, `acc0`, `tie0` (by note, low to high), `tup`, `finger`, `lh0`, `rh0`, `str0` (by note), `stem`, `arp`, `grace`, `lyric0` (by verse), `bend0` and `hopo0` (by note; `t` before the number on tablature), `slide00a` (kind, note, end: kind 0 to the next note, 1 in, 2 out; `t` after the kind on tablature; end `a` or `b`) |
 | a cell | `rest`, `clef0` (by tick), `change` |
 | a bar | `key`, `time`, `number`, `jump0` (by place in `jumps`) |
 | `meta` | `0` title to `4` copyright, `name` and a staff's id |
 
 A `Words` **span** holds its words in `text`; a `Barre` span its roman number, with `C` or `½C` for a barré. A hairpin with the text `o` comes from nothing or goes there. A glissando's `text` is written over its line.
 
-**Span** ends that were dragged: `bend` has `a` and `b`, each `[right, down]`, and `arc`, how much further a slur bulges.
+**Span** ends that were dragged: `bend` has `a` and `b`, each `[right, down]`, and `arc`, how much further a slur bulges. `tab` holds the two ends of a glissando where it stands on tablature.
 
 **Micro-rhythm** (`micro` of a bar) changes playback only, from that bar until the next one that has it. `split` is 3, 4 or 0 (off);
-`ratio` (2 to 3) is long to short for 3; `amount` (0 to 1) and `style` (`Samba`, `Straight`) are for 4.
+`ratio` (1 to 3) is long to short for 3; `amount` (0 to 1) and `style` (`Samba`, `Straight`) are for 4. The style `Swung` takes
+`ratio` instead of `amount`, for pairs of sixteenths. `loose` is how many milliseconds a stroke may come early or late, `back` how
+many the snare is late on 2 and 4, `drift` how many beats a minute the tempo wanders, and `layers` keeps percussion even while
+everyone else slides between even and `ratio`.
 
 **Page set-up**, moved by hand: `gaps` maps a bar to staff ids and the room added above them in the system holding that
 bar; `gaps_strip` does the same for the continuous view; `edges` maps the first bar of a system to how far its `left`

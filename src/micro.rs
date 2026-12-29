@@ -14,16 +14,57 @@ use serde::{Deserialize, Serialize};
 pub struct Micro {
     /// 3 (triplets), 4 (sixteenths), or 0: play as written, with the swing of the score's style.
     pub split: u8,
-    /// Long to short, for 3. Between 2 and 3.
+    /// Long to short, for 3 and for the style "Swung". 1 is even, 3 the most.
     pub ratio: f32,
     /// How much of the style, for 4. 0 is even, 1 is all of it.
     pub amount: f32,
-    /// A name from [`STYLES`], for 4.
+    /// A name from [`STYLES`], for 4, or [`SWUNG`].
     pub style: String,
+    /// Each stroke comes up to this many milliseconds early or late.
+    #[serde(skip_serializing_if = "is_def")]
+    pub loose: f32,
+    /// The snare on 2 and 4 comes this many milliseconds late.
+    #[serde(skip_serializing_if = "is_def")]
+    pub back: f32,
+    /// The tempo wanders slowly by up to this many beats a minute.
+    #[serde(skip_serializing_if = "is_def")]
+    pub drift: f32,
+    /// Two layers: percussion plays even sixteenths, everyone else slides slowly between even
+    /// and `ratio`.
+    #[serde(skip_serializing_if = "is_def")]
+    pub layers: bool,
 }
 impl Default for Micro {
     fn default() -> Self {
-        Micro { split: 0, ratio: 2.0, amount: 1.0, style: "Samba".into() }
+        Micro { split: 0, ratio: 2.0, amount: 1.0, style: "Samba".into(), loose: 0.0, back: 0.0, drift: 0.0, layers: false }
+    }
+}
+/// Sixteenths in pairs, long and short by the ratio.
+pub const SWUNG: &str = "Swung";
+/// Bars until the sliding layer is back where it began.
+const SLIDE: f64 = 8.0;
+
+/// Ready-made settings: a name and a word about it. The numbers are plausible middles of what
+/// studies of recordings and descriptions give, not transcriptions of anyone's playing.
+pub const PRESETS: [(&str, &str); 6] = [
+    ("Early funk", "Sixteenths swung a little, 1.2 : 1. Loose, the backbeat a touch late."),
+    ("Modern funk", "Nearly even sixteenths, tight and on the beat."),
+    ("Straight rock", "Even sixteenths, a little loose, the backbeat a touch late."),
+    ("Shuffle", "The half-time rock shuffle: eighths at 1.79 : 1, just short of a triplet."),
+    ("Blues", "Eighths at 1.7 : 1, relaxed."),
+    ("Gnawa", "Two layers: the krakebs, on a percussion staff, play even; the guembri and everyone else slide between even and 2 : 1."),
+];
+pub fn preset(name: &str) -> Micro {
+    let swung = |ratio, loose, back| Micro { split: 4, style: SWUNG.into(), ratio, loose, back, ..Default::default() };
+    let pairs = |ratio, loose| Micro { split: 3, ratio, loose, ..Default::default() };
+    match name {
+        "Early funk" => swung(1.2, 15.0, 5.0),
+        "Modern funk" => swung(1.05, 8.0, 0.0),
+        "Straight rock" => swung(1.0, 10.0, 5.0),
+        "Shuffle" => pairs(1.79, 20.0),
+        "Blues" => pairs(1.7, 20.0),
+        "Gnawa" => Micro { layers: true, ..pairs(2.0, 15.0) },
+        _ => Micro::default(),
     }
 }
 
@@ -36,7 +77,7 @@ pub const STYLES: [(&str, [f64; 4]); 2] = [
 impl Micro {
     /// The two notes of a long–short pair, as shares of the beat.
     pub fn pair(&self) -> [f64; 2] {
-        let r = (self.ratio as f64).clamp(2.0, 3.0);
+        let r = (self.ratio as f64).clamp(1.0, 3.0);
         [r / (r + 1.0), 1.0 / (r + 1.0)]
     }
     /// Three triplet notes: the first two share the long part, the third is the short one.
@@ -45,6 +86,10 @@ impl Micro {
         [long / 2.0, long / 2.0, short]
     }
     pub fn sixteenths(&self) -> [f64; 4] {
+        if self.style == SWUNG {
+            let [l, s] = self.pair();
+            return [l / 2.0, s / 2.0, l / 2.0, s / 2.0];
+        }
         // A style this version doesn't know plays evenly.
         let full = STYLES.iter().find(|s| s.0 == self.style).map_or([0.25; 4], |s| s.1);
         let k = (self.amount as f64).clamp(0.0, 1.0);
@@ -53,9 +98,43 @@ impl Micro {
     fn same(&self, o: &Micro) -> bool {
         self == o || self.split == 0 && o.split == 0
     }
+    /// The setting one layer plays in the bar that comes `k`th.
+    pub fn layer(&self, drums: bool, k: usize) -> Micro {
+        match (self.layers, drums) {
+            (false, _) => self.clone(),
+            (_, true) => Micro { split: 4, style: SWUNG.into(), ratio: 1.0, loose: self.loose * 2.0 / 3.0, ..self.clone() },
+            _ => {
+                let far = 0.5 - 0.5 * (k as f64 / SLIDE * std::f64::consts::TAU).cos();
+                Micro { ratio: 1.0 + (self.ratio - 1.0) * far as f32, ..self.clone() }
+            }
+        }
+    }
+    /// Beats a minute more or less at a place counted in bars. Never the same twice in a row.
+    pub fn wander(&self, bars: f64) -> f64 {
+        let w = |len: f64, at: f64| ((bars / len + at) * std::f64::consts::TAU).sin();
+        self.drift.clamp(0.0, 5.0) as f64 * (0.6 * w(9.3, 0.0) + 0.4 * w(5.7, 0.3))
+    }
+    /// Seconds a stroke comes late (or early), between -`loose` and `loose` milliseconds, mostly
+    /// near the middle. The same place always gives the same, so a score plays the same each time.
+    /// `room`: seconds to the nearest other stroke; strokes never change places.
+    pub fn stray(&self, player: usize, k: usize, t: Tick, room: f64) -> f64 {
+        let mut h = (player as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (k as u64 + 1).wrapping_mul(0xC2B2_AE3D_27D4_EB4F) ^ (t as u64 + 1).wrapping_mul(0x1656_67B1_9E37_79F9);
+        let mut roll = || {
+            h = (h ^ (h >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            h = (h ^ (h >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            h ^= h >> 31;
+            (h >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let most = (self.loose.clamp(0.0, 40.0) as f64 / 1000.0).min(room * 0.3);
+        (roll() + roll() - 1.0) * most
+    }
     pub fn words(&self) -> String {
+        if let Some(p) = PRESETS.iter().find(|p| preset(p.0) == *self) {
+            return p.0.to_lowercase();
+        }
         match self.split {
             3 => format!("triplets, {:.2} : 1", self.ratio),
+            4 if self.style == SWUNG => format!("sixteenths, {:.2} : 1", self.ratio),
             4 => format!("sixteenths, {} {:.0} %", self.style, self.amount * 100.0),
             _ => "as written".into(),
         }
@@ -134,7 +213,8 @@ impl Feel {
     }
     /// A time that is never after a note written at `t`, so playing from there includes it.
     pub fn early(&self, t: Tick) -> Tick {
-        t.min(self.at(t, &vec![Grid::Even; (self.end / self.beat + 1) as usize]))
+        let evens = vec![Grid::Even; (self.end / self.beat + 1) as usize];
+        t.min(self.at(t, &evens))
     }
 }
 /// Position in a beat whose equal parts were given the lengths `d`.
@@ -240,16 +320,28 @@ pub fn window(ui: &mut Ui, app: &mut App, t: &Theme, whole: &mut bool) {
     if passage.is_none() {
         words(ui, t, "To set only some bars, close this window, select them and open it again.");
     }
+    ui.add_space(4.0);
+    look::caption(ui, t, "Ready-made feels");
     let old = app.s().micro_at(a);
     let mut m = old.clone();
+    ui.horizontal_wrapped(|ui| {
+        for (name, _) in PRESETS {
+            if pick(ui, t, name, old == preset(name)) {
+                m = preset(name);
+            }
+        }
+    });
+    if let Some(p) = PRESETS.iter().find(|p| preset(p.0) == m) {
+        words(ui, t, p.1);
+    }
     // Several settings inside the chosen bars: choosing one replaces them all.
     let mixed = (a + 1..b).any(|i| app.s().bars[i].micro.is_some());
     ui.add_space(4.0);
     look::caption(ui, t, "Divide the beat into");
     ui.horizontal(|ui| {
         for (k, s) in [(0, "As written"), (3, "3 (triplets)"), (4, "4 (sixteenths)")] {
-            if pick(ui, t, s, m.split == k) {
-                m.split = k;
+            if pick(ui, t, s, m.split == k) && m.split != k {
+                m = Micro { split: k, ..Default::default() };
             }
         }
     });
@@ -269,31 +361,52 @@ pub fn window(ui: &mut Ui, app: &mut App, t: &Theme, whole: &mut bool) {
     match m.split {
         3 => {
             let s = format!("{:.2} : 1", m.ratio);
-            touched |= slider(ui, "Long : short", &mut m.ratio, 2.0..=3.0, s);
+            touched |= slider(ui, "Long : short", &mut m.ratio, 1.0..=3.0, s);
             ui.add_space(4.0);
             row(ui, t, "Eighths", &m.pair(), true);
             row(ui, t, "Triplet", &m.triplet(), true);
-            words(ui, t, "In a full triplet the first two notes share the long part equally. 2 : 1 is an even triplet.");
+            words(ui, t, "In a full triplet the first two notes share the long part equally. 2 : 1 is an even triplet, 1 : 1 even eighths.");
         }
         4 => {
             ui.horizontal(|ui| {
                 let (q, _) = ui.allocate_exact_size(vec2(92.0, 24.0), Sense::hover());
                 ui.painter().text(q.left_center(), Align2::LEFT_CENTER, "Style", narrow(14.5), t.dim);
                 let r = ComboBox::from_id_salt("micro style").selected_text(&m.style).width(170.0).show_ui(ui, |ui| {
-                    for (n, _) in STYLES {
-                        ui.selectable_value(&mut m.style, n.to_string(), n);
+                    for n in STYLES.iter().map(|s| s.0).chain([SWUNG]) {
+                        if ui.selectable_label(m.style == n, n).clicked() && m.style != n {
+                            m.style = n.to_string();
+                            m.ratio = if n == SWUNG { 1.2 } else { Micro::default().ratio };
+                        }
                     }
                 });
                 r.response.widget_info(|| WidgetInfo::labeled(WidgetType::ComboBox, true, format!("Style: {}", m.style)));
             });
-            let s = format!("{:.2}", m.amount);
-            touched |= slider(ui, "Amount", &mut m.amount, 0.0..=1.0, s);
+            if m.style == SWUNG {
+                let s = format!("{:.2} : 1", m.ratio);
+                touched |= slider(ui, "Long : short", &mut m.ratio, 1.0..=3.0, s);
+            } else {
+                let s = format!("{:.2}", m.amount);
+                touched |= slider(ui, "Amount", &mut m.amount, 0.0..=1.0, s);
+            }
             ui.add_space(4.0);
             row(ui, t, "Written", &[0.25; 4], false);
             row(ui, t, "Played", &m.sixteenths(), true);
-            words(ui, t, "0 is even, 1 is the whole style. Triplets in these bars stay even.");
+            words(ui, t, if m.style == SWUNG { "1 : 1 is even. Each pair of sixteenths is long and short. Triplets in these bars stay even." } else { "0 is even, 1 is the whole style. Triplets in these bars stay even." });
         }
         _ => words(ui, t, "Notes sound where they are written. Swing styles still swing their eighths."),
+    }
+    if m.split != 0 {
+        ui.add_space(4.0);
+        look::caption(ui, t, "Like people");
+        let s = if m.loose < 0.5 { "exact".to_string() } else { format!("± {:.0} ms", m.loose) };
+        touched |= slider(ui, "Loose", &mut m.loose, 0.0..=30.0, s);
+        let s = if m.back < 0.5 { "on the beat".to_string() } else { format!("{:.0} ms late", m.back) };
+        touched |= slider(ui, "Snare on 2, 4", &mut m.back, 0.0..=20.0, s);
+        let s = if m.drift < 0.05 { "steady".to_string() } else { format!("± {:.1} BPM", m.drift) };
+        touched |= slider(ui, "Tempo", &mut m.drift, 0.0..=2.0, s);
+        if m.split == 3 && pick(ui, t, "Two layers: percussion even, the others sliding", m.layers) {
+            m.layers = !m.layers;
+        }
     }
     if m != old || touched {
         app.edit_smooth("Micro-rhythm", |s| s.set_micro(a, b, &m));
@@ -504,9 +617,79 @@ mod tests {
             frame(&mut a, vec![egui::Event::PointerMoved(q)]);
             frame(&mut a, vec![press(q, false)]);
             let m = a.s().micros()[0].2.clone();
-            let x = if split == 4 { m.amount } else { m.ratio - 2.0 };
+            let x = if split == 4 { m.amount } else { (m.ratio - 1.0) / 2.0 };
             assert!(x > 0.15 && x < 0.85, "{slider} is at {x}");
         }
+    }
+    #[test]
+    fn even_and_swung_sixteenths() {
+        near(&swing(1.0).pair(), &[0.5, 0.5]);
+        near(&swing(1.5).pair(), &[0.6, 0.4]);
+        near(&swing(0.2).pair(), &[0.5, 0.5]);
+        near(&preset("Straight rock").sixteenths(), &[0.25; 4]);
+        let m = Micro { loose: 0.0, back: 0.0, ..preset("Early funk") };
+        near(&m.sixteenths(), &[0.6 / 2.2, 0.5 / 2.2, 0.6 / 2.2, 0.5 / 2.2]);
+        let mut s = score(TimeSig::new(1, 4), &[vec![S16; 4]]);
+        s.set_micro(0, 1, &m);
+        near(&at(&s), &[0.0, 0.6 / 2.2, 0.5, 0.5 + 0.6 / 2.2]);
+        let back = crate::files::from_text(&crate::files::to_text(&s)).unwrap();
+        assert_eq!(back.micros(), s.micros());
+        assert!(!crate::files::to_text(&s).contains("loose"), "files stay as they were");
+    }
+    #[test]
+    fn loose_strokes_stay_near_and_in_order_and_come_again() {
+        let mut s = score(TimeSig::new(4, 4), &vec![vec![S16; 16]; 12]);
+        let even = at(&s);
+        let total = perform(&s).len;
+        s.set_micro(0, 12, &Micro { loose: 20.0, ..preset("Straight rock") });
+        let v = at(&s);
+        assert_eq!(v, at(&s), "the same every time");
+        let off: Vec<f64> = v.iter().zip(&even).map(|(a, b)| a - b).collect();
+        assert!(off.iter().all(|d| d.abs() <= 0.0201), "{off:?}");
+        let (mean, wide) = (off.iter().sum::<f64>() / off.len() as f64, off.iter().filter(|d| d.abs() > 0.008).count());
+        assert!(mean.abs() < 0.003 && wide > off.len() / 5, "{mean} {wide}");
+        assert!(v.windows(2).all(|w| w[1] > w[0]));
+        assert!((perform(&s).len - total).abs() < 1e-9, "the beat stays");
+        // Playing from a bar takes its first stroke along even when that one is early.
+        let p = perform(&s);
+        for b in 0..12 {
+            assert!(p.time_of(b, 0) <= p.hits[b * 16].at + 1e-9);
+        }
+        // Very fast notes keep their order as well.
+        let fast = (Dur::new(6, 0), None);
+        let mut s = score(TimeSig::new(1, 4), &vec![vec![fast; 16]; 4]);
+        s.bar_mut(0).tempos[0].bpm = 180.0;
+        s.set_micro(0, 4, &Micro { loose: 30.0, ..preset("Shuffle") });
+        assert!(at(&s).windows(2).all(|w| w[1] > w[0]));
+        // The tempo wanders and comes back.
+        let mut s = score(TimeSig::new(4, 4), &vec![vec![S16; 16]; 12]);
+        s.set_micro(0, 12, &Micro { loose: 0.0, drift: 1.0, ..preset("Straight rock") });
+        let p = perform(&s);
+        let long: Vec<f64> = p.passes.iter().map(|x| x.end - x.at).collect();
+        assert!(long.iter().all(|x| (x - 4.0).abs() < 4.0 / 58.0) && long.iter().any(|x| (x - 4.0).abs() > 0.02), "{long:?}");
+    }
+    #[test]
+    fn the_backbeat_is_late_and_gnawa_has_two_layers() {
+        let mut s = crate::edit::blank("t", "", &["drum-kit", "violin"], 9, TimeSig::new(4, 4), 0, 60.0);
+        let d = (0..s.staves.len()).find(|i| s.staves[*i].kind == StaffKind::Percussion).unwrap();
+        let o = (0..s.staves.len()).find(|i| s.staves[*i].kind != StaffKind::Percussion).unwrap();
+        let n = |d: i32, head| Note { head, ..Note::new(Pitch::from_diatonic(d, 0)) };
+        for b in 0..9 {
+            s.cell_mut(d, b).voices[0] = (0..8).map(|i| crate::model::Event::new(Dur::new(3, 0), if i % 4 == 2 { vec![n(35, Head::Normal), n(HAT, Head::Cross)] } else { vec![n(HAT, Head::Cross)] })).collect();
+            s.cell_mut(o, b).voices[0] = (0..8).map(|_| crate::model::Event::new(Dur::new(3, 0), vec![Note::new(Pitch::new(0, 0, 4))])).collect();
+        }
+        s.set_micro(0, 9, &Micro { loose: 0.0, back: 12.0, ..preset("Straight rock") });
+        let p = perform(&s);
+        let snare: Vec<f64> = p.hits.iter().filter(|h| h.program == 128 && h.key == 38).map(|h| h.at).collect();
+        near(&snare[..3], &[1.012, 3.012, 5.012]);
+        assert!(p.hits.iter().filter(|h| h.key == 42).all(|h| (h.at * 2.0).fract().min(1.0 - (h.at * 2.0).fract()) < 1e-6));
+        s.set_micro(0, 9, &Micro { loose: 0.0, ..preset("Gnawa") });
+        let p = perform(&s);
+        let second = |drums: bool, b: usize| p.hits.iter().filter(|h| (h.program == 128) == drums && h.key != 38).map(|h| h.at).nth(8 * b + 1).unwrap() - 4.0 * b as f64;
+        for b in 0..9 {
+            assert!((second(true, b) - 0.5).abs() < 1e-6);
+        }
+        assert!((second(false, 0) - 0.5).abs() < 1e-6 && (second(false, 4) - 2.0 / 3.0).abs() < 1e-3 && (second(false, 8) - 0.5).abs() < 1e-6);
     }
     #[test]
     fn one_slider_drag_is_one_undo() {

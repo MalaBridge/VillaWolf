@@ -50,6 +50,18 @@ mod tests {
     fn hit(inst: Inst, key: u8, vel: f32, dur: f64) -> Hit {
         Hit { dur, key, vel, manner: Manner { inst, vib: 1.0, ..Default::default() }, ..Default::default() }
     }
+    #[test]
+    fn a_ghost_note_is_a_short_knock_with_no_ring() {
+        for i in [Inst::NylonGuitar, Inst::SteelGuitar, Inst::ElectricGuitar, Inst::ElectricBass] {
+            let k = if i == Inst::ElectricBass { 33 } else { 52 };
+            let as_tone = |tone| alone(&Hit { tone, ..hit(i, k, 0.65, 1.0) }, 0.6, 48000.0);
+            let (dead, plain) = (as_tone(crate::strings::Tone::Dead), as_tone(crate::strings::Tone::Plain));
+            let (knock, ring) = (rms(&dead[..2400]), rms(&dead[9600..14400]));
+            assert!(knock > 0.15 * rms(&plain[..2400]), "{i:?} is heard: {knock}");
+            assert!(ring < 0.05 * knock, "{i:?} doesn't ring: {ring} after {knock}");
+            assert!(ring < 0.1 * rms(&plain[9600..14400]), "{i:?}");
+        }
+    }
     /// One note alone, without a room.
     fn alone(h: &Hit, secs: f32, rate: f32) -> Vec<f32> {
         let book = Book::whole(std::slice::from_ref(h));
