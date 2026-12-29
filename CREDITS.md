@@ -38,6 +38,21 @@ The license texts are beside the fonts', in `OFL-MusicGlyphs.txt`, `MIT-MusicGly
 `vendor/egui-winit` is egui-winit by Emil Ernerfeldt and contributors (MIT or Apache-2.0) with one small change, described
 in its `VILLAWOLF.md`.
 
+## Lobo Sounds
+
+The tones, short notes and drums in `assets/lobo/lobo.bank` were measured or cut from these recordings, which their
+makers gave to the public domain ([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)). Thank you.
+
+| Library | By |
+| --- | --- |
+| [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE) | Versilian Studios: recorded by Sam Gossner and Simon Dalzell, cut by Elan Hickler (Soundemote) |
+| [Versilian Community Sample Library](https://github.com/sgossner/VCSL) | Versilian Studios and contributors |
+
+The program that measures them is in `tools/lobo`. Guitars, basses and the other fretted instruments, the voices,
+accordion, bagpipe, celesta and electric piano are calculated, without recordings. The engine is VillaWolf's own code. It
+follows published work: Karplus and Strong (1983) and Jaffe and Smith (1983) on plucked strings, Julius O. Smith's digital
+waveguides, Robert Bristow-Johnson's filter formulas, and Jot and Chaigne (1991) on reverberation.
+
 ## Finale files
 
 Finale's `.mus` and `.musx` files are read by [denigma](https://github.com/openmusx/denigma) and the openmusx libraries it

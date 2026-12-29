@@ -1,0 +1,13 @@
+[package]
+name = "lobo"
+version = "0.1.0"
+edition = "2021"
+description = "Measures recordings of instruments and writes the sound file of Lobo Sounds"
+publish = false
+
+[workspace]
+
+[profile.dev]
+opt-level = 3
+[profile.release]
+debug = false
