@@ -206,6 +206,7 @@ mod tests {
         for (name, s) in [("night-march", sample()), ("wolves-at-the-ford", strings())] {
             let p = Arc::new(perform_as(&s, true));
             std::fs::write(dir.join(format!("{name}-lobo.wav")), crate::sound::wav(p, mix(&s), 0.8, Some(Default::default()))).unwrap();
+            std::fs::write(dir.join(format!("{name}.vwolf")), crate::files::to_text(&s)).unwrap();
             let p = Arc::new(perform_as(&s, false));
             std::fs::write(dir.join(format!("{name}-midi.wav")), crate::sound::wav(p, mix(&s), 0.8, None)).unwrap();
         }

@@ -694,7 +694,7 @@ impl Engine {
 }
 
 /// Brings Lobo Sounds to the loudness of the small synthesizer.
-const LOBO: f32 = 2.4;
+const LOBO: f32 = 1.8;
 
 /// Render a whole performance to a stereo 16-bit WAV file, in this room with Lobo Sounds.
 pub fn wav(p: Arc<Performance>, mix: Vec<Channel>, master: f32, lobo: Option<Room>) -> Vec<u8> {
