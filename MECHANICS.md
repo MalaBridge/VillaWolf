@@ -70,6 +70,7 @@ isn't known. VillaWolf is an original design, so its look, words and layout were
 | Blues: eighths / loose | 1.7 : 1 / ± 20 ms | as specified |
 | Gnawa: krakebs / guembri | even, ± 10 ms / 1 : 1 to 2 : 1 and back in 8 bars, ± 15 ms | as specified; the 8 bars are estimated |
 | Ghost note in brackets | half as loud | estimated |
+| Drum kit in the mix, before the mixer | Lobo Sounds − 7 dB (brushes − 3), MIDI sounds − 4 dB: rock groove just under a saxophone at the same dynamic | measured (BS.1770), estimated target |
 | Master level | 80 % | estimated |
 
 ## Files
