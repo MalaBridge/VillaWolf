@@ -518,7 +518,7 @@ mod tests {
             for (name, s) in solos().into_iter().filter(|x| only.is_empty() || only.split(',').any(|o| o == x.0)) {
                 let dir = &dir;
                 t.spawn(move || {
-                    let m = vec![Channel { gain: 2.2, pan: 0.0 }];
+                    let m = vec![Channel { gain: 2.2, pan: 0.0 }; if name.starts_with("staccato") { s.staves.len() } else { 1 }];
                     std::fs::write(dir.join(format!("solo {name}.wav")), crate::sound::wav(Arc::new(perform_as(&s, true)), m, 0.8, Some(Default::default()))).unwrap();
                 });
             }
