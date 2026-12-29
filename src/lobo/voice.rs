@@ -223,6 +223,8 @@ fn habit(i: Inst) -> (f32, f32) {
         Vibraphone => (0.6, -3.0),
         Harp => (1.6, 0.0),
         Timpani => (1.0, 3.0),
+        // A kit sits under the tune, not over it; `balance` measures it.
+        Drums => (0.12, -7.0),
         _ => (0.12, 0.0),
     }
 }
@@ -239,6 +241,8 @@ impl Voice {
         };
         let luck = [luck(), luck(), luck()];
         let (release, db) = habit(m.inst);
+        // Brushes are soft already.
+        let db = if m.brush && m.inst == Inst::Drums { db + 4.0 } else { db };
         let family = m.inst.family();
         let legato = m.legato && before.is_some() && m.way != Way::Short;
         let secs = h.dur as f32;

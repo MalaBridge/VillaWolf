@@ -357,7 +357,8 @@ impl Voice {
             81 => ((tone(4300.0, 4300.0, 1.0) + tone(6200.0, 6200.0, 1.0)) * e(0.8) * 0.25, 3.0),
             _ => (hp * e(0.08) * 0.5, 0.6),
         };
-        (t < len).then_some(x * self.gain * 0.9)
+        // Under the tune, not over it.
+        (t < len).then_some(x * self.gain * 0.57)
     }
 }
 

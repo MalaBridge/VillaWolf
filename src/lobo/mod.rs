@@ -359,6 +359,89 @@ mod tests {
         println!("{:.1} s of music took {took:.2} s", p.len);
         (o, took, bytes)
     }
+    /// Loudness as broadcasters measure it (K-weighted, BS.1770), in dB, of stereo at 48 kHz.
+    fn loudness(x: &[f32]) -> f64 {
+        let mut sum = 0.0;
+        for ch in 0..2 {
+            let mut z = [[0.0f64; 2]; 2];
+            let c = [([1.53512485958697, -2.69169618940638, 1.19839281085285], [-1.69065929318241, 0.73248077421585]), ([1.0, -2.0, 1.0], [-1.99004745483398, 0.99007225036621])];
+            for v in x.iter().skip(ch).step_by(2) {
+                let mut v = *v as f64;
+                for (z, (b, a)) in z.iter_mut().zip(&c) {
+                    let y = b[0] * v + z[0];
+                    *z = [b[1] * v - a[0] * y + z[1], b[2] * v - a[1] * y];
+                    v = y;
+                }
+                sum += v * v;
+            }
+        }
+        10.0 * (sum / (x.len() / 2) as f64).max(1e-12).log10() - 0.691
+    }
+    /// A band of eight, each heard alone: how loud, for one dynamic.
+    /// `hear`: which of them, everyone when empty.
+    fn band(groove: usize, dynamic: &str, words: &str, lobo: bool, hear: &[&str]) -> Vec<(String, f64)> {
+        use crate::app::*;
+        let keys = ["drum-kit", "bass-guitar", "electric-guitar", "guitar", "piano", "tenor-sax", "trumpet-bb", "violin"];
+        let mut a = App::new(Prefs::default(), true);
+        a.open_score(crate::edit::blank("", "", &keys, 4, TimeSig::new(4, 4), 0, 112.0), None, true);
+        a.groove(&crate::groove::GROOVES[groove]);
+        let mut s = a.s().clone();
+        for (k, t) in [
+            ("bass-guitar", "c3:q c3:e e3 g3:q a3 | f3:q f3:e a3 c4:q a3 | c3:q c3:e e3 g3:q a3 | g3:q g3:e f3 e3:q d3"),
+            ("electric-guitar", "e4:e g4 c5 g4 e4 g4 c5 g4 | f4:e a4 c5 a4 f4 a4 c5 a4 | e4:e g4 c5 g4 e4 g4 c5 g4 | d4:e g4 b4 g4 d4 g4 b4 g4"),
+            ("guitar", "e4:e g4 c5 g4 e4 g4 c5 g4 | f4:e a4 c5 a4 f4 a4 c5 a4 | e4:e g4 c5 g4 e4 g4 c5 g4 | d4:e g4 b4 g4 d4 g4 b4 g4"),
+            ("piano", "e4+g4+c5:q e4+g4+c5 e4+g4+c5 e4+g4+c5 | f4+a4+c5:q f4+a4+c5 f4+a4+c5 f4+a4+c5 | e4+g4+c5:q e4+g4+c5 e4+g4+c5 e4+g4+c5 | d4+g4+b4:q d4+g4+b4 d4+g4+b4 d4+g4+b4"),
+            ("tenor-sax", "g4:q e4:e g4 c5:h | a4:q f4:e a4 c5:h | g4:q e4:e g4 c5:h | b4:q g4:e a4 b4:h"),
+            ("trumpet-bb", "g4:q e4:e g4 c5:h | a4:q f4:e a4 c5:h | g4:q e4:e g4 c5:h | b4:q g4:e a4 b4:h"),
+            ("violin", "g4:q e4:e g4 c5:h | a4:q f4:e a4 c5:h | g4:q e4:e g4 c5:h | b4:q g4:e a4 b4:h"),
+        ] {
+            let st = s.staves.iter().position(|x| s.player(x.player).unwrap().instr.key == k).unwrap();
+            put_bars(&mut s, st, 0, 0, t);
+        }
+        for st in 0..s.staves.len() {
+            let mut m = vec![MarkKind::Dynamic(dynamic.into())];
+            if s.staves[st].kind == StaffKind::Percussion && !words.is_empty() {
+                m.push(MarkKind::Text(words.into(), TextStyle::Technique));
+            }
+            s.cell_mut(st, 0).marks.extend(m.into_iter().map(|kind| Mark { id: new_id(), tick: 0, kind, dx: 0.0, dy: 0.0, look: Default::default() }));
+        }
+        let p = Arc::new(perform_as(&s, lobo));
+        let book = lobo.then(|| Arc::new(Book::whole(&p.hits)));
+        let mut tabs = Default::default();
+        if !lobo {
+            crate::sound::tables(&p, 48000.0, &mut tabs);
+        }
+        s.players.iter().enumerate().filter(|p| hear.is_empty() || hear.contains(&p.1.instr.key.as_str())).map(|(i, one)| {
+            let mut e = Engine::new(48000.0);
+            e.handle(Msg::Lobo(book.clone()));
+            e.handle(Msg::Load(p.clone(), tabs.clone()));
+            e.handle(Msg::Mix(s.players.iter().enumerate().map(|(j, _)| Channel { gain: if i == j { 0.5 } else { 0.0 }, pan: 0.0 }).collect(), 0.8));
+            e.handle(Msg::Play(0.0));
+            let mut o = vec![0.0f32; (p.len * 48000.0) as usize * 2];
+            o.chunks_mut(1024).for_each(|c| e.render(c));
+            (one.instr.key.clone(), loudness(&o))
+        }).collect()
+    }
+    #[test]
+    fn a_drum_kit_stays_under_the_tune() {
+        for (lobo, d) in [(true, "p"), (true, "mf"), (true, "ff"), (false, "mf")] {
+            let v = band(0, d, "", lobo, &["drum-kit", "tenor-sax"]);
+            let of = |k: &str| v.iter().find(|x| x.0 == k).unwrap().1;
+            let over = of("drum-kit") - of("tenor-sax");
+            assert!((-6.0..0.0).contains(&over), "{lobo} {d}: {over}");
+        }
+    }
+    /// Prints the balance.
+    #[test]
+    #[ignore]
+    fn balance() {
+        for lobo in [true, false] {
+            for (g, d, w) in [(0, "p", ""), (0, "mf", ""), (0, "ff", ""), (2, "mf", ""), (3, "mf", ""), (3, "mf", "brushes"), (6, "mf", "")] {
+                let v = band(g, d, w, lobo, &[]);
+                println!("{} {} {d} {w}: {}", if lobo { "lobo" } else { "midi" }, crate::groove::GROOVES[g].name, v.iter().map(|x| format!("{} {:.1}", x.0, x.1)).collect::<Vec<_>>().join(", "));
+            }
+        }
+    }
     #[test]
     fn whole_pieces_play_without_distortion() {
         for s in [sample(), strings()] {
