@@ -332,6 +332,8 @@ fn guitar(h: &Hit) -> Option<Plan> {
         Tone::Bright => (1.0, 4.0, 0.9),
         Tone::Dark => (-0.6, 0.0, 1.1),
         Tone::Mute => (-1.0, 38.0 + (h.key as f32 - 40.0).max(0.0) * 0.8, 1.3),
+        // A ghost note: fingers lie on the string, so there is the stroke and next to no tone.
+        Tone::Dead => (-0.35, 480.0, 1.5),
         _ => return None,
     };
     let s = set(name)?;

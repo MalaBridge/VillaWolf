@@ -27,6 +27,7 @@ mod fonts;
 mod fontui;
 mod fretcmd;
 mod fretpad;
+mod groove;
 mod guitar;
 #[cfg(test)]
 mod handtests;

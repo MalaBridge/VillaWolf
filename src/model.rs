@@ -1362,6 +1362,8 @@ pub const SOUNDS: &[(u8, &str)] = &[
     (81, "Synth lead"), (105, "Banjo"), (109, "Bagpipe"), (128, "Drum kit"),
 ];
 
+/// Where the hi-hat stands on a drum staff.
+pub const HAT: i32 = 39;
 /// Percussion map: written pitch (diatonic number) and head → General MIDI drum.
 pub const DRUMS: &[(i32, Head, u8, &str)] = &[
     (29, Head::Cross, 44, "Hi-hat, foot"),

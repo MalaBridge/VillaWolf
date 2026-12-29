@@ -31,6 +31,8 @@ pub struct Hit {
     /// Everything else Lobo Sounds wants to know. Only filled in by `perform_as(.., true)`.
     pub manner: Manner,
 }
+/// How much softer a note in brackets is on drums and fretted instruments.
+pub const GHOST: f32 = 0.5;
 /// One bar as it is played; a repeated bar appears several times.
 #[derive(Clone, Debug)]
 pub struct Pass {
@@ -526,6 +528,8 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
                     };
                     for (ord, &i) in order.iter().enumerate() {
                         let (key, tied, note) = keys[i];
+                        let ghost = note.paren && (st.kind == StaffKind::Percussion || tab.is_some());
+                        let vel = if ghost { vel * GHOST } else { vel };
                         let stop = if tied { z } else { (a + (z - a) * gate).max(ring.unwrap_or(0.0)) };
                         let tks = if tied { len } else { (len as f64 * gate.min(1.0)) as Tick };
                         if let Some(&h) = was.get(&key) {

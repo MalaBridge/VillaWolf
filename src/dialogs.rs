@@ -235,6 +235,7 @@ pub fn show(ctx: &Context, app: &mut App, f: &mut Form, t: &Theme) {
         Dialog::Pick(what) => (*what, 640.0),
         Dialog::GoTo(page) => (if *page { "Go to page" } else { "Go to bar" }, 320.0),
         Dialog::MicroRhythm => ("Micro-Rhythm", 520.0),
+        Dialog::Groove => ("Sample drum groove", 520.0),
     };
     let w = w.min(ctx.screen_rect().width() - 40.0);
     let mut close = false;
@@ -268,6 +269,10 @@ pub fn show(ctx: &Context, app: &mut App, f: &mut Form, t: &Theme) {
             Dialog::GoTo(page) => go_to(ui, app, f, t, *page),
             Dialog::MicroRhythm => {
                 crate::micro::window(ui, app, t, &mut f.whole);
+                false
+            }
+            Dialog::Groove => {
+                crate::groove::window(ui, app, t);
                 false
             }
             Dialog::Meta => meta(ui, app, t),

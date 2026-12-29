@@ -70,6 +70,23 @@ const ON_GUITAR: Groups = &[
     ("Value", &["dur.1", "dur.2", "dur.3", "dur.4", "dur.dot", "tup.3", "note.tie", "write.rest"]),
     ("Appearance", &["stem.flip", "head.1", "head.2", "note.hide"]),
 ];
+const ON_DRUMS: Groups = &[
+    ("Drums", &["drum.hat", "drum.open", "drum.groove"]),
+    ("Value", &["dur.1", "dur.2", "dur.3", "dur.4", "dur.dot", "tup.3", "note.tie", "write.rest"]),
+    ("Pitch", &["pitch.up", "pitch.down"]),
+    ("Notehead", &["head.0", "head.1", "head.2", "head.4", "head.5", "head.paren"]),
+    ("Articulation", &["art.0", "art.1", "art.2", "art.3", "trem.3"]),
+    ("Appearance", &["stem.flip", "note.cue", "note.hide", "page.reset"]),
+];
+const ON_DRUM_CARET: Groups = &[
+    ("Drums", &["drum.hat", "drum.open", "drum.groove"]),
+    ("Next note", &["dur.0", "dur.1", "dur.2", "dur.3", "dur.4", "dur.5", "dur.dot", "write.rest"]),
+    ("Groups", &["tup.3", "tup.5", "tup.6", "tup.other", "grace.1", "grace.2"]),
+    ("Voice", &["voice.0", "voice.1", "voice.2", "voice.3"]),
+    ("With every note", &["art.0", "art.1", "art.2", "art.3"]),
+    ("Notehead", &["head.0", "head.1", "head.2", "head.4", "head.5", "head.paren"]),
+    ("Done", &["write.toggle"]),
+];
 const ON_BARS: Groups = &[
     ("Passage", &["edit.copy", "edit.paste", "edit.repeat", "edit.delete", "pitch.transpose", "play.loop"]),
     ("Bars", &["bars.insert", "bars.delete", "bar.time", "bar.key"]),
@@ -163,6 +180,7 @@ impl Shell {
             Sel::Range(_) => Some(("BARS", ON_BARS)),
             Sel::Items(v) => match v[0] {
                 Elem::Note { staff, .. } | Elem::Rest { staff, .. } if s.staves[staff].kind == StaffKind::Tab => Some(("GUITAR", ON_GUITAR)),
+                Elem::Note { staff, .. } | Elem::Rest { staff, .. } if s.staves[staff].kind == StaffKind::Percussion => Some(("DRUMS", ON_DRUMS)),
                 Elem::Note { .. } | Elem::Rest { .. } => Some(("NOTE", ON_NOTE)),
                 Elem::Mark { .. } | Elem::Span { .. } | Elem::Tempo { .. } | Elem::Rehearsal { .. } | Elem::Lyric { .. } | Elem::Extra { .. } | Elem::Jump { .. } | Elem::Number { .. } | Elem::Change { .. } | Elem::Tuning { .. } | Elem::Meta(_) | Elem::Name { .. } => Some(("MARK", ON_MARK)),
                 _ => Some(("BARS", ON_BARS)),

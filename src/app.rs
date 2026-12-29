@@ -304,6 +304,8 @@ pub enum Dialog {
     /// Go to a page, or else to a bar.
     GoTo(bool),
     MicroRhythm,
+    /// Ready-made drum patterns.
+    Groove,
 }
 
 pub struct Toast {
@@ -1246,10 +1248,13 @@ impl App {
     }
     /// One note now, with the sound of this program.
     pub fn tap(&self, program: u8, instr: Option<&Instrument>, key: u8, vel: f32, dur: f64) {
+        self.tap_as(program, instr, key, vel, dur, Default::default());
+    }
+    pub fn tap_as(&self, program: u8, instr: Option<&Instrument>, key: u8, vel: f32, dur: f64, tone: crate::strings::Tone) {
         use crate::lobo::read::{Inst, Manner};
         let inst = instr.map_or_else(|| Inst::of_program(program), Inst::of);
         let manner = Manner { inst, vib: 0.6, ..Default::default() };
-        self.speaker.send(Msg::Tap(crate::perform::Hit { dur, ticks: Q, key, vel, program, manner, ..Default::default() }));
+        self.speaker.send(Msg::Tap(crate::perform::Hit { dur, ticks: Q, key, vel, program, manner, tone, ..Default::default() }));
     }
     pub fn channels(&self) -> Vec<Channel> {
         let s = self.s();

@@ -19,7 +19,7 @@ pub const PAGES: [Page; 6] = [
         Do("span.13"), Do("span.14"), Do("gtr.ring"),
         Do("gtr.tap"), Do("gtr.slap"), Do("gtr.pop"),
         Do("gtr.brush.up"), Do("gtr.brush.down"), Do("gtr.rasg"),
-        Do("head.1"), Do("head.paren"), Do("art.8"),
+        Do("head.ghost"), Do("head.paren"), Do("art.8"),
         Do("art.24"), Do("art.17"), Do("art.23"),
     ] },
     Page { name: "Harmonics, whammy bar, effects", icon: Icon::Word("N.H."), cells: [

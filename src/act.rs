@@ -7,6 +7,8 @@ use crate::draw::{Elem, What};
 use crate::edit::*;
 use crate::engrave::{analyse, grouped};
 use crate::model::*;
+use crate::perform::GHOST;
+use crate::strings::Tone;
 use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;
 
@@ -447,7 +449,16 @@ impl App {
         let drums = s.staves[staff].kind == StaffKind::Percussion;
         for n in notes.iter().take(6) {
             let key = if drums { drum_midi(&n.pitch, n.head) } else { n.pitch.midi().clamp(0, 127) as u8 };
-            self.tap(instr.program, Some(instr), key, 0.65, 0.35);
+            // On strings a cross is a damped note, a diamond a harmonic.
+            let tone = match n.head {
+                _ if s.tab_of(staff).is_none() => Tone::Plain,
+                Head::Cross => Tone::Dead,
+                Head::Diamond => Tone::Harmonic,
+                _ if n.harm.kind != HarmKind::No => Tone::Harmonic,
+                _ => Tone::Plain,
+            };
+            let soft = drums && n.paren || tone == Tone::Dead && n.paren;
+            self.tap_as(instr.program, Some(instr), key, if soft { 0.65 * GHOST } else { 0.65 }, 0.35, tone);
         }
     }
     /// A key pressed on a MIDI keyboard.
@@ -902,6 +913,42 @@ impl App {
                 e.notes.iter_mut().enumerate().filter(|(i, _)| one.map_or(true, |o| o == *i)).for_each(|(_, n)| n.head = h);
             });
         }
+    }
+
+    /// The cross of a fretted instrument, on and off.
+    pub fn ghost(&mut self) {
+        let on = self.is_on("head.ghost");
+        self.head(if on && self.caret.is_none() { Head::Normal } else { Head::Cross });
+        self.hear_picked();
+    }
+    fn hear_picked(&mut self) {
+        if let (None, Some(t)) = (self.caret, self.targets().first().copied()) {
+            let now = self.s().find_event(t.0, t.1, t.2, t.3).map(|e| e.1.notes.clone()).unwrap_or_default();
+            self.hear(t.0, t.1, &now);
+        }
+    }
+    /// An open or closed hi-hat: the next note, or the selected ones.
+    pub fn hat(&mut self, open: bool) {
+        let note = Note { head: if open { Head::CircleX } else { Head::Cross }, ..Note::new(Pitch::from_diatonic(HAT, 0)) };
+        let drums = |a: &App, st: usize| a.s().staves[st].kind == StaffKind::Percussion;
+        if let Some(c) = self.caret {
+            return if drums(self, c.staff) { self.write_notes(vec![note], true) } else { self.warn("The hi-hat goes on a drum staff.") };
+        }
+        let t = self.targets();
+        if t.is_empty() || t.iter().any(|t| !drums(self, t.0)) {
+            return self.warn("Select notes on a drum staff, or press N to write there.");
+        }
+        self.each("Hi-hat", |e, one| {
+            let hats = e.notes.iter().any(|n| n.pitch.diatonic() == HAT);
+            // A chosen note becomes a hi-hat; in a passage only the hi-hats change.
+            for (i, n) in e.notes.iter_mut().enumerate() {
+                if n.pitch.diatonic() == HAT || !hats && one == Some(i) {
+                    (n.head, n.pitch) = (note.head, note.pitch);
+                }
+            }
+            e.notes.sort_by_key(|n| n.pitch.diatonic());
+        });
+        self.hear_picked();
     }
 
     pub fn delete(&mut self) {
