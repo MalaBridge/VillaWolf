@@ -72,6 +72,50 @@ fn sym(name: &str) -> String {
     }
     .into()
 }
+/// Notes typed as letters of a music font; other letters of such fonts mean nothing elsewhere.
+fn letter(c: char) -> Option<char> {
+    let base = match c as u32 {
+        0x1D15D | 0xE1D2 | 0xECA2 => 0,
+        0x1D15E | 0xE1D3 | 0xECA3 => 1,
+        0x1D15F | 0xE1D5 | 0xECA5 => 2,
+        0x1D160 | 0xE1D7 | 0xECA7 => 3,
+        0x1D161 | 0xE1D9 | 0xECA9 => 4,
+        0x1D162 | 0xE1DB | 0xECAB => 5,
+        0x1D16D | 0xE1E7 | 0xECB7 => return Some('.'),
+        0xE000..=0xF8FF => return None,
+        _ => return Some(c),
+    };
+    char::from_u32(NOTE_SIGN + base + 1)
+}
+/// Text of lines, where version 3 keeps the formatting as written-out code.
+fn line_text(n: N) -> String {
+    let t = raw(n);
+    if !t.contains('<') {
+        return tidy(&t);
+    }
+    let t = format!("<text>{t}</text>");
+    Document::parse(&t).map_or_else(|_| {
+        let mut inside = false;
+        tidy(&t.chars().filter(|c| { let was = inside; inside = (inside || *c == '<') && *c != '>'; !was && !inside }).collect::<String>())
+    }, |d| tidy(&raw(d.root_element())))
+}
+/// Kinds of chords the way they are written here: m, maj7, dim.
+fn chord_kind(t: &str) -> String {
+    let t = t.replace('♭', "b").replace('♯', "#").replace(['Δ', '△'], "t");
+    let (p, rest) = t.split_at(t.find(|c: char| !c.is_alphabetic() && c != '^' && c != '-').unwrap_or(t.len()));
+    let p = match p {
+        "mi" | "min" | "-" | "Min" | "Mi" => "m",
+        "ma" | "Ma" | "MA" | "Maj" | "M" => "maj",
+        "t" | "^" => if rest.starts_with(|c: char| c.is_ascii_digit()) { "maj" } else { "maj7" },
+        "o" => "dim",
+        p => p,
+    };
+    if p.is_empty() && rest.starts_with('0') {
+        return "m7b5".into();
+    }
+    let rest = rest.replace("ma7", "maj7").replace("Ma7", "maj7").replace("Maj7", "maj7");
+    format!("{p}{rest}")
+}
 /// The words in an element, without their looks.
 fn raw(n: N) -> String {
     let n = n.descendants().find(|c| c.has_tag_name("html-data")).map_or(n, |h| h.descendants().find(|c| c.tag_name().name() == "body").unwrap_or(h));
@@ -85,8 +129,7 @@ fn raw(n: N) -> String {
             if c.parent().is_some_and(|p| p.has_tag_name("sym")) {
                 o += &sym(t.trim());
             } else {
-                // Letters of MuseScore's own fonts mean nothing elsewhere.
-                o.extend(t.chars().filter(|c| !('\u{E000}'..='\u{F8FF}').contains(c)));
+                o.extend(t.chars().filter_map(letter));
             }
         }
     }
@@ -219,6 +262,8 @@ struct Found {
     items: Vec<Item>,
     lines: Vec<Line>,
     marks: Vec<(usize, i64, MarkKind)>,
+    /// Staff, place, how far it was moved to the side, and the name.
+    chords: Vec<(usize, i64, f32, String)>,
     clefs: Vec<(usize, i64, Clef)>,
     keys: Vec<(usize, usize, i32)>,
     tempos: Vec<(i64, String, Dur, f32, bool)>,
@@ -957,8 +1002,7 @@ impl<'a> Reader<'a> {
             return; // from a grace note to its own note
         }
         let sub = txt(x, "subtype").unwrap_or("");
-        let begin = kid(x, "beginText").map(raw).unwrap_or_default();
-        let words = tidy(&begin);
+        let words = kid(x, "beginText").map(line_text).unwrap_or_default();
         let low = words.trim_end_matches('.').to_lowercase();
         let by_words = match low.as_str() {
             "rit" | "rall" | "ritardando" | "rallentando" | "ritard" => Some(SpanKind::Rit),
@@ -1094,6 +1138,8 @@ impl<'a> Reader<'a> {
         };
         match j {
             Some(j) => self.f.jumps.push((bar, j)),
+            // An empty sign shows nothing in MuseScore either.
+            None if text_of(c).is_empty() => {}
             None => say(&mut self.said, SIGNS),
         }
     }
@@ -1147,7 +1193,10 @@ impl<'a> Reader<'a> {
             "Tempo" => {
                 let t = raw_text(c);
                 let quarter = num::<f32>(c, "tempo").filter(|t| *t > 0.0).map_or(120.0, |t| t * 60.0);
-                let (text, beat, bpm, shown) = match metronome(&t) {
+                // A note in a font of its own may be lost; the tempo itself says which one it was.
+                let lost = t.trim_start().strip_prefix('=').and_then(|n| n.trim().parse::<f32>().ok()).filter(|n| *n > 0.0);
+                let beat = lost.and_then(|n| [(2, 0), (2, 1), (1, 0), (3, 0), (1, 1)].into_iter().map(|(b, d)| Dur::new(b, d)).find(|d| (d.ticks() as f32 / Q as f32 * n - quarter).abs() < 1.0));
+                let (text, beat, bpm, shown) = match metronome(&t).or(lost.zip(beat).map(|(n, d)| (String::new(), d, n))) {
                     Some((w, d, n)) => (w, d, n, true),
                     None => (tidy(&t), Dur::new(2, 0), quarter, false),
                 };
@@ -1214,7 +1263,7 @@ impl<'a> Reader<'a> {
             format!("{}{}", STEP_NAMES[p.step as usize], match p.alter { -2 => "bb", -1 => "b", 1 => "#", 2 => "x", _ => "" })
         });
         let one = |n: N, said: &mut Said| {
-            let kind = kid(n, "name").map(|x| tidy(&raw(x))).unwrap_or_else(|| match num::<i32>(n, "extension") {
+            let kind = kid(n, "name").map(|x| chord_kind(&tidy(&raw(x)))).unwrap_or_else(|| match num::<i32>(n, "extension") {
                 None | Some(1) => String::new(),
                 Some(16) => "m".into(),
                 Some(64) => "7".into(),
@@ -1230,7 +1279,8 @@ impl<'a> Reader<'a> {
         let t = if many.is_empty() { one(c, &mut self.said) } else { many.iter().map(|n| one(*n, &mut self.said)).collect::<Vec<_>>().join("|") };
         let t = if t.is_empty() { text_of(c) } else { t };
         if !t.is_empty() {
-            self.f.marks.push((st, at, MarkKind::Chord(t)));
+            let x = kid(c, "offset").or(kid(c, "pos")).and_then(|o| o.attribute("x")).and_then(|x| x.parse().ok()).filter(|x: &f32| x.is_finite()).unwrap_or(0.0);
+            self.f.chords.push((st, at, x, t));
         }
     }
 }
@@ -1291,9 +1341,10 @@ struct Page {
     space: f32,
     multirest: bool,
     hide_empty: bool,
+    names: bool,
 }
-fn page(score: N, style: Option<N>) -> Page {
-    let mut p = Page { w: 210.0, h: 297.0, margins: [15.0; 4], space: 1.75, multirest: false, hide_empty: false };
+fn page(score: N, style: Option<N>, version: u32) -> Page {
+    let mut p = Page { w: 210.0, h: 297.0, margins: if version < 400 { [10.0, 10.0, 20.0, 10.0] } else { [15.0; 4] }, space: 1.75, multirest: false, hide_empty: false, names: false };
     let good = |v: f32| v.is_finite() && v > 0.0 && v < 2000.0;
     for s in style.into_iter().chain(kid(score, "Style")) {
         let get = |t: &str| num::<f32>(s, t).filter(|v| good(*v)).map(|v| v * 25.4);
@@ -1304,6 +1355,7 @@ fn page(score: N, style: Option<N>) -> Page {
         p.margins[3] = get("pageOddLeftMargin").unwrap_or(p.margins[3]);
         p.margins[1] = get("pagePrintableWidth").map_or(p.margins[1], |w| p.w - w - p.margins[3]);
         p.space = num(s, "Spatium").or(num(s, "spatium")).filter(|v| good(*v)).unwrap_or(p.space);
+        p.names |= txt(s, "hideInstrumentNameIfOneInstrument") == Some("0");
         p.multirest |= txt(s, "createMultiMeasureRests") == Some("1");
         p.hide_empty |= txt(s, "hideEmptyStaves") == Some("1");
     }
@@ -1681,7 +1733,25 @@ impl Reader<'_> {
                 s.cell_mut(st, b).instr = Some(i);
             }
         }
-        for (st, at, kind) in f.marks {
+        // Two chords at one place were set side by side by hand: they share the time there.
+        let mut chords = f.chords;
+        chords.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)).then(a.2.total_cmp(&b.2)));
+        let mut marks = f.marks;
+        let mut i = 0;
+        while i < chords.len() {
+            let (st, at) = (chords[i].0, chords[i].1);
+            let n = chords[i..].iter().take_while(|c| (c.0, c.1) == (st, at)).count();
+            let bar = &self.bars[self.bar_at(at)];
+            let until = chords.get(i + n).filter(|c| c.0 == st).map_or(i64::MAX, |c| c.1).min(bar.start + bar.len);
+            if n > 1 {
+                say(&mut said, "Chord symbols that stood at the same note were spread over its time");
+            }
+            for (k, c) in chords[i..i + n].iter().enumerate() {
+                marks.push((st, at + (until - at).max(0) * k as i64 / n as i64, MarkKind::Chord(c.3.clone())));
+            }
+            i += n;
+        }
+        for (st, at, kind) in marks {
             if mirrored(s, st) {
                 continue;
             }
@@ -1857,7 +1927,7 @@ pub fn import(data: &[u8]) -> Result<(Score, Vec<String>), String> {
     let composer = framed(&["composer"]).or_else(|| tag("composer")).unwrap_or_default();
     let lyricist = framed(&["lyricist", "poet"]).or_else(|| tag("lyricist")).or_else(|| tag("poet")).unwrap_or_default();
     let arranger = tag("arranger").filter(|a| !composer.contains(a.as_str()));
-    let page = page(score, styles);
+    let page = page(score, styles, version);
 
     let xml = r.to_xml(&title, &page);
     let (mut s, mut report) = crate::musicxml::import(xml.as_bytes())?;
@@ -1872,6 +1942,9 @@ pub fn import(data: &[u8]) -> Result<(Score, Vec<String>), String> {
     s.concert = r.concert;
     s.setup.multirest = page.multirest;
     s.setup.hide_empty = page.hide_empty;
+    if s.parts.len() == 1 && !page.names {
+        (s.setup.names_first, s.setup.names_next) = (Names::None, Names::None);
+    }
     let said = r.finish(&mut s);
     crate::edit::check_sums(&s).map_err(|e| format!("The file could be read, but its bars don't add up ({e})."))?;
     report.extend(said.into_iter().map(|(k, n)| if n > 1 { format!("{k} ({n} times)") } else { k.to_string() }));
@@ -2089,6 +2162,27 @@ mod tests {
         assert_eq!(metronome(&format!("Fast ({q}. = 92.5)")), Some(("Fast".into(), Dur::new(2, 1), 92.5)));
         assert_eq!(metronome(&format!("{q} = 80 dolce")).unwrap().0, "dolce");
         assert_eq!(metronome("Lento"), None);
+    }
+    #[test]
+    fn what_real_lead_sheets_taught() {
+        let bar = "<Harmony><root>17</root><name>7</name><offset x=\"4.7\" y=\"0\"/></Harmony><Harmony><root>14</root><name>ma7</name></Harmony>";
+        let body = format!(
+            "{}<Staff id=\"1\"><Measure><Marker><text></text><label>Repeat</label></Marker><voice><TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig><Tempo><tempo>2.5</tempo><text><b></b><font face=\"ScoreText\"/><b> = 150</b></text></Tempo>{bar}\
+             <Spanner type=\"Volta\"><Volta><beginText>&lt;font size=&quot;9.7&quot;/&gt;&lt;b&gt;1.&lt;/b&gt;</beginText></Volta><next><location><measures>1</measures></location></next></Spanner>{}</voice></Measure></Staff>",
+            part(1, "<Instrument><longName>Piano</longName></Instrument>"),
+            ch("whole", &[(60, 14)], "")
+        );
+        let (s, l) = open(&wrap("3.01", &body));
+        let m: Vec<_> = s.staves[0].cells[0].marks.iter().map(|m| (m.tick, m.kind.clone())).collect();
+        assert_eq!(m, [(0, MarkKind::Chord("Cmaj7".into())), (2 * Q, MarkKind::Chord("A7".into()))]);
+        let t = &s.bars[0].tempos[0];
+        assert!(t.show_bpm && t.text.is_empty() && t.bpm == 150.0 && t.beat == Dur::new(2, 0));
+        assert!(s.spans.iter().any(|x| x.kind == SpanKind::Volta && x.text == "1."));
+        assert_eq!(s.setup.names_first, Names::None);
+        assert_eq!(l.len(), 1, "{l:?}");
+        for (a, b) in [("mi7", "m7"), ("min7b5", "m7b5"), ("Maj9", "maj9"), ("t7", "maj7"), ("o7", "dim7"), ("m7", "m7"), ("sus4", "sus4"), ("mi(ma7)", "m(maj7)"), ("°", "°"), ("maj7", "maj7"), ("", "")] {
+            assert_eq!(chord_kind(a), b);
+        }
     }
     #[test]
     fn damage_is_refused_politely() {
