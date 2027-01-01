@@ -245,6 +245,23 @@ fn note_details(ui: &mut Ui, app: &mut App, t: &Theme) {
         if ins.program < 128 && (m < ins.lo as i32 || m > ins.hi as i32) {
             ui.label(RichText::new(format!("Outside the usual range of {}", ins.name)).color(t.ochre));
         }
+        if s.staves[x.0].kind != StaffKind::Percussion {
+            let cents = nt.pitch.transpose(d, c).cents as i32;
+            row(ui, t, "Fine tuning", |ui| {
+                // Kept aside while it is dragged or typed, so it is one step to undo.
+                let id = ui.id().with("cents");
+                let mut c: i32 = ui.data(|d| d.get_temp(id)).unwrap_or(cents);
+                let r = ui.add(DragValue::new(&mut c).range(-99..=99).suffix(" cents")).on_hover_text("Hundredths of a half step above or below the accidental: 50 is a quarter tone, 33 a sixth, 25 an eighth");
+                if r.dragged() || r.has_focus() {
+                    ui.data_mut(|d| d.insert_temp(id, c));
+                } else {
+                    ui.data_mut(|d| d.remove::<i32>(id));
+                    if c != cents {
+                        app.set_cents(c);
+                    }
+                }
+            });
+        }
         row(ui, t, "Notehead", |ui| {
             let now = Head::ALL.iter().find(|h| h.0 == nt.head).unwrap().1;
             ComboBox::from_id_salt("head").selected_text(now).width(110.0_f32.min(ui.available_width())).show_ui(ui, |ui| {

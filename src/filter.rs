@@ -71,7 +71,7 @@ fn facts(s: &Score, e: Elem) -> Option<Facts> {
             let evs = &s.cell(staff, bar).voices[voice];
             let i = evs.iter().position(|x| x.id == ev)?;
             let before = if i > 0 { evs.get(i - 1) } else if bar > 0 { s.cell(staff, bar - 1).voices[voice].last() } else { None };
-            let into = before.is_some_and(|b| b.notes.iter().any(|x| x.tie && x.pitch.midi() == note.pitch.midi()));
+            let into = before.is_some_and(|b| b.notes.iter().any(|x| x.tie && x.pitch.tone() == note.pitch.tone()));
             Facts { nth: e.notes.len() - 1 - n, tied: note.tie || into, ..f }
         }
         Elem::Rest { staff, bar, voice, ev } => Facts { rest: true, ..event_facts(s, staff, bar, voice, ev)?.0 },

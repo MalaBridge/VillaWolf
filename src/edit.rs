@@ -349,16 +349,16 @@ impl Score {
                 let mut bad = false;
                 let mut nx = next.clone();
                 for e in evs.iter().rev() {
-                    bad |= e.notes.iter().any(|n| n.tie && !nx.contains(&n.pitch.midi()));
-                    nx = e.notes.iter().map(|n| n.pitch.midi()).collect();
+                    bad |= e.notes.iter().any(|n| n.tie && !nx.contains(&n.pitch.tone()));
+                    nx = e.notes.iter().map(|n| n.pitch.tone()).collect();
                 }
                 if bad {
                     let mut nx = next.clone();
                     for e in Arc::make_mut(&mut self.staves[s].cells[b]).voices[v].iter_mut().rev() {
                         for n in e.notes.iter_mut() {
-                            n.tie &= nx.contains(&n.pitch.midi());
+                            n.tie &= nx.contains(&n.pitch.tone());
                         }
-                        nx = e.notes.iter().map(|n| n.pitch.midi()).collect();
+                        nx = e.notes.iter().map(|n| n.pitch.tone()).collect();
                     }
                 }
                 next = nx;

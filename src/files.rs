@@ -398,20 +398,41 @@ pub fn midi(s: &Score) -> Vec<u8> {
         out
     }
     let mut tracks = vec![track(head)];
+    // Microtones need the pitch wheel, which moves a whole channel, so notes that are off by
+    // different amounts at once go to channels nobody else uses.
+    let mut free: Vec<u8> = (0..16).rev().filter(|c| *c != 9 && !chans.contains(c)).collect();
     for (i, pl) in s.players.iter().enumerate() {
-        let ch = u4::new(chans[i]);
         let mut v = vec![(0, TrackEventKind::Meta(MetaMessage::TrackName(pl.instr.name.as_bytes())))];
-        let cc = |c: u8, x: f32| TrackEventKind::Midi { channel: ch, message: MidiMessage::Controller { controller: u7::new(c), value: u7::new((x * 127.0).clamp(0.0, 127.0) as u8) } };
-        v.push((0, cc(7, pl.volume * 0.8)));
-        v.push((0, cc(10, (pl.pan + 1.0) / 2.0)));
-        let mut prog = None;
+        let cc = |ch: u8, c: u8, x: f32| TrackEventKind::Midi { channel: u4::new(ch), message: MidiMessage::Controller { controller: u7::new(c), value: u7::new((x * 127.0).clamp(0.0, 127.0) as u8) } };
+        let begin = |v: &mut Vec<(i64, TrackEventKind)>, ch: u8| {
+            v.push((0, cc(ch, 7, pl.volume * 0.8)));
+            v.push((0, cc(ch, 10, (pl.pan + 1.0) / 2.0)));
+        };
+        begin(&mut v, chans[i]);
+        // Channel, sound, where the wheel stands, and when its last note ends.
+        let mut lanes: Vec<(u8, Option<u8>, f32, i64)> = vec![(chans[i], None, 0.0, 0)];
         for h in p.hits.iter().filter(|h| h.player == i && h.tone != crate::strings::Tone::Knock) {
-            if prog != Some(h.program) && h.program < 128 {
-                prog = Some(h.program);
-                v.push((f(h.tick), TrackEventKind::Midi { channel: ch, message: MidiMessage::ProgramChange { program: u7::new(h.program) } }));
-            }
             let key = u7::new(h.key.min(127));
             let (a, b) = (f(h.tick), f(h.tick + h.ticks).max(f(h.tick) + 1));
+            let k = lanes.iter().position(|l| l.2 == h.fine).or_else(|| lanes.iter().position(|l| l.3 <= a)).unwrap_or_else(|| {
+                free.pop().map_or(0, |c| {
+                    begin(&mut v, c);
+                    lanes.push((c, None, 0.0, 0));
+                    lanes.len() - 1
+                })
+            });
+            let l = &mut lanes[k];
+            let ch = u4::new(l.0);
+            if l.1 != Some(h.program) && h.program < 128 {
+                l.1 = Some(h.program);
+                v.push((a, TrackEventKind::Midi { channel: ch, message: MidiMessage::ProgramChange { program: u7::new(h.program) } }));
+            }
+            if l.2 != h.fine {
+                l.2 = h.fine;
+                // The wheel reaches a whole tone either way unless a player says otherwise.
+                v.push((a, TrackEventKind::Midi { channel: ch, message: MidiMessage::PitchBend { bend: PitchBend::from_f32(h.fine / 2.0) } }));
+            }
+            l.3 = l.3.max(b);
             v.push((a, TrackEventKind::Midi { channel: ch, message: MidiMessage::NoteOn { key, vel: u7::new((h.vel * 127.0).clamp(1.0, 127.0) as u8) } }));
             v.push((b, TrackEventKind::Midi { channel: ch, message: MidiMessage::NoteOff { key, vel: u7::new(0) } }));
         }
@@ -618,5 +639,5 @@ pub fn midi_import(data: &[u8], name: &str) -> Result<(Score, Vec<String>), Stri
 
 /// What can be lost on the way out, for the export report.
 pub fn midi_limits() -> Vec<String> {
-    vec!["MIDI keeps the performance: notes, tempo, loudness and instruments. Page layout, slurs, text and lyrics stay behind, so keep the VillaWolf project too.".into(), "Repeats are written out in full.".into(), "Bends, slides, vibrato and the whammy bar are left out; the notes they start from are kept.".into()]
+    vec!["MIDI keeps the performance: notes, tempo, loudness and instruments. Page layout, slurs, text and lyrics stay behind, so keep the VillaWolf project too.".into(), "Repeats are written out in full.".into(), "Bends, slides, vibrato and the whammy bar are left out; the notes they start from are kept.".into(), "Microtones move the pitch wheel, up to a whole tone. A program that gives the wheel another job plays the nearest key instead. VillaWolf reads MIDI files in half steps.".into()]
 }

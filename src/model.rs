@@ -49,6 +49,33 @@ pub struct Pitch {
     pub alter: i8,
     /// Scientific octave, 4 holds middle C.
     pub octave: i8,
+    /// Hundredths of a half step above (or below) what `alter` says, -50 to 50.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub cents: i8,
+}
+/// How far a note is from its plain letter: half steps, and hundredths of them. Every distance has
+/// one way to be written down, so two of them can be compared: see [`Alt::of`].
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub struct Alt {
+    pub half: i8,
+    pub cents: i8,
+}
+impl From<i8> for Alt {
+    fn from(half: i8) -> Alt {
+        Alt { half, cents: 0 }
+    }
+}
+impl Alt {
+    /// From hundredths of a half step. A quarter tone leans on the sign nearer to the plain note:
+    /// 50 is a raised natural, 150 a raised sharp.
+    pub fn of(total: i32) -> Alt {
+        let t = total.clamp(-250, 250);
+        let half = t.signum() * ((t.abs() + 49) / 100);
+        Alt { half: half as i8, cents: (t - half * 100) as i8 }
+    }
+    pub fn total(self) -> i32 {
+        self.half as i32 * 100 + self.cents as i32
+    }
 }
 pub const STEP_SEMI: [i32; 7] = [0, 2, 4, 5, 7, 9, 11];
 pub const STEP_NAMES: [&str; 7] = ["C", "D", "E", "F", "G", "A", "B"];
@@ -57,16 +84,31 @@ pub const SHARP_ORDER: [i8; 7] = [3, 0, 4, 1, 5, 2, 6];
 
 impl Pitch {
     pub fn new(step: i8, alter: i8, octave: i8) -> Self {
-        Pitch { step, alter, octave }
+        Pitch { step, alter, octave, cents: 0 }
     }
     pub fn midi(&self) -> i32 {
         (self.octave as i32 + 1) * 12 + STEP_SEMI[self.step as usize] + self.alter as i32
+    }
+    /// The sound itself, in hundredths of a half step.
+    pub fn tone(&self) -> i32 {
+        self.midi() * 100 + self.cents as i32
+    }
+    pub fn alt(&self) -> Alt {
+        Alt { half: self.alter, cents: self.cents }
+    }
+    /// So many cents higher.
+    pub fn off(self, cents: i8) -> Self {
+        self.with(Alt::of(self.alt().total() + cents as i32))
+    }
+    /// The same letter with another sign.
+    pub fn with(self, a: Alt) -> Self {
+        Pitch { alter: a.half, cents: a.cents, ..self }
     }
     pub fn diatonic(&self) -> i32 {
         self.octave as i32 * 7 + self.step as i32
     }
     pub fn from_diatonic(d: i32, alter: i8) -> Self {
-        Pitch { step: d.rem_euclid(7) as i8, octave: d.div_euclid(7) as i8, alter }
+        Pitch { step: d.rem_euclid(7) as i8, octave: d.div_euclid(7) as i8, alter, cents: 0 }
     }
     /// Spell a MIDI number for a key: its own notes, then the chromatic ones nearest to it on
     /// the circle of fifths, so D minor gets C# and E minor gets D#.
@@ -84,7 +126,7 @@ impl Pitch {
         let step = (p * 4).rem_euclid(7);
         let alter = (p + 1).div_euclid(7);
         let octave = (m - alter - STEP_SEMI[step as usize]).div_euclid(12) - 1;
-        Pitch { step: step as i8, alter: alter as i8, octave: octave as i8 }
+        Pitch { step: step as i8, alter: alter as i8, octave: octave as i8, cents: 0 }
     }
     /// Move by `d` staff steps and `c` semitones, respelling when it would need a triple accidental.
     pub fn transpose(&self, d: i32, c: i32) -> Self {
@@ -92,9 +134,9 @@ impl Pitch {
         let p = Pitch::from_diatonic(self.diatonic() + d, 0);
         let alt = target - p.midi();
         if alt.abs() <= 2 {
-            Pitch { alter: alt as i8, ..p }
+            p.with(Alt::of(alt * 100 + self.cents as i32))
         } else {
-            Pitch::from_midi(target, 0)
+            Pitch::from_midi(target, 0).off(self.cents)
         }
     }
     pub fn name(&self) -> String {
@@ -105,7 +147,8 @@ impl Pitch {
             2 => "x",
             _ => "",
         };
-        format!("{}{}{}", STEP_NAMES[self.step as usize], a, self.octave)
+        let fine = if self.cents == 0 { String::new() } else { format!(" {:+} cents", self.cents) };
+        format!("{}{}{}{fine}", STEP_NAMES[self.step as usize], a, self.octave)
     }
 }
 
@@ -1039,6 +1082,11 @@ pub struct Style {
     pub avoid_collisions: bool,
     pub bar_numbers: bool,
     pub cautionary: bool,
+    /// Quarter tones are written with arrows instead of the signs of Stein and Zimmermann.
+    #[serde(skip_serializing_if = "is_def")]
+    pub quarter_arrows: bool,
+    /// Intervals smaller than a quarter tone say their cents over the sign.
+    pub cents: bool,
     /// H and P over hammer-ons and pull-offs on tablature.
     pub hp_letters: bool,
     /// Natural harmonics are written where the string is touched, not where they sound.
@@ -1066,6 +1114,8 @@ impl Default for Style {
             avoid_collisions: true,
             bar_numbers: true,
             cautionary: true,
+            quarter_arrows: false,
+            cents: true,
             hp_letters: true,
             harm_touch: false,
         }

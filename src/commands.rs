@@ -79,6 +79,12 @@ pub static LIST: &[Command] = &[
     k("pitch.oct.down", "Down an octave", "Pitch", "Ctrl+Down", Line("octave-down"), "8", ""),
     k("pitch.semi.up", "Up a semitone", "Pitch", "Shift+PageUp Alt+Up", Line("semi-up"), "½", "chromatic"),
     k("pitch.semi.down", "Down a semitone", "Pitch", "Shift+PageDown Alt+Down", Line("semi-down"), "½", "chromatic"),
+    k("pitch.quarter.up", "Up a quarter tone", "Pitch", "", Line("semi-up"), "¼", "microtone"),
+    k("pitch.quarter.down", "Down a quarter tone", "Pitch", "", Line("semi-down"), "¼", "microtone"),
+    k("pitch.sixth.up", "Up a sixth of a tone", "Pitch", "", Line("semi-up"), "1/6", "microtone"),
+    k("pitch.sixth.down", "Down a sixth of a tone", "Pitch", "", Line("semi-down"), "1/6", "microtone"),
+    k("pitch.eighth.up", "Up an eighth of a tone", "Pitch", "", Line("semi-up"), "1/8", "microtone arrow"),
+    k("pitch.eighth.down", "Down an eighth of a tone", "Pitch", "", Line("semi-down"), "1/8", "microtone arrow"),
     k("pitch.transpose", "Transpose by an interval", "Pitch", "Shift+T", Line("transpose"), "Transpose", "key interval"),
     k("pitch.respell", "Respell the accidental", "Pitch", "Alt+E", Line("respell"), "Respell", "enharmonic"),
     // writing
@@ -134,6 +140,10 @@ pub static LIST: &[Command] = &[
     k("acc.0", "Natural", "Accidentals", "\\", Music('\u{E261}'), "", ""),
     k("acc.1", "Sharp", "Accidentals", "]", Music('\u{E262}'), "", ""),
     k("acc.2", "Double sharp", "Accidentals", "", Music('\u{E263}'), "", ""),
+    k("acc.q1", "Quarter tone sharp", "Accidentals", "", Music('\u{E282}'), "", "microtone quarter-tone half sharp stein"),
+    k("acc.q-1", "Quarter tone flat", "Accidentals", "", Music('\u{E280}'), "", "microtone quarter-tone half flat"),
+    k("acc.q3", "Three quarter tones sharp", "Accidentals", "", Music('\u{E283}'), "", "microtone three-quarter sesquisharp stein"),
+    k("acc.q-3", "Three quarter tones flat", "Accidentals", "", Music('\u{E281}'), "", "microtone three-quarter sesquiflat zimmermann"),
     k("acc.paren", "Bracketed accidental", "Accidentals", "", Line("paren-acc"), "", "courtesy cautionary parentheses"),
     k("acc.hide", "Hide or show the accidental", "Accidentals", "", Line("hide"), "", ""),
     k("note.tie", "Tie", "Write", "Alt+T", Line("tie"), "", "hold"),
@@ -570,6 +580,7 @@ pub const TABS: &[(&str, &[(&str, &[&str])])] = &[
             ("Notes", &["write.toggle", "note.tie", "grace.1", "grace.2", "note.cue", "note.hide"]),
             ("Tuplets", &["tup.3", "tup.2", "tup.5", "tup.6", "tup.7", "tup.other"]),
             ("Pitch", &["pitch.up", "pitch.down", "pitch.oct.up", "pitch.oct.down", "pitch.semi.up", "pitch.semi.down", "pitch.transpose", "pitch.respell"]),
+            ("Microtones", &["acc.q-3", "acc.q-1", "acc.q1", "acc.q3", "pitch.quarter.up", "pitch.quarter.down", "pitch.sixth.up", "pitch.sixth.down", "pitch.eighth.up", "pitch.eighth.down"]),
             ("Beams and stems", &["beam.auto", "beam.break", "beam.join", "beam.end", "beam.sub", "beam.none", "stem.flip"]),
             ("Bars", &["bars.add", "bars.insert", "bars.many", "bars.delete"]),
             ("Signatures", &["bar.key", "bar.time"]),
@@ -772,6 +783,14 @@ pub enum Ask {
 fn tail<T: std::str::FromStr>(id: &str) -> Option<T> {
     id.rsplit('.').next()?.parse().ok()
 }
+/// The sign an accidental's command writes: `acc.1` a sharp, `acc.q3` three quarter tones up.
+fn written(id: &str) -> Option<Alt> {
+    let a = id.strip_prefix("acc.")?;
+    match a.strip_prefix('q') {
+        Some(q) => q.parse::<i32>().ok().map(|q| Alt::of(q * 50)),
+        Option::None => a.parse::<i8>().ok().map(Alt::from),
+    }
+}
 /// Commands that make sense without an open score.
 pub fn always(id: &str) -> bool {
     id.starts_with("app.") || id.starts_with("pad.") || id.starts_with("tab.") || matches!(id, "file.new" | "file.open" | "file.sample" | "file.backups" | "file.quit" | "play.midi" | "play.hear")
@@ -837,12 +856,12 @@ impl App {
             "players.concert" => return s.concert,
             _ => {}
         }
-        let head = |h: Option<(Head, AccMode, i8)>, id: &str| -> bool {
+        let head = |h: Option<(Head, AccMode, Alt)>, id: &str| -> bool {
             let Some((hd, m, a)) = h else { return false };
             match id {
                 "acc.paren" => m == AccMode::Paren,
                 "acc.hide" => m == AccMode::Hide,
-                _ if id.starts_with("acc.") => a != 0 && tail(id) == Some(a),
+                _ if id.starts_with("acc.") => a != Alt::default() && written(id) == Some(a),
                 _ => Head::ALL.get(tail::<usize>(id).unwrap_or(9)).map_or(false, |x| x.0 == hd),
             }
         };
@@ -866,11 +885,11 @@ impl App {
                 _ if id.starts_with("beam.") => beam_mode(id) == Some(m.beam),
                 _ if id.starts_with("trem.") => tail(id) == Some(m.trem),
                 _ if id.starts_with("dur.") => tail(id) == Some(p.dur.base),
-                _ if id.starts_with("acc.") => p.acc.is_some() && tail(id) == p.acc,
+                _ if id.starts_with("acc.") => p.acc.is_some() && written(id) == p.acc,
                 _ if id.starts_with("voice.") => tail(id) == Some(p.voice),
                 _ if id.starts_with("grace.") => tail(id) == Some(p.grace),
                 _ if id.starts_with("art.") => tail::<u32>(id).map_or(false, |b| p.art >> b & 1 == 1),
-                _ if id.starts_with("head.") => p.head.map_or(false, |h| head(Some((h, AccMode::Auto, 0)), id)),
+                _ if id.starts_with("head.") => p.head.map_or(false, |h| head(Some((h, AccMode::Auto, Alt::default())), id)),
                 _ => false,
             };
         }
@@ -905,7 +924,7 @@ impl App {
             _ if id.starts_with("art.") => tail::<u32>(id).map_or(false, |b| e.art >> b & 1 == 1),
             _ if id.starts_with("acc.") || id.starts_with("head.") => {
                 let (d, c, _) = s.shift_at(t.0, t.1);
-                head(n.map(|n| (n.head, n.acc, n.pitch.transpose(d, c).alter)), id)
+                head(n.map(|n| (n.head, n.acc, n.pitch.transpose(d, c).alt())), id)
             }
             _ => false,
         }
@@ -953,7 +972,7 @@ impl App {
                 self.prefs.ribbon = true;
             }
             ("dur", Some(n)) => self.set_dur(n as i8),
-            ("acc", Some(n)) => self.accidental(n as i8),
+            ("acc", _) if written(id).is_some() => self.accidental(written(id).unwrap()),
             ("tup", Some(n)) => {
                 let compound = self.anchor().map_or(false, |a| self.s().time_at(a.1).compound());
                 let m = match n {
@@ -1147,6 +1166,12 @@ impl App {
             "pitch.oct.down" => self.nudge(false, 1),
             "pitch.semi.up" => self.nudge(true, 2),
             "pitch.semi.down" => self.nudge(false, 2),
+            "pitch.quarter.up" => self.nudge(true, 3),
+            "pitch.quarter.down" => self.nudge(false, 3),
+            "pitch.sixth.up" => self.nudge(true, 4),
+            "pitch.sixth.down" => self.nudge(false, 4),
+            "pitch.eighth.up" => self.nudge(true, 5),
+            "pitch.eighth.down" => self.nudge(false, 5),
             "pitch.transpose" => self.dialog = Some(Dialog::Transpose),
             "pitch.respell" => self.respell(),
             "chord.same" => self.add_mark(MarkKind::Chord(crate::staffdraw::SAME.into())),

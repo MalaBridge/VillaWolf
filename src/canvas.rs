@@ -648,8 +648,8 @@ impl Canvas {
             app.caret = Some(Caret { string: line.clamp(0, lines - 1) as u8, ..app.caret.unwrap() });
             return;
         }
-        let alter = if kind == StaffKind::Percussion { 0 } else { app.pen.acc.unwrap_or(key_alter(key, s.diat.rem_euclid(7) as i8)) };
-        let w = Pitch::from_diatonic(s.diat, alter);
+        let alter = if kind == StaffKind::Percussion { Alt::default() } else { app.pen.acc.unwrap_or(key_alter(key, s.diat.rem_euclid(7) as i8).into()) };
+        let w = Pitch::from_diatonic(s.diat, 0).with(alter);
         match there {
             // Clicking over a chord adds to it; Alt starts afresh.
             Some((_, e)) if !mods.alt => {
@@ -665,7 +665,7 @@ impl Canvas {
                 app.edit("Add note to chord", |sc| {
                     if let Some(x) = sc.event_mut(s.staff, s.bar, v, e.id) {
                         x.notes.push(n);
-                        x.notes.sort_by_key(|n| (n.pitch.midi(), n.pitch.diatonic()));
+                        x.notes.sort_by_key(|n| (n.pitch.tone(), n.pitch.diatonic()));
                     }
                 });
                 app.caret = Some(Caret { staff: s.staff, bar: s.bar, tick: s.tick, string: 0 });
@@ -857,7 +857,7 @@ impl Canvas {
                         let pts: Vec<Pos2> = (0..20).map(|k| k as f32 * std::f32::consts::TAU / 20.0).map(|a| emath::Rot2::from_angle(-0.35) * vec2(a.cos() * r * 0.62, a.sin() * r * 0.43)).map(|v| c + v).collect();
                         p.add(egui::Shape::convex_polygon(pts, if app.pen.dur.base < 2 { Color32::TRANSPARENT } else { red.gamma_multiply(0.6) }, Stroke::new(1.5_f32, red)));
                         let (d, cc, key) = app.s().shift_at(g.staff, g.bar);
-                        let w = Pitch::from_diatonic(g.diat, if st.kind == StaffKind::Percussion { 0 } else { app.pen.acc.unwrap_or(key_alter(key, g.diat.rem_euclid(7) as i8)) });
+                        let w = Pitch::from_diatonic(g.diat, 0).with(if st.kind == StaffKind::Percussion { Alt::default() } else { app.pen.acc.unwrap_or(key_alter(key, g.diat.rem_euclid(7) as i8).into()) });
                         let name = if st.kind == StaffKind::Percussion {
                             let q = w.transpose(-d, -cc);
                             let m = drum_midi(&q, drum_head(g.diat));

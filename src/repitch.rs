@@ -17,14 +17,17 @@ pub struct Ground {
     drums: bool,
 }
 
+/// Small steps, by how many of them make a whole tone: quarter, sixth and eighth tones.
+pub const GRIDS: [i32; 3] = [4, 6, 8];
+
 impl Score {
     /// All notes one sound is written with, `h` among them.
     pub fn tied(&self, h: Head) -> Vec<Head> {
         let (staff, voice) = (h.0, h.2);
         let evs = |bar: usize| self.cell(staff, bar).voices[voice].as_slice();
         let Some(at) = evs(h.1).iter().position(|e| e.id == h.3) else { return vec![] };
-        let Some(key) = evs(h.1)[at].notes.get(h.4).map(|n| n.pitch.midi()) else { return vec![] };
-        let same = |e: &Event| e.notes.iter().position(|n| n.pitch.midi() == key);
+        let Some(key) = evs(h.1)[at].notes.get(h.4).map(|n| n.pitch.tone()) else { return vec![] };
+        let same = |e: &Event| e.notes.iter().position(|n| n.pitch.tone() == key);
         let mut out = vec![h];
         let (mut bar, mut i, mut n) = (h.1, at, h.4);
         while evs(bar)[i].notes[n].tie {
@@ -109,7 +112,7 @@ impl App {
                     }
                 }
                 let mut order: Vec<usize> = (0..e.notes.len()).collect();
-                order.sort_by_key(|i| (e.notes[*i].pitch.midi(), e.notes[*i].pitch.diatonic()));
+                order.sort_by_key(|i| (e.notes[*i].pitch.tone(), e.notes[*i].pitch.diatonic()));
                 e.notes = order.iter().map(|i| e.notes[*i].clone()).collect();
                 went.extend(order.iter().enumerate().map(|(to, from)| ((k.3, *from), to)));
             }
@@ -138,7 +141,8 @@ impl App {
             self.hear(first.0, first.1, &notes);
         }
     }
-    /// Move the selected notes: 0 = staff steps, 1 = octaves, 2 = semitones. Rests move on the page.
+    /// Move the selected notes: 0 = staff steps, 1 = octaves, 2 = semitones,
+    /// from 3 on the small steps of [`GRIDS`]. Rests move on the page.
     pub fn nudge_sel(&mut self, k: i32, how: u8) {
         let t = self.targets();
         if t.is_empty() {
@@ -168,8 +172,16 @@ impl App {
                     if old.midi() + k == plain.midi() {
                         plain
                     } else {
-                        Pitch::from_midi_dir(old.midi() + k, k > 0)
+                        Pitch::from_midi_dir(old.midi() + k, k > 0).off(old.cents)
                     }
+                }
+                3.. if !g.drums => {
+                    // From one step of the grid to the next, with the nearest letter once the sign gets heavy.
+                    let n = GRIDS[how as usize - 3];
+                    let to = |t: i32| (((t * n) as f32 / 200.0).round() as i32 + k) as f32 * 200.0 / n as f32;
+                    let (d, a) = (old.diatonic(), to(old.alt().total()).round() as i32);
+                    let near = [d, d + a.signum()].into_iter().map(|q| (q, a + Pitch::from_diatonic(d, 0).tone() - Pitch::from_diatonic(q, 0).tone())).find(|x| x.1.abs() <= 150);
+                    near.map_or(old, |(q, a)| Pitch::from_diatonic(q, 0).with(Alt::of(a)))
                 }
                 _ => {
                     let nd = old.transpose(g.d, g.c).diatonic() + k;
@@ -185,11 +197,20 @@ impl App {
             self.undo.pop();
         }
     }
-    pub fn set_alter(&mut self, a: i8) {
+    pub fn set_alter(&mut self, a: Alt) {
         self.repitch("Change accidental", |n, g, own| {
             let w = n.pitch.transpose(g.d, g.c);
-            n.pitch = Pitch { alter: a, ..w }.transpose(-g.d, -g.c);
-            n.acc = if own && a == w.alter && n.acc == AccMode::Auto { AccMode::Show } else { AccMode::Auto };
+            n.pitch = w.with(a).transpose(-g.d, -g.c);
+            n.acc = if own && a == w.alt() && n.acc == AccMode::Auto { AccMode::Show } else { AccMode::Auto };
+        });
+    }
+    /// So many cents above or below the sign that is written.
+    pub fn set_cents(&mut self, cents: i32) {
+        self.repitch("Fine tuning", |n, g, _| {
+            if !g.drums {
+                let w = n.pitch.transpose(g.d, g.c);
+                n.pitch = w.with(Alt::of(w.alter as i32 * 100 + cents)).transpose(-g.d, -g.c);
+            }
         });
     }
     /// Sharper or flatter by so many half steps, on the same line or space.
@@ -247,7 +268,7 @@ mod tests {
             a.nudge_sel(-1, 1);
             assert_eq!((keys(&a, 0), keys(&a, 1)), (vec![vec![48, 64]; 2], vec![vec![48, 64], vec![48], vec![]]), "{from:?}");
             assert!(a.s().cell(0, 0).voices[0][1].notes[0].tie);
-            a.accidental(1);
+            a.accidental(1.into());
             assert_eq!(keys(&a, 1)[1], [49]);
             a.undo();
             a.undo();
@@ -257,6 +278,54 @@ mod tests {
         take(&mut a, &[(0, 0, 1)]);
         a.nudge_sel(1, 2);
         assert_eq!(keys(&a, 0), [[60, 65], [60, 64]]);
+    }
+    #[test]
+    fn small_steps_and_signs() {
+        let mut a = app("c4:q f#4:q b3+c4:h");
+        let tones = |a: &App, i: usize| a.s().cell(0, 0).voices[0][i].notes.iter().map(|n| (n.pitch.step, n.pitch.alt().total())).collect::<Vec<_>>();
+        take(&mut a, &[(0, 0, 0)]);
+        a.run("acc.q1");
+        assert_eq!(tones(&a, 0), [(0, 50)]);
+        assert!(a.is_on("acc.q1") && !a.is_on("acc.q-1"));
+        // Up by quarter tones, and on to the next letter when the sign would get too heavy.
+        for want in [(0, 100), (0, 150), (1, 0), (1, 50)] {
+            a.run("pitch.quarter.up");
+            assert_eq!(tones(&a, 0), [want]);
+        }
+        a.run("acc.0");
+        for want in [(1, -33), (1, -67), (1, -100)] {
+            a.run("pitch.sixth.down");
+            assert_eq!(tones(&a, 0), [want], "sixths of a tone add up");
+        }
+        // Another name for the same sound.
+        take(&mut a, &[(0, 1, 0)]);
+        a.run("acc.q3");
+        a.run("pitch.respell");
+        assert_eq!(tones(&a, 1), [(4, -50)]);
+        // Other changes keep what is between the keys.
+        a.run("pitch.semi.up");
+        a.run("pitch.oct.up");
+        assert_eq!(a.s().cell(0, 0).voices[0][1].notes[0].pitch.tone(), 7950);
+        a.set_cents(10);
+        assert_eq!(a.s().cell(0, 0).voices[0][1].notes[0].pitch.cents, 10);
+        a.undo();
+        a.undo();
+        a.undo();
+        // Lower notes stay lower in a chord, by sound and not by key.
+        take(&mut a, &[(0, 2, 0)]);
+        a.set_cents(30);
+        assert_eq!(tones(&a, 2), [(6, 30), (0, 0)]);
+    }
+    #[test]
+    fn a_quarter_tone_isnt_tied_to_its_neighbour() {
+        let mut a = app("c4:h c4:h");
+        tie(&mut a, &[(0, 0, 0)]);
+        take(&mut a, &[(0, 1, 0)]);
+        a.set_cents(50);
+        assert_eq!(a.s().cell(0, 0).voices[0].iter().map(|e| e.notes[0].pitch.cents).collect::<Vec<_>>(), [50, 50], "tied notes go together");
+        a.edit("one", |s| s.cell_mut(0, 0).voices[0][1].notes[0].pitch.cents = 0);
+        a.edit("ties", |s| s.fix_ties(0));
+        assert!(!a.s().cell(0, 0).voices[0][0].notes[0].tie);
     }
     #[test]
     fn two_notes_of_a_chord_move_at_once() {

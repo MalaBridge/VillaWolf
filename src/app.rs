@@ -40,7 +40,7 @@ pub struct Caret {
 #[derive(Clone, Debug)]
 pub struct Pen {
     pub dur: Dur,
-    pub acc: Option<i8>,
+    pub acc: Option<Alt>,
     pub art: u32,
     pub voice: usize,
     /// 0 normal, 1 slashed grace, 2 plain grace
@@ -1251,13 +1251,13 @@ impl App {
     }
     /// One note now, with the sound of this program.
     pub fn tap(&self, program: u8, instr: Option<&Instrument>, key: u8, vel: f32, dur: f64) {
-        self.tap_as(program, instr, key, vel, dur, Default::default());
+        self.tap_as(program, instr, key, 0.0, vel, dur, Default::default());
     }
-    pub fn tap_as(&self, program: u8, instr: Option<&Instrument>, key: u8, vel: f32, dur: f64, tone: crate::strings::Tone) {
+    pub fn tap_as(&self, program: u8, instr: Option<&Instrument>, key: u8, fine: f32, vel: f32, dur: f64, tone: crate::strings::Tone) {
         use crate::lobo::read::{Inst, Manner};
         let inst = instr.map_or_else(|| Inst::of_program(program), Inst::of);
         let manner = Manner { inst, vib: 0.6, ..Default::default() };
-        self.speaker.send(Msg::Tap(crate::perform::Hit { dur, ticks: Q, key, vel, program, manner, tone, ..Default::default() }));
+        self.speaker.send(Msg::Tap(crate::perform::Hit { dur, ticks: Q, key, vel, program, manner, tone, curve: if fine == 0.0 { vec![] } else { vec![(0.0, fine)] }, ..Default::default() }));
     }
     pub fn channels(&self) -> Vec<Channel> {
         let s = self.s();

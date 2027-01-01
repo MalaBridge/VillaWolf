@@ -623,6 +623,61 @@ fn old_guitars_gain_the_other_staff() {
     assert_eq!((a.view().staves, a.s().source(1)), (vec![1], 0));
 }
 #[test]
+fn microtones_are_written_heard_and_kept() {
+    use crate::engrave::{analyse, sign, small_print};
+    let mut s = blank("t", "", &["violin", "clarinet-bb"], 2, TimeSig::new(4, 4), 0, 60.0);
+    for st in 0..2 {
+        sample::put_bars(&mut s, st, 0, 0, "c5:q c5:q c5:q c5+e5:q | g4:h a4:h");
+        for (i, n, t) in [(0, 0, 50), (1, 0, 50), (2, 0, -33), (3, 1, -150)] {
+            let p = &mut s.cell_mut(st, 0).voices[0][i].notes[n].pitch;
+            *p = p.with(Alt::of(t));
+        }
+    }
+    // The sign holds for the bar, and a changed one or a natural is written again.
+    let signs = |st: usize| analyse(&s, st)[0].chords.iter().map(|c| c.heads.iter().map(|h| h.acc.map(|a| a.0.total())).collect::<Vec<_>>()).collect::<Vec<_>>();
+    let (cl, vn) = (s.staves.iter().position(|x| x.player == s.players.iter().find(|p| p.instr.trans != (0, 0)).unwrap().id).unwrap(), s.players.iter().position(|p| p.instr.trans == (0, 0)).unwrap());
+    assert_eq!(signs(vn), [vec![Some(50)], vec![None], vec![Some(-33)], vec![Some(0), Some(-150)]]);
+    assert_eq!(signs(cl)[3], [Some(0), Some(-50)], "what sounds three quarters under E is written a quarter under F");
+    assert_eq!((sign(Alt::of(50), &s.style), sign(Alt::of(-33), &s.style)), ('\u{E282}', '\u{E2CC}'));
+    assert_eq!(small_print(Alt::of(25), &s.style).as_deref(), Some("+25"));
+    assert_eq!(small_print(Alt::of(50), &s.style), None);
+    // Heard: each note of a chord has its own pitch.
+    for full in [false, true] {
+        let p = crate::perform::perform_as(&s, full);
+        let at = |t: f64| {
+            let mut v: Vec<i32> = p.hits.iter().filter(|h| h.player == 0 && (h.at - t).abs() < 0.05).map(|h| h.key as i32 * 100 + h.curve.first().map_or(0, |c| (c.1 * 100.0).round() as i32)).collect();
+            v.sort();
+            v
+        };
+        assert_eq!([at(0.0), at(1.0), at(2.0), at(3.0)], [vec![7250], vec![7250], vec![7167], vec![7200, 7450]], "full: {full}");
+    }
+    // Kept in files.
+    let json = serde_json::to_string(&s).unwrap();
+    let back: Score = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, s);
+    let (xml, _) = crate::musicxml::import(crate::musicxml::export(&s).0.as_bytes()).unwrap();
+    for st in 0..2 {
+        let tones = |s: &Score| s.cell(st, 0).voices[0].iter().flat_map(|e| e.notes.iter().map(|n| (n.pitch.diatonic(), n.pitch.tone()))).collect::<Vec<_>>();
+        assert_eq!(tones(&xml), tones(&s));
+    }
+    // In MIDI the two notes of the chord stand on channels of their own.
+    let data = crate::files::midi(&s);
+    let smf = midly::Smf::parse(&data).unwrap();
+    let (mut t, mut wheel, mut heard) = (0, [0.0f32; 16], vec![]);
+    for e in &smf.tracks[1] {
+        t += e.delta.as_int();
+        if let midly::TrackEventKind::Midi { channel, message } = e.kind {
+            match message {
+                midly::MidiMessage::PitchBend { bend } => wheel[channel.as_int() as usize] = bend.as_f32() * 2.0,
+                midly::MidiMessage::NoteOn { key, .. } => heard.push((t / 480, ((key.as_int() as f32 + wheel[channel.as_int() as usize]) * 100.0).round() as i32)),
+                _ => {}
+            }
+        }
+    }
+    heard.sort();
+    assert_eq!(heard, [(0, 7250), (1, 7250), (2, 7167), (3, 7200), (3, 7450), (4, 6700), (6, 6900)]);
+}
+#[test]
 fn guitar_and_transposing_entry() {
     let mut a = App::new(Prefs::default(), true);
     a.open_score(blank("t", "", &["guitar-tab", "clarinet-bb"], 4, TimeSig::new(4, 4), 0, 100.0), None, true);

@@ -132,13 +132,13 @@ pub struct HeadL {
     pub pos: i32,
     pub n: usize,
     /// Accidental: alteration and whether it is bracketed.
-    pub acc: Option<(i8, bool)>,
+    pub acc: Option<(Alt, bool)>,
     pub acc_x: f32,
     pub x: f32,
     /// Another head than the note's own.
     pub head: Option<Head>,
     /// Where an artificial harmonic sounds: place and accidental, in brackets.
-    pub sounds: Option<(i32, Option<i8>)>,
+    pub sounds: Option<(i32, Option<Alt>)>,
 }
 /// The open diamond where a stopped string is touched. Stands for a second head of the same note.
 pub const TOUCH: Head = Head::Headless;
@@ -187,6 +187,36 @@ pub fn acc_char(a: i8) -> char {
         1 => '\u{E262}',
         _ => '\u{E263}',
     }
+}
+/// The sign for any distance from the plain note. Quarter tones have signs of their own, or
+/// arrows; whatever lies between gets the nearest ordinary sign with one arrow, or two from a
+/// sixth of a tone on.
+pub fn sign(a: Alt, st: &Style) -> char {
+    let i = (a.half.clamp(-2, 2) + 2) as u32;
+    if a.cents == 0 {
+        return acc_char(a.half);
+    }
+    let own = match a.total() {
+        -150 => Some(['\u{E281}', '\u{E271}']),
+        -50 => Some(['\u{E280}', '\u{E273}']),
+        50 => Some(['\u{E282}', '\u{E272}']),
+        150 => Some(['\u{E283}', '\u{E274}']),
+        _ => None,
+    };
+    if let Some(c) = own {
+        return c[st.quarter_arrows as usize];
+    }
+    let row = match (a.cents > 0, a.cents.unsigned_abs() > 29) {
+        (false, false) => 0xE2C0,
+        (true, false) => 0xE2C5,
+        (false, true) => 0xE2CA,
+        (true, true) => 0xE2CF,
+    };
+    char::from_u32(row + i).unwrap()
+}
+/// What is written over a note whose sign that can't say the whole distance.
+pub fn small_print(a: Alt, st: &Style) -> Option<String> {
+    (st.cents && a.cents != 0 && a.cents.unsigned_abs() != 50).then(|| format!("{:+}", a.cents).replace('-', "\u{2212}"))
 }
 /// Glyph width in staff spaces.
 pub fn gw(c: char) -> f32 {
@@ -322,7 +352,7 @@ pub fn finish_chord(c: &mut Ch, st: &Style) {
     for i in (0..n).rev() {
         let Some((a, paren)) = c.heads[i].acc else { continue };
         let p = c.heads[i].pos;
-        let aw = (gw(acc_char(a)) + if paren { 1.0 } else { 0.0 }) * c.k;
+        let aw = (gw(sign(a, st)) + if paren { 1.0 } else { 0.0 }) * c.k;
         let col = cols.iter().position(|(_, ps)| ps.iter().all(|q| (p - q).abs() >= 6)).unwrap_or_else(|| {
             let x = cols.last().map_or(base_left + st.acc_note_gap, |l| l.0 + st.acc_gap);
             cols.push((x, vec![]));
@@ -368,7 +398,7 @@ pub fn finish_chord(c: &mut Ch, st: &Style) {
     if c.ev.arpeggio {
         c.left += 1.0;
     }
-    c.left += c.ev.grace.iter().map(|g| 1.3 + if g.notes.iter().any(|n| n.pitch.alter != 0) { 0.7 } else { 0.0 }).sum::<f32>() + if c.ev.grace.is_empty() { 0.0 } else { 0.5 };
+    c.left += c.ev.grace.iter().map(|g| 1.3 + if g.notes.iter().any(|n| n.pitch.alt() != Alt::default()) { 0.7 } else { 0.0 }).sum::<f32>() + if c.ev.grace.is_empty() { 0.0 } else { 0.5 };
     c.right = right;
 }
 pub fn rest_char(base: i8) -> char {
@@ -431,7 +461,7 @@ pub fn analyse<'a>(s: &'a Score, staff: usize) -> Vec<StaffBar<'a>> {
         .collect();
     let barres: Vec<(usize, Tick)> = s.spans.iter().filter(|x| x.staff == s.staves[src].id && x.kind == SpanKind::Barre && x.text.contains('C')).map(|x| (x.b0, x.t0)).collect();
     let mut tied: Vec<(usize, i32)> = vec![];
-    let mut prev_alt: HashMap<i32, i8> = HashMap::new();
+    let mut prev_alt: HashMap<i32, Alt> = HashMap::new();
     let mut out = Vec::with_capacity(s.bars.len());
     for (b, bar) in s.bars.iter().enumerate() {
         let cell: &Cell = &s.staves[src].cells[b];
@@ -465,7 +495,7 @@ pub fn analyse<'a>(s: &'a Score, staff: usize) -> Vec<StaffBar<'a>> {
             }
         }
         chords.sort_by_key(|c| (c.t, c.v));
-        let mut alt: HashMap<i32, i8> = HashMap::new();
+        let mut alt: HashMap<i32, Alt> = HashMap::new();
         let mut next_tied: Vec<(usize, i32)> = vec![];
         let mut cur: [Vec<i32>; 4] = Default::default();
         for (v, m) in tied.drain(..) {
@@ -481,7 +511,7 @@ pub fn analyse<'a>(s: &'a Score, staff: usize) -> Vec<StaffBar<'a>> {
                 if let Some(note) = ch.ev.notes.first() {
                     ch.heads.push(HeadL { pos: if kick { st.lines.max(1) as i32 + 1 } else { 0 }, n: 0, acc: None, acc_x: 0.0, x: 0.0, head: None, sounds: None });
                     if note.tie {
-                        cur[ch.v].push(note.pitch.midi());
+                        cur[ch.v].push(note.pitch.tone());
                     }
                 }
                 ch.multi |= kick;
@@ -494,24 +524,25 @@ pub fn analyse<'a>(s: &'a Score, staff: usize) -> Vec<StaffBar<'a>> {
                 let diat = w.diatonic() + oct;
                 let mut acc = None;
                 if st.kind == StaffKind::Standard {
-                    let k = key_alter(wkey, w.step);
+                    let k = Alt::from(key_alter(wkey, w.step));
+                    let own = w.alt();
                     let now = alt.get(&diat).copied().unwrap_or(k);
-                    let tied_in = was.contains(&note.pitch.midi());
-                    let need = now != w.alter && !tied_in;
-                    let caution = s.style.cautionary && !need && !tied_in && !alt.contains_key(&diat) && prev_alt.get(&diat).map_or(false, |a| *a != w.alter);
+                    let tied_in = was.contains(&note.pitch.tone());
+                    let need = now != own && !tied_in;
+                    let caution = s.style.cautionary && !need && !tied_in && !alt.contains_key(&diat) && prev_alt.get(&diat).map_or(false, |a| *a != own);
                     acc = match note.acc {
-                        AccMode::Auto if need || caution => Some((w.alter, false)),
+                        AccMode::Auto if need || caution => Some((own, false)),
                         AccMode::Auto | AccMode::Hide => None,
-                        AccMode::Show => Some((w.alter, false)),
-                        AccMode::Paren => Some((w.alter, true)),
+                        AccMode::Show => Some((own, false)),
+                        AccMode::Paren => Some((own, true)),
                     };
                     if !tied_in {
-                        alt.insert(diat, w.alter);
+                        alt.insert(diat, own);
                     }
                 }
                 let at = |p: Pitch| {
                     let w = p.transpose(d, c);
-                    (staff_pos(w.diatonic() + oct, cl, st.lines), (w.alter != key_alter(wkey, w.step)).then_some(w.alter))
+                    (staff_pos(w.diatonic() + oct, cl, st.lines), (w.alt() != key_alter(wkey, w.step).into()).then_some(w.alt()))
                 };
                 ch.heads.push(HeadL { pos: staff_pos(diat, cl, st.lines), n, acc, acc_x: 0.0, x: 0.0, head: harm.map(|_| Head::Diamond).filter(|_| !matches!(harm, Some(Some(_)))), sounds: None });
                 if let Some(Some((touch, sound))) = harm {
@@ -519,7 +550,7 @@ pub fn analyse<'a>(s: &'a Score, staff: usize) -> Vec<StaffBar<'a>> {
                     ch.heads.push(HeadL { pos, n, acc: a.map(|a| (a, false)), acc_x: 0.0, x: 0.0, head: Some(TOUCH), sounds: Some(at(sound)) });
                 }
                 if note.tie {
-                    cur[ch.v].push(note.pitch.midi());
+                    cur[ch.v].push(note.pitch.tone());
                 }
             }
             ch.heads.sort_by_key(|h| h.pos);
@@ -535,7 +566,7 @@ pub fn analyse<'a>(s: &'a Score, staff: usize) -> Vec<StaffBar<'a>> {
         }
         tied = next_tied;
         // Only alterations away from the key are worth a reminder in the next bar.
-        prev_alt = alt.into_iter().filter(|(d, a)| *a != key_alter(wkey, d.rem_euclid(7) as i8)).collect();
+        prev_alt = alt.into_iter().filter(|(d, a)| *a != key_alter(wkey, d.rem_euclid(7) as i8).into()).collect();
         beam_groups(&mut chords, ts);
         for c in &mut chords {
             c.barre = barres.contains(&(b, c.t));
