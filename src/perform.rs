@@ -22,6 +22,8 @@ pub struct Hit {
     pub program: u8,
     /// Pitch over time: (part of the length, half steps away from `key`). Empty stays on the key.
     pub curve: Vec<(f32, f32)>,
+    /// Half steps the whole note is off `key`: microtones. Already part of `curve`.
+    pub fine: f32,
     pub tone: Tone,
     /// The string it is played on, counted from 1; 0 where that doesn't matter.
     pub lane: u8,
@@ -359,7 +361,7 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
         let mut stirs: Vec<(usize, f64, f64)> = vec![];
         for v in 0..4 {
             // Notes still ringing because of a tie: key → index of the hit.
-            let mut open: HashMap<u8, usize> = HashMap::new();
+            let mut open: HashMap<(u8, i8), usize> = HashMap::new();
             // Where the last note ended, for slurs, and where a slide arrives.
             let mut was_until: Tick = -1;
             let mut slid: Option<Tick> = None;
@@ -517,7 +519,8 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
                         let back = d * (gn - gi) as f64;
                         for n in &g.notes {
                             let tk = (t - (gn - gi) as i64 * Q / 8).max(-pass.tick);
-                            push(&mut p, a - back, d, n.pitch.midi().clamp(0, 127) as u8, vel * 0.85, tk, Q / 8);
+                            let h = push(&mut p, a - back, d, n.pitch.midi().clamp(0, 127) as u8, vel * 0.85, tk, Q / 8);
+                            p.hits[h].fine = n.pitch.cents as f32 / 100.0;
                         }
                     }
                     // On the snare, brushes go round as long as a note lasts, once every beat.
@@ -555,9 +558,12 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
                         let a = if matches!(key, 37 | 38 | 40) { a + back } else { a };
                         let ghost = note.paren && (st.kind == StaffKind::Percussion || tab.is_some());
                         let vel = if ghost { vel * GHOST } else { vel };
+                        let fine = if st.kind == StaffKind::Percussion { 0 } else { note.pitch.cents };
+                        let same = (key, fine);
+                        let fine = fine as f32 / 100.0;
                         let stop = if tied { z } else { (a + (z - a) * gate).max(ring.unwrap_or(0.0)) };
                         let tks = if tied { len } else { (len as f64 * gate.min(1.0)) as Tick };
-                        if let Some(&h) = was.get(&key) {
+                        if let Some(&h) = was.get(&same) {
                             // Tied over: lengthen what is already sounding.
                             let hit = &mut p.hits[h];
                             hit.dur = stop - hit.at;
@@ -569,7 +575,7 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
                             }
                             touches.extend(touch(h, i, a));
                             if tied {
-                                open.insert(key, h);
+                                open.insert(same, h);
                             }
                             continue;
                         }
@@ -578,7 +584,7 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
                             p.hits[h].manner.way = Way::Stir;
                             stirs.push((h, a - sec(t - t % Q), sec(t - t % Q + Q) - sec(t - t % Q)));
                             if tied {
-                                open.insert(key, h);
+                                open.insert(same, h);
                             }
                             continue;
                         }
@@ -593,7 +599,7 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
                                 let y = a + (z - a) * q / total;
                                 let ka = (key as i32 + off).clamp(0, 127) as u8;
                                 let h = push(&mut p, x, (y - x) * 0.96, ka, vel * if j == 0 { 1.0 } else { 0.9 }, t + len * j as i64 / n, len / n);
-                                p.hits[h].tone = tone(note);
+                                (p.hits[h].tone, p.hits[h].fine) = (tone(note), fine);
                                 if full {
                                     let trem = e.trem > 0 && fig.iter().all(|f| f.0 == 0);
                                     let m = &mut p.hits[h].manner;
@@ -614,10 +620,10 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
                             continue;
                         }
                         let h = push(&mut p, a + roll * ord as f64, stop - a, key, vel, t, tks);
-                        (p.hits[h].tone, p.hits[h].fade) = (tone(note), e.play.fade);
+                        (p.hits[h].tone, p.hits[h].fade, p.hits[h].fine) = (tone(note), e.play.fade, fine);
                         touches.extend(touch(h, i, a + roll * ord as f64));
                         if tied {
-                            open.insert(key, h);
+                            open.insert(same, h);
                         }
                         if full {
                             p.hits[h].manner.line += ord as u16;
@@ -630,16 +636,16 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
                         }
                         // Slides run through the notes in between during the last third.
                         if let Some(g) = glisses.iter().find(|g| (g.b0, g.t0) == (b, t)) {
-                            let to = s.cell(si, g.b1).voices[v].iter().scan(0, |q, e| { let r = (*q, e); *q += e.ticks(); Some(r) }).find(|x| x.0 == g.t1).and_then(|x| x.1.notes.first().map(|n| n.pitch.midi()));
+                            let to = s.cell(si, g.b1).voices[v].iter().scan(0, |q, e| { let r = (*q, e); *q += e.ticks(); Some(r) }).find(|x| x.0 == g.t1).and_then(|x| x.1.notes.first().map(|n| n.pitch.tone()));
                             if let (Some(to), true) = (to, glides && tab.is_none()) {
                                 let hit = &mut p.hits[h];
                                 hit.dur = z - hit.at;
                                 hit.curve.push((0.45, 0.0));
-                                hit.curve.push((0.98, (to - key as i32) as f32));
+                                hit.curve.push((0.98, (to - key as i32 * 100) as f32 / 100.0 - fine));
                                 // The note it arrives at grows out of it.
                                 slid = Some(s.bar_start(g.b1) + g.t1);
                             } else if let Some(to) = to {
-                                let from = key as i32;
+                                let (from, to) = (key as i32, (to as f32 / 100.0).round() as i32);
                                 let n = (to - from).abs().max(1);
                                 let begin = a + (z - a) * 0.55;
                                 p.hits[h].dur = begin - a;
@@ -673,6 +679,12 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
             hit.manner.swell = list.iter().map(|x| (((x.0 - hit.at) / hit.dur) as f32, x.1)).filter(|x| x.0 <= 1.001).collect();
         }
         crate::strings::play(&mut p.hits, &mut touches, &stops);
+    }
+    for h in p.hits.iter_mut().filter(|h| h.fine != 0.0) {
+        h.curve.iter_mut().for_each(|c| c.1 += h.fine);
+        if h.curve.first().is_none_or(|c| c.0 > 0.0) {
+            h.curve.insert(0, (0.0, h.fine));
+        }
     }
     p.hits.sort_by(|a, b| a.at.total_cmp(&b.at));
     if full {

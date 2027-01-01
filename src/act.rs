@@ -29,9 +29,9 @@ impl App {
             let base = from - from.rem_euclid(7) + step as i32;
             [base - 7, base, base + 7].into_iter().min_by_key(|d| ((d - from).abs(), *d)).unwrap()
         };
-        let alter = if perc { 0 } else { self.pen.acc.unwrap_or(key_alter(key, step)) };
+        let alter: Alt = if perc { Alt::default() } else { self.pen.acc.unwrap_or(key_alter(key, step).into()) };
         if !add && self.caret.is_some() {
-            return self.write(Pitch::from_diatonic(near(last.diatonic()), alter));
+            return self.write(Pitch::from_diatonic(near(last.diatonic()), 0).with(alter));
         }
         let tg: Vec<Target> = if self.caret.is_some() { self.prev_event().into_iter().collect() } else { self.targets() };
         if tg.is_empty() {
@@ -68,7 +68,7 @@ impl App {
                         di += 7;
                     }
                 }
-                let p = Pitch::from_diatonic(di, alter).transpose(-d, -c);
+                let p = Pitch::from_diatonic(di, 0).with(alter).transpose(-d, -c);
                 let mut note = Note::new(p);
                 if perc {
                     note.head = drum_head(di);
@@ -76,7 +76,7 @@ impl App {
                 heard = Some(note.clone());
                 let at = if add || e.is_rest() {
                     e.notes.push(note);
-                    e.notes.sort_by_key(|n| (n.pitch.midi(), n.pitch.diatonic()));
+                    e.notes.sort_by_key(|n| (n.pitch.tone(), n.pitch.diatonic()));
                     e.notes.iter().position(|n| n.pitch == p).unwrap_or(0)
                 } else {
                     let n = n.min(e.notes.len() - 1);
@@ -376,7 +376,7 @@ impl App {
             if let Some(x) = s.event_mut(t.0, t.1, t.2, t.3) {
                 fr.iter().for_each(|f| x.notes[f.0].string = Some(f.1));
                 x.notes[n].pitch = p;
-                x.notes.sort_by_key(|n| n.pitch.midi());
+                x.notes.sort_by_key(|n| n.pitch.tone());
             }
             s.fix_ties(t.0);
         });
@@ -427,7 +427,7 @@ impl App {
                 fr.iter().for_each(|f| x.notes[f.0].string = Some(f.1));
                 x.notes.retain(|n| n.string != Some(c.string));
                 x.notes.push(note);
-                x.notes.sort_by_key(|n| n.pitch.midi());
+                x.notes.sort_by_key(|n| n.pitch.tone());
             }
         });
     }
@@ -458,7 +458,7 @@ impl App {
                 _ => Tone::Plain,
             };
             let soft = drums && n.paren || tone == Tone::Dead && n.paren;
-            self.tap_as(instr.program, Some(instr), key, if soft { 0.65 * GHOST } else { 0.65 }, 0.35, tone);
+            self.tap_as(instr.program, Some(instr), key, if drums { 0.0 } else { n.pitch.cents as f32 / 100.0 }, if soft { 0.65 * GHOST } else { 0.65 }, 0.35, tone);
         }
     }
     /// A key pressed on a MIDI keyboard.
@@ -477,7 +477,7 @@ impl App {
                 if let Some(e) = s.event_mut(x.0, x.1, x.2, x.3) {
                     if !e.notes.iter().any(|n| n.pitch.midi() == key as i32) {
                         e.notes.push(Note::new(p));
-                        e.notes.sort_by_key(|n| n.pitch.midi());
+                        e.notes.sort_by_key(|n| n.pitch.tone());
                     }
                 }
             });
@@ -614,7 +614,7 @@ impl App {
             self.say("Some notes only grew as far as the next note.");
         }
     }
-    pub fn accidental(&mut self, a: i8) {
+    pub fn accidental(&mut self, a: Alt) {
         if self.caret.is_some() {
             self.pen.acc = if self.pen.acc == Some(a) { None } else { Some(a) };
             return;
@@ -837,13 +837,13 @@ impl App {
             "acc.paren" => self.heads("Bracketed accidental", |n| n.acc = if n.acc == AccMode::Paren { AccMode::Auto } else { AccMode::Paren }),
             "acc.hide" => self.heads("Hide accidental", |n| n.acc = if n.acc == AccMode::Hide { AccMode::Auto } else { AccMode::Hide }),
             "respell" => self.heads("Respell", |n| {
-                let (m, d) = (n.pitch.midi(), n.pitch.diatonic());
+                let (m, d) = (n.pitch.tone(), n.pitch.diatonic());
                 // Prefer the direction the accidental already leans.
-                let ways = if n.pitch.alter > 0 { [d + 1, d - 1] } else { [d - 1, d + 1] };
+                let ways = if n.pitch.alt().total() > 0 { [d + 1, d - 1] } else { [d - 1, d + 1] };
                 for q in ways {
-                    let a = m - Pitch::from_diatonic(q, 0).midi();
-                    if a.abs() <= 1 {
-                        n.pitch = Pitch::from_diatonic(q, a as i8);
+                    let a = m - Pitch::from_diatonic(q, 0).tone();
+                    if a.abs() <= 150 {
+                        n.pitch = Pitch::from_diatonic(q, 0).with(Alt::of(a));
                         return;
                     }
                 }
@@ -1209,7 +1209,7 @@ impl App {
                             n.pitch = Pitch::from_diatonic(d, key_alter(key, d.rem_euclid(7) as i8));
                             n.string = None;
                         }
-                        e.2.notes.sort_by_key(|n| n.pitch.midi());
+                        e.2.notes.sort_by_key(|n| n.pitch.tone());
                     }
                 }
                 _ => {}
@@ -1258,11 +1258,11 @@ impl App {
         for (_, t, e) in from.staves[1..].iter().flat_map(|o| o.events.iter()) {
             if let Some(x) = one.staves[0].events.iter_mut().find(|x| x.1 == *t && x.0 == 0) {
                 for n in &e.notes {
-                    if !x.2.notes.iter().any(|m| m.pitch.midi() == n.pitch.midi()) {
+                    if !x.2.notes.iter().any(|m| m.pitch.tone() == n.pitch.tone()) {
                         x.2.notes.push(Note { tie: false, ..n.clone() });
                     }
                 }
-                x.2.notes.sort_by_key(|n| n.pitch.midi());
+                x.2.notes.sort_by_key(|n| n.pitch.tone());
             }
         }
         self.edit("Gather into chords", |s| s.paste(&one, r.s0, r.a.0, r.a.1, false));
@@ -1798,7 +1798,7 @@ fn add_interval(notes: &mut Vec<Note>, from: Option<usize>, by: i32, up: bool, (
         return i;
     }
     notes.push(Note { head: if perc { drum_head(di) } else { notes[i].head }, ..Note::new(p) });
-    notes.sort_by_key(|n| (n.pitch.midi(), n.pitch.diatonic()));
+    notes.sort_by_key(|n| (n.pitch.tone(), n.pitch.diatonic()));
     let at = |n: &Note| n.pitch == p;
     if up { notes.iter().rposition(at) } else { notes.iter().position(at) }.unwrap_or(0)
 }

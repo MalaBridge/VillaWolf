@@ -108,7 +108,7 @@ impl Score {
                 }
                 for e in evs {
                     if let Some(l) = last.filter(|l| !l.is_rest() && !e.is_rest()) {
-                        if e.notes.iter().all(|n| l.notes.iter().any(|m| m.tie && m.pitch.midi() == n.pitch.midi())) {
+                        if e.notes.iter().all(|n| l.notes.iter().any(|m| m.tie && m.pitch.tone() == n.pitch.tone())) {
                             out.insert(l.id);
                         }
                     }

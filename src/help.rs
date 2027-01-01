@@ -110,6 +110,7 @@ pub const STATUS: &[(&str, &str, &str)] = &[
     ("Works", "Words", "Lyrics in several verses, chord symbols, chord diagrams, technique and expression text, fingering."),
     ("Works", "Jazz notation", "Polychords, stemless slashes, stop time, kicks over time and styles in a rounded bracket. Kicks work in whole bars and follow one voice."),
     ("Works", "Moving by hand", "Marks, words, lines, small signs, stems, beams, bar lines, staves and systems can be dragged, lines resized by their ends, and things lined up in a row or a column. Curves have one handle for their bulge, and brackets can't be moved."),
+    ("Works", "Microtones", "Quarter tones with Stein and Zimmermann's signs or arrows, sixths and eighths of a tone, and any number of cents, heard note by note, also in chords and at both ends of a glissando. Kept in MusicXML, and in MIDI through the pitch wheel. Guitar Pro files get the nearest half step."),
     ("Works", "Automatic engraving", "Spacing, line and page breaks, stems, beams, accidentals, collision avoidance, multi-bar rests, bars in groups of four, page and staff settings, house style. Organise layout, and copying the layout of a page or a part."),
     ("Works", "Linked parts", "Parts follow the score and have their own page set-up and breaks. Extraction to a separate score."),
     ("Works", "Players", "Sixty-eight instruments with transposition and ranges, instrument changes, ossia staves, hiding empty staves."),
@@ -135,6 +136,6 @@ pub const STATUS: &[(&str, &str, &str)] = &[
     ("Planned", "Tuplets inside tuplets", "One level only for now."),
     ("Planned", "Beams across two staves", "Notes stay on the staff they are written on."),
     ("Planned", "Recording in real time", "MIDI notes are entered one after another, not from a live performance."),
-    ("Planned", "Quarter tones and early notation", "Not available."),
+    ("Planned", "Early notation", "Not available."),
     ("Planned", "Sound plug-ins and other sound libraries", "Not available."),
 ];

@@ -10,7 +10,8 @@ A reader refuses a `version` above the one it knows.
 
 - **Time** is counted in ticks, 1,441,440 to a quarter note. That number divides evenly by every number from 1 to 16, so
   common tuplets are exact.
-- **Pitch** is stored as it *sounds*: `step` (0 = C … 6 = B), `alter` (−2 … 2) and `octave` (4 holds middle C).
+- **Pitch** is stored as it *sounds*: `step` (0 = C … 6 = B), `alter` (−2 … 2) `octave` (4 holds middle C)
+  and, for microtones, `cents`: hundredths of a half step above `alter` (−50 … 50, left out when 0).
   Written pitch is worked out from the instrument's `trans` (staff steps, semitones).
 - **Page sizes** are millimetres. **Style and nudges** (`dx`, `dy`, `moved`, `bend`, `gaps`, `edges`) are staff spaces, to the right and down.
 - **Bars** are numbered from 0. **Ids** are unique whole numbers within a file.

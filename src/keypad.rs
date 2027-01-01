@@ -102,11 +102,11 @@ pub const PAGES: [Page; 6] = [
         Blank, Blank, Blank,
     ] },
     Page { name: "Accidentals", icon: Icon::Music('\u{E264}'), cells: [
-        Blank, Blank, Blank,
+        Do("acc.q3"), Do("acc.q-3"), Blank,
         Do("acc.0"), Do("acc.2"), Do("acc.-2"),
-        Blank, Blank, Blank,
+        Blank, Do("acc.q1"), Do("acc.q-1"),
         Do("acc.paren"), Do("acc.hide"), Blank,
-        Blank, Blank, Blank,
+        Do("pitch.eighth.up"), Do("pitch.eighth.down"), Blank,
     ] },
 ];
 

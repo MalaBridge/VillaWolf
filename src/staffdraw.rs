@@ -625,8 +625,8 @@ pub fn staff(s: &Score, v: &View, sys: &Sys, ix: usize, an: &[StaffBar], is_top:
                 if p.c.t == 0 && p.bar == sys.b0 && p.bar > 0 {
                     let before = s.cell(ix, p.bar - 1).voices[v].last();
                     for h in &p.c.heads {
-                        let m = p.c.ev.notes[h.n].pitch.midi();
-                        if before.map_or(false, |e| e.notes.iter().any(|n| n.tie && n.pitch.midi() == m)) {
+                        let m = p.c.ev.notes[h.n].pitch.tone();
+                        if before.map_or(false, |e| e.notes.iter().any(|n| n.tie && n.pitch.tone() == m)) {
                             tie(&mut d, p, h.pos, p.x - 2.2 * sp, p.x - 0.12 * sp, None);
                         }
                     }
@@ -994,8 +994,9 @@ fn chord(d: &mut D, ix: usize, p: &P) {
             d.g('\u{E0A4}', x, y, z, el(h.n));
             let mut left = x - 0.1 * sp;
             if let Some(a) = alter {
-                left -= (gw(acc_char(a)) * z + 0.1) * sp;
-                d.g(acc_char(a), left, y, z, el(h.n));
+                let c = sign(a, &d.s.style);
+                left -= (gw(c) * z + 0.1) * sp;
+                d.g(c, left, y, z, el(h.n));
             }
             d.g('\u{E0F5}', left - (gw('\u{E0F5}') * z + 0.05) * sp, y, z, el(h.n));
             d.g('\u{E0F6}', x + (gw('\u{E0A4}') * z + 0.1) * sp, y, z, el(h.n));
@@ -1018,7 +1019,8 @@ fn chord(d: &mut D, ix: usize, p: &P) {
                 d.g('\u{E26A}', ax, y, k, e);
                 ax += 0.5 * sp;
             }
-            let r = d.g(acc_char(a), ax, y, k, e);
+            let c = sign(a, &d.s.style);
+            let r = d.g(c, ax, y, k, e);
             if paren {
                 d.g('\u{E26B}', r[2] + 0.1 * sp, y, k, e);
             }
@@ -1110,8 +1112,8 @@ fn chord(d: &mut D, ix: usize, p: &P) {
                 d.line([gx - 0.25 * sp, d.y(q) + by[1]], [gx + 1.0 * sp, d.y(q) + by[1]], 0.13, None);
                 q -= 2;
             }
-            if w.alter != key_alter(d.s.shift_at(ix, p.bar).2, w.step) {
-                d.g(acc_char(w.alter), gx - 0.8 * sp, y, k, own);
+            if w.alt() != key_alter(d.s.shift_at(ix, p.bar).2, w.step).into() {
+                d.g(sign(w.alt(), &d.s.style), gx - 0.8 * sp, y, k, own);
             }
         }
         let sx = gx + 1.18 * k * sp - 0.05 * sp;
@@ -1123,7 +1125,7 @@ fn chord(d: &mut D, ix: usize, p: &P) {
         if g.slash {
             d.line([sx - 0.6 * sp, top - 1.0 * sp], [sx + 0.7 * sp, top - 1.9 * sp], 0.1, own);
         }
-        if g.notes.iter().any(|n| n.pitch.alter != 0) {
+        if g.notes.iter().any(|n| n.pitch.alt() != Alt::default()) {
             gx -= 0.7 * sp;
         }
     }
@@ -1161,7 +1163,9 @@ fn note_marks(d: &mut D, ix: usize, p: &P) {
     let c = p.c;
     let ev = c.ev;
     let sp = d.sp;
-    if ev.is_rest() || (ev.art == 0 && ev.finger.is_empty()) {
+    // From the lowest note up, so they stand over each other like the notes.
+    let cents: Vec<(usize, String)> = c.heads.iter().filter_map(|h| Some((h.n, small_print(h.acc?.0, &d.s.style)?))).collect();
+    if ev.is_rest() || (ev.art == 0 && ev.finger.is_empty() && cents.is_empty()) {
         return;
     }
     // An articulation: what it is called, and where it was put by hand.
@@ -1240,6 +1244,14 @@ fn note_marks(d: &mut D, ix: usize, p: &P) {
         let y = d.above(p.mid() - w / 2.0, p.mid() + w / 2.0, 0.4, 0.7);
         let by = d.by(&ev.moved, "finger");
         d.text(f, &ev.finger, 1.7 * sp, p.mid() - w / 2.0 + by[0], y + by[1], p.part(ix, What::Finger));
+    }
+    let size = 1.35 * sp;
+    let mut top = f32::MAX;
+    for (n, t) in cents {
+        let w = text_width(Font::Sans, &t, size);
+        let y = d.above(p.mid() - w / 2.0, p.mid() + w / 2.0, 0.35, 0.6).min(top);
+        d.text(Font::Sans, &t, size, p.mid() - w / 2.0, y, p.part(ix, What::Acc(n as u8)));
+        top = y - 0.9 * size;
     }
     for (bit, g) in [(art::BREATH, '\u{E4CE}'), (art::CAESURA, '\u{E4D1}')] {
         if ev.art & bit != 0 {
@@ -1958,9 +1970,9 @@ fn tab_notes(d: &mut D, ix: usize, ps: &[P], tuning: &[u8], linked: bool) {
             let y = string as f32 * sp * d.gap;
             let e = Some(Elem::Note { staff: ix, bar: p.bar, voice: c.v, ev: c.ev.id, n });
             // A held note is only shown again where the bar starts.
-            let tied = was.contains(&note.pitch.midi());
+            let tied = was.contains(&note.pitch.tone());
             if note.tie {
-                held.push((c.v, note.pitch.midi()));
+                held.push((c.v, note.pitch.tone()));
             }
             if tied && c.t != 0 {
                 continue;

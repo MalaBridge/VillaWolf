@@ -430,7 +430,7 @@ fn seek_to(seek: &mut impl FnMut(&mut String, i64), t: Tick) {
     seek(&mut String::new(), dv(t));
 }
 fn tied(e: &Event) -> Vec<i32> {
-    e.notes.iter().filter(|n| n.tie).map(|n| n.pitch.midi()).collect()
+    e.notes.iter().filter(|n| n.tie).map(|n| n.pitch.tone()).collect()
 }
 fn nums(t: &str) -> String {
     let v: Vec<&str> = t.split(|c: char| !c.is_ascii_digit()).filter(|x| !x.is_empty()).collect();
@@ -449,7 +449,7 @@ fn note_out(s: &Score, lines: &HashMap<Id, u8>, staff: usize, k: usize, bar: usi
             format!("<unpitched><display-step>{}</display-step><display-octave>{}</display-octave></unpitched>", STEP_NAMES[n.pitch.step as usize], n.pitch.octave)
         } else {
             let p = n.pitch.transpose(d, c);
-            format!("<pitch><step>{}</step>{}<octave>{}</octave></pitch>", STEP_NAMES[p.step as usize], if p.alter != 0 { format!("<alter>{}</alter>", p.alter) } else { String::new() }, p.octave)
+            format!("<pitch><step>{}</step>{}<octave>{}</octave></pitch>", STEP_NAMES[p.step as usize], if p.alt() != Alt::default() { format!("<alter>{}</alter>", p.alt().total() as f32 / 100.0) } else { String::new() }, p.octave)
         }
     };
     for g in &e.grace {
@@ -489,19 +489,32 @@ fn note_out(s: &Score, lines: &HashMap<Id, u8>, staff: usize, k: usize, bar: usi
     let frets = if st.kind == StaffKind::Tab { tab_frets(&e.notes, &st.open()) } else { vec![] };
     let ink = e.color.map_or(String::new(), |c| format!(" color=\"#{:02X}{:02X}{:02X}\"", c[0], c[1], c[2]));
     for (j, n) in e.notes.iter().enumerate() {
-        let from = into.contains(&n.pitch.midi());
+        let from = into.contains(&n.pitch.tone());
         let ties = format!("{}{}", if from { "<tie type=\"stop\"/>" } else { "" }, if n.tie { "<tie type=\"start\"/>" } else { "" });
+        // Other programs round a microtone that has no sign of its own, so that is always written.
+        let fine = n.pitch.cents != 0 && !from;
         let acc = match n.acc {
-            AccMode::Show | AccMode::Paren => {
-                let a = n.pitch.transpose(d, c).alter;
-                let name = match a {
-                    -2 => "flat-flat",
-                    -1 => "flat",
-                    0 => "natural",
-                    1 => "sharp",
-                    _ => "double-sharp",
+            AccMode::Show | AccMode::Paren | AccMode::Auto if fine || n.acc != AccMode::Auto => {
+                let a = n.pitch.transpose(d, c).alt();
+                let arrow = format!(" smufl=\"accidental{}{}{}\"", ["DoubleFlat", "Flat", "Natural", "Sharp", "DoubleSharp"][(a.half + 2).clamp(0, 4) as usize], if a.cents.unsigned_abs() > 29 { "TwoArrows" } else { "OneArrow" }, if a.cents > 0 { "Up" } else { "Down" });
+                let (name, smufl) = match a.total() {
+                    -200 => ("flat-flat", ""),
+                    -150 => ("three-quarters-flat", ""),
+                    -100 => ("flat", ""),
+                    -50 => ("quarter-flat", ""),
+                    0 => ("natural", ""),
+                    50 => ("quarter-sharp", ""),
+                    100 => ("sharp", ""),
+                    150 => ("three-quarters-sharp", ""),
+                    200 => ("double-sharp", ""),
+                    _ => ("other", arrow.as_str()),
                 };
-                format!("<accidental{}>{name}</accidental>", if n.acc == AccMode::Paren { " parentheses=\"yes\"" } else { " cautionary=\"yes\"" })
+                let how = match n.acc {
+                    AccMode::Paren => " parentheses=\"yes\"",
+                    AccMode::Show => " cautionary=\"yes\"",
+                    _ => "",
+                };
+                format!("<accidental{how}{smufl}>{name}</accidental>")
             }
             _ => String::new(),
         };
@@ -1341,7 +1354,7 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
                         if let (Some(x), Some(v)) = (note, voices.get_mut(&main)) {
                             if let Some(e) = v.evs.last_mut() {
                                 e.1.notes.push(x);
-                                e.1.notes.sort_by_key(|n| (n.pitch.midi(), n.pitch.diatonic()));
+                                e.1.notes.sort_by_key(|n| (n.pitch.tone(), n.pitch.diatonic()));
                             }
                         }
                         continue;
@@ -1766,10 +1779,7 @@ fn read_note(n: Node, shift: (i32, i32), perc: bool, tab: bool, said: &mut BTree
     };
     let mut note = if let Some(p) = kid(n, "pitch") {
         let a = num::<f32>(p, "alter").unwrap_or(0.0);
-        if a.fract() != 0.0 {
-            *said.entry("Quarter tones were rounded to the nearest semitone").or_default() += 1;
-        }
-        let w = Pitch::new(step(txt(p, "step")?)?, a.clamp(-2.0, 2.0) as i8, num(p, "octave")?);
+        let w = Pitch::new(step(txt(p, "step")?)?, 0, num(p, "octave")?).with(Alt::of((a * 100.0).round() as i32));
         Note::new(if perc { w } else { w.transpose(-shift.0, -shift.1) })
     } else if let Some(u) = kid(n, "unpitched") {
         Note::new(Pitch::new(txt(u, "display-step").and_then(step).unwrap_or(0), 0, num(u, "display-octave").unwrap_or(5)))

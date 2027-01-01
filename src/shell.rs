@@ -57,7 +57,7 @@ pub struct Shell {
 
 type Groups = &'static [(&'static str, &'static [&'static str])];
 const ON_NOTE: Groups = &[
-    ("Pitch", &["pitch.up", "pitch.down", "pitch.oct.up", "pitch.oct.down", "acc.-1", "acc.0", "acc.1", "pitch.respell"]),
+    ("Pitch", &["pitch.up", "pitch.down", "pitch.oct.up", "pitch.oct.down", "acc.-1", "acc.0", "acc.1", "acc.q-1", "acc.q1", "pitch.respell"]),
     ("Value", &["dur.1", "dur.2", "dur.3", "dur.4", "dur.dot", "tup.3", "note.tie", "write.rest"]),
     ("Articulation", &["art.0", "art.1", "art.2", "art.3", "art.5", "art.10", "span.0", "mark.arpeggio"]),
     ("Appearance", &["stem.flip", "note.cue", "acc.paren", "acc.hide", "note.hide", "page.reset"]),
@@ -97,7 +97,7 @@ const ON_BARS: Groups = &[
 const ON_MARK: Groups = &[("This mark", &["edit.delete", "stem.flip", "page.reset"]), ("Align", &["align.row", "align.column"])];
 const ON_CARET: Groups = &[
     ("Next note", &["dur.0", "dur.1", "dur.2", "dur.3", "dur.4", "dur.5", "dur.dot", "write.rest"]),
-    ("Accidental", &["acc.-2", "acc.-1", "acc.0", "acc.1", "acc.2", "note.tie"]),
+    ("Accidental", &["acc.-2", "acc.-1", "acc.0", "acc.1", "acc.2", "acc.q-1", "acc.q1", "note.tie"]),
     ("Groups", &["tup.3", "tup.5", "tup.6", "tup.other", "grace.1", "grace.2"]),
     ("Voice", &["voice.0", "voice.1", "voice.2", "voice.3"]),
     ("With every note", &["art.0", "art.1", "art.2", "art.3"]),

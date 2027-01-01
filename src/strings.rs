@@ -184,7 +184,7 @@ pub fn play(hits: &mut [Hit], list: &mut [Touch], stops: &[f64]) {
         let next = next.filter(|n| n.a > t.a + 0.01);
         let joined = next.filter(|n| n.a < t.z + 0.03);
         let mut b: Vec<(f64, f32)> = t.note.bend.0.iter().map(|p| (t.a + (t.z - t.a) * p.0 as f64, p.1)).collect();
-        let gap = |n: &Touch| (n.note.pitch.midi() - t.note.pitch.midi()) as f32;
+        let gap = |n: &Touch| (n.note.pitch.tone() - t.note.pitch.tone()) as f32 / 100.0;
         let level = b.last().map_or(0.0, |p| p.1);
         if t.note.slide_in != 0 {
             b.insert(0, (t.a, -2.0 * t.note.slide_in.signum() as f32));

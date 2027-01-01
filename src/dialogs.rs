@@ -909,6 +909,8 @@ fn style(ui: &mut Ui, app: &mut App, t: &Theme) -> bool {
         ui.checkbox(&mut s.avoid_collisions, "Move marks apart when they would collide");
         ui.checkbox(&mut s.bar_numbers, "Number the first bar of each line");
         ui.checkbox(&mut s.cautionary, "Remind of accidentals from the bar before");
+        ui.checkbox(&mut s.quarter_arrows, "Write quarter tones with arrows");
+        ui.checkbox(&mut s.cents, "Say the cents of smaller microtones over their arrows");
         ui.checkbox(&mut s.hp_letters, "H and P over hammer-ons and pull-offs on tablature");
         ui.checkbox(&mut s.harm_touch, "Write natural harmonics where the string is touched, not where they sound");
     });
