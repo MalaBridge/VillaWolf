@@ -283,6 +283,9 @@ fn trim(code: &str) -> f32 {
         "tine-piano" => 9.0,
         "reed-piano" => 10.0,
         "finger-bass-yr" => 3.0,
+        "grand-piano" => 7.0,
+        _ if code == "dem-bones|Vibes" => 11.0,
+        _ if code == "howlharmonic-2-strings|Cellos" => 5.5,
         "cool-cat" | "small-bird" | "sitting-duck" => -6.0,
         "grumpy-grandpa" => -5.0,
         "heavy-breather" => 7.0,
@@ -990,12 +993,13 @@ mod tests {
         // LOBA_SCORE: another score, as MusicXML.
         let s = std::env::var("LOBA_SCORE").map_or_else(|_| crate::sample::sample(), |f| crate::musicxml::import(&std::fs::read(f).unwrap()).unwrap().0);
         let p = Arc::new(perform_as(&s, true));
-        let t = std::time::Instant::now();
         let mix = || vec![Channel { gain: 1.0, pan: 0.0 }; s.players.len()];
         for (name, with) in [("lobo", Choice { lobo: Some(Room::default()), loba: None }), ("loba", Choice { lobo: Some(Room::default()), loba: Some(at.into()) })] {
+            let t = std::time::Instant::now();
             let w = wav(p.clone(), mix(), 0.8, with.clone());
+            let took = t.elapsed();
             let x: Vec<f32> = w[44..].chunks(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect();
-            println!("{name}: {:?}, {:.1} dB, {:.1} s of music, {:?}", s.players.iter().map(|p| p.instr.name.clone()).collect::<Vec<_>>(), loud(&x), p.len, t.elapsed());
+            println!("{name}: {:?}, {:.1} dB, {:.1} s of music, {:?}", s.players.iter().map(|p| p.instr.name.clone()).collect::<Vec<_>>(), loud(&x), p.len, took);
             if let Ok(d) = std::env::var("LOBA_OUT") {
                 std::fs::write(Path::new(&d).join(format!("{name}.wav")), &w).unwrap();
             }
@@ -1010,6 +1014,26 @@ mod tests {
         }
     }
     /// One instrument after the other, to find how much louder or softer it is than in Lobo Sounds.
+    /// Where the two engines differ: by key, and by how loud a held note is.
+    #[test]
+    fn real_levels_by_register_and_dynamic() {
+        use crate::{lobo::room::Room, sound::{wav, Channel, Choice}};
+        let Ok(at) = std::env::var("LOBA") else { return };
+        for (inst, keys) in [(Inst::Cello, [38u8, 43, 48, 50, 52, 57, 64]), (Inst::Trombone, [41, 45, 48, 50, 52, 57, 62]), (Inst::Violin, [57, 62, 67, 72, 76, 81, 88]), (Inst::Piano, [36, 48, 55, 60, 67, 76, 88]), (Inst::Cellos, [38, 43, 48, 50, 52, 57, 64]), (Inst::Vibraphone, [53, 57, 60, 65, 70, 76, 84])] {
+            for vel in [0.3f32, 0.55, 0.8] {
+                let db = |loba: Option<PathBuf>| -> Vec<f32> {
+                    keys.iter().map(|&key| {
+                        let hits = vec![Hit { dur: 2.0, key, vel, manner: Manner { inst, vib: 1.0, ..Default::default() }, ..Default::default() }];
+                        let p = Arc::new(Performance { hits, parts: part(inst, ""), len: 2.0, ..Default::default() });
+                        let w = wav(p, vec![Channel { gain: 1.0, pan: 0.0 }], 0.8, Choice { lobo: Some(Room::default()), loba: loba.clone() });
+                        loud(&w[44 + 17640 * 4..44 + 79380 * 4].chunks(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect::<Vec<_>>())
+                    }).collect()
+                };
+                let (a, b) = (db(None), db(Some(at.clone().into())));
+                println!("{inst:?} {vel}: keys {keys:?}\n   Lobo Sounds {a:.1?}\n   Loba Cero   {b:.1?}");
+            }
+        }
+    }
     /// A hairpin in a score that gets softer, on one held note, all the way to the sound of the plugin.
     #[test]
     fn real_decrescendos_fall() {
