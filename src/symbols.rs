@@ -16,7 +16,7 @@ const OWN: &str = "Your own";
 const USUAL: [&str; 23] = ["art.10", "art.11", "art.12", "art.13", "art.14", "art.5", "art.15", "art.16", "art.6", "art.7", "art.8", "art.9", "art.17", "mark.arpeggio", "mark.arpup", "mark.arpdown", "trem.1", "trem.2", "trem.3", "trem.6", "jump.0", "jump.1", "rep.simile"];
 
 /// What the notes under a symbol may sound like, for Lobo Sounds.
-pub const SOUNDS: [(&str, &str); 13] = [
+pub const SOUNDS: [(&str, &str); 29] = [
     ("", "As written"),
     ("tremolo", "Tremolo"),
     ("sul pont.", "Near the bridge"),
@@ -30,6 +30,23 @@ pub const SOUNDS: [(&str, &str); 13] = [
     ("senza vibr.", "Without vibrato"),
     ("molto vibr.", "Wide vibrato"),
     ("secco", "Short"),
+    // Only Loba Cero has these.
+    ("air", "Air (Loba Cero)"),
+    ("air and tone", "Half air, half note (Loba Cero)"),
+    ("breathe in", "Breathe in (Loba Cero)"),
+    ("multiphonic", "Multiphonic (Loba Cero)"),
+    ("sing", "Sing and play (Loba Cero)"),
+    ("growl", "Growl (Loba Cero)"),
+    ("teeth on reed", "As high as it goes (Loba Cero)"),
+    ("slap tongue", "Slap tongue (Loba Cero)"),
+    ("tongue ram", "Tongue ram (Loba Cero)"),
+    ("key clicks", "Keys or valves (Loba Cero)"),
+    ("kiss", "Kiss the reed (Loba Cero)"),
+    ("hand on the strings", "Piano: hand on the strings (Loba Cero)"),
+    ("sweep the strings", "Piano: sweep the strings (Loba Cero)"),
+    ("frame", "Piano: strike the frame (Loba Cero)"),
+    ("e-bow", "E-bow (Loba Cero)"),
+    ("scrape", "Scrape the strings (Loba Cero)"),
 ];
 
 #[derive(Default)]

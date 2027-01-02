@@ -285,6 +285,8 @@ pub fn says(id: &str) -> Option<(&'static str, bool)> {
         "brassMuteOpen" => ("open", false),
         "brassHarmonMuteClosed" | "brassHarmonMuteStemHalfLeft" | "brassHarmonMuteStemHalfRight" | "brassHarmonMuteStemOpen" => ("harmon mute", false),
         "pendereckiTremolo" | "unmeasuredTremolo" | "unmeasuredTremoloSimple" | "stockhausenTremolo" => ("tremolo", false),
+        "windMouthpiecePop" => ("mouthpiece pop", false),
+        "windMultiphonicsBlackStem" | "windMultiphonicsWhiteStem" | "windMultiphonicsBlackWhiteStem" => ("multiphonic", false),
         _ => return None,
     })
 }

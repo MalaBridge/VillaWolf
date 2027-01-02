@@ -1,7 +1,7 @@
 //! Reads the score the way a player would: follows repeats and jumps, shapes dynamics and
 //! tempo, realises ornaments. The result feeds the speakers, the MIDI file and the cursor.
 
-use crate::lobo::read::{self, Family, Inst, Manner, Mute, Place, Say, State, Way};
+use crate::lobo::read::{self, Ext, Family, Inst, Manner, Mute, Place, Say, State, Way};
 use crate::micro::{Feel, Micro};
 use crate::model::*;
 use crate::strings::{tone_of, Join, Tone, Touch};
@@ -831,7 +831,7 @@ impl Reader {
             now.way = Way::Pizz;
         }
         let drive = if matches!(inst, Inst::ElectricGuitar | Inst::ElectricBass) { now.drive.unwrap_or(match program { 29 => 0.6, 30 => 0.95, _ => 0.0 }) } else { 0.0 };
-        let mut m = Manner { way: now.way, place: now.place, mute: now.mute, vib: now.vib, legato: now.joined, drive, jazz, brush: now.brush, ..Default::default() };
+        let mut m = Manner { way: now.way, place: now.place, mute: now.mute, vib: now.vib, legato: now.joined, drive, jazz, brush: now.brush, ext: now.ext, ..Default::default() };
         // A choir is a section by its nature; one singer steps out of it with "solo".
         m.inst = match now.tutti.or((inst.family() == Family::Bowed).then_some(sections)) {
             Some(true) => inst.tutti(),
@@ -844,6 +844,19 @@ impl Reader {
         // A dot under a line: only a little apart.
         if e.art & art::TENUTO != 0 && m.way == Way::Short {
             m.way = Way::Ord;
+        }
+        // Signs that stand on the note itself.
+        let head = |h: Head| !e.notes.is_empty() && e.notes.iter().all(|n| n.head == h);
+        let plus = e.art & art::PIZZ_LH != 0;
+        if m.ext == Ext::No {
+            m.ext = match self.family {
+                Family::Wind | Family::Brass if head(Head::Triangle) => Ext::Highest,
+                // To a jazz player a cross is a note that is hardly there.
+                Family::Wind | Family::Brass if head(Head::Cross) && !jazz => if plus { Ext::Pop } else { Ext::Keys },
+                Family::Wind if plus => Ext::Slap,
+                Family::Struck if plus => Ext::Damped,
+                _ => Ext::No,
+            };
         }
         match self.family {
             Family::Bowed => {

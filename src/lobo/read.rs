@@ -226,6 +226,48 @@ pub enum Mute {
     /// Horn: the hand closes the bell.
     Stopped,
 }
+/// An extended technique. Lobo Sounds plays the written note; Loba Cero has recordings of these.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+pub enum Ext {
+    #[default]
+    No,
+    /// Breath without a note, and the same drawn in.
+    Air,
+    AirIn,
+    /// More breath than note.
+    HalfAir,
+    /// The breath whistles.
+    Whistle,
+    /// A rolled R without a note.
+    AirFlutter,
+    Sing,
+    Multiphonic,
+    /// The note breaks into two.
+    Split,
+    /// Two notes that throb against each other.
+    Beating,
+    Growl,
+    /// As high as it goes.
+    Highest,
+    Slap,
+    Pop,
+    Kiss,
+    /// Keys or valves without breath.
+    Keys,
+    Ram,
+    Speak,
+    /// Piano: a hand lies on the string, or sweeps over the strings, or a blow to the frame.
+    Damped,
+    Sweep,
+    Frame,
+    /// An e-bow or a magnet keeps the string going.
+    Ebow,
+    Scrape,
+    /// Behind the nut.
+    Nut,
+    Rub,
+    Tap,
+}
 /// How one note is played.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Manner {
@@ -253,6 +295,7 @@ pub struct Manner {
     pub jazz: bool,
     /// Drums played with brushes.
     pub brush: bool,
+    pub ext: Ext,
 }
 
 /// One thing that words above the staff change.
@@ -269,6 +312,7 @@ pub enum Say {
     Drive(f32),
     Jazz(bool),
     Brush(bool),
+    Ext(Ext),
 }
 /// The state that words have brought about.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -283,10 +327,11 @@ pub struct State {
     pub drive: Option<f32>,
     pub jazz: Option<bool>,
     pub brush: bool,
+    pub ext: Ext,
 }
 impl Default for State {
     fn default() -> State {
-        State { way: Way::Ord, place: Place::Ord, mute: Mute::No, vib: 1.0, tutti: None, joined: false, drive: None, jazz: None, brush: false }
+        State { way: Way::Ord, place: Place::Ord, mute: Mute::No, vib: 1.0, tutti: None, joined: false, drive: None, jazz: None, brush: false, ext: Ext::No }
     }
 }
 impl State {
@@ -302,6 +347,7 @@ impl State {
                 Say::Drive(d) => self.drive = Some(d),
                 Say::Jazz(j) => self.jazz = Some(j),
                 Say::Brush(b) => self.brush = b,
+                Say::Ext(e) => self.ext = e,
             }
         }
     }
@@ -316,7 +362,12 @@ pub fn says(words: &str, f: Family) -> Vec<Say> {
     let mut o = vec![];
     let without = word(&["senza", "without", "ohne", "sans", "via", "off", "non", "no", "remove"]);
     if starts(&["ordin"]) || word(&["ord", "nat", "norm", "normal", "naturale", "modo"]) {
-        o.extend([Way(self::Way::Ord), Place(self::Place::Ord)]);
+        o.extend([Way(self::Way::Ord), Place(self::Place::Ord), Ext(self::Ext::No)]);
+    } else if let Some(e) = special(&t, &tokens, f) {
+        // "Without reed" and "without tone" ask for something themselves.
+        o.push(Ext(if without && e != self::Ext::AirFlutter { self::Ext::No } else { e }));
+        // "slap tongue" or "flutter without tone" says nothing else.
+        return o;
     }
     if f == Family::Fretted {
         if starts(&["overdriv", "overdrive", "distort", "verzerr", "satur"]) || word(&["dist", "drive", "crunch", "crunchy", "fuzz", "o.d"]) {
@@ -404,6 +455,82 @@ pub fn says(words: &str, f: Family) -> Vec<Say> {
     o
 }
 
+/// The extended technique that words name. `t` is in small letters.
+fn special(t: &str, tokens: &[&str], f: Family) -> Option<Ext> {
+    let word = |l: &[&str]| tokens.iter().any(|w| l.contains(w));
+    let has = |l: &[&str]| l.iter().any(|w| t.contains(w));
+    let air = word(&["air", "aeolian", "äolisch", "eolian", "eolien", "soffio", "souffle", "luft", "hauch"]);
+    Some(match f {
+        Family::Wind | Family::Brass => {
+            if word(&["multiphonic", "multiphonics", "multiphonique", "multiph", "mehrklang", "mehrklänge", "multifonico", "multifonici"]) {
+                Ext::Multiphonic
+            } else if has(&["key click", "key slap", "key thud", "keyclick", "valve", "clefs", "klappen", "key noise", "pistons"]) && !has(&["trill"]) {
+                Ext::Keys
+            } else if has(&["tongue ram", "tongue thud", "tongue-ram", "t.r."]) {
+                Ext::Ram
+            } else if has(&["slap"]) {
+                Ext::Slap
+            } else if word(&["kiss", "kisses"]) {
+                Ext::Kiss
+            } else if has(&["hand pop", "mouthpiece pop", "lip pop", "pops"]) {
+                Ext::Pop
+            } else if word(&["inhale", "inhaling", "aspirer", "einatmen", "inspirare"]) || has(&["breathe in"]) {
+                Ext::AirIn
+            } else if (air || has(&["no tone", "without tone", "ohne ton", "no reed", "without reed"])) && has(&["flutter", "frull", "flatter", "flz"]) || has(&["without reed", "no reed"]) {
+                Ext::AirFlutter
+            } else if air && (word(&["half", "tone", "note", "pitch", "ton", "son"]) || has(&["1/2", "½"])) {
+                Ext::HalfAir
+            } else if air {
+                Ext::Air
+            } else if word(&["whistle", "whistling", "pfeifen"]) {
+                Ext::Whistle
+            } else if word(&["sing", "singing", "hum", "chanter", "singen", "cantare"]) {
+                Ext::Sing
+            } else if has(&["split tone", "split-tone", "overblow"]) {
+                Ext::Split
+            } else if word(&["beating"]) {
+                Ext::Beating
+            } else if word(&["growl", "growling"]) {
+                Ext::Growl
+            } else if has(&["teeth", "squeal", "scream", "as high as possible", "highest note"]) {
+                Ext::Highest
+            } else if word(&["speak", "speaking", "talk", "parler", "sprechen", "parlando"]) {
+                Ext::Speak
+            } else {
+                return None;
+            }
+        }
+        // A piano, or anything else with strings that are struck.
+        Family::Struck => {
+            if has(&["hand on", "damped", "étouff", "muted string", "mute string", "stopped", "gedämpft", "inside mute"]) {
+                Ext::Damped
+            } else if has(&["sweep", "on the strings", "inside the piano", "inside piano", "in the piano", "gliss. strings", "auf den saiten", "sur les cordes", "sulle corde", "nelle corde"]) {
+                Ext::Sweep
+            } else if word(&["frame", "rahmen", "cadre"]) {
+                Ext::Frame
+            } else {
+                return None;
+            }
+        }
+        Family::Fretted => {
+            if has(&["e-bow", "ebow", "magnet"]) {
+                Ext::Ebow
+            } else if word(&["scrape", "scratch", "raschiare"]) {
+                Ext::Scrape
+            } else if has(&["behind the nut", "above the nut", "behind nut"]) {
+                Ext::Nut
+            } else if word(&["rub", "rubbed", "reiben", "frotter"]) {
+                Ext::Rub
+            } else if has(&["tap the body", "tap the skin", "on the body", "on the skin"]) {
+                Ext::Tap
+            } else {
+                return None;
+            }
+        }
+        _ => return None,
+    })
+}
+
 /// Harmonics of a string stopped with one finger and touched with another sound far above it:
 /// half steps between the fingers → half steps above the stopped note.
 pub fn touched(gap: i32) -> Option<i32> {
@@ -433,6 +560,13 @@ mod tests {
         assert_eq!(says("open", Brass), [Say::Mute(Mute::No)]);
         assert_eq!(says("molto vib.", Wind), [Say::Vib(1.8)]);
         assert_eq!(says("non vib.", Wind), [Say::Vib(0.0)]);
+        for (w, f, e) in [("only air", Wind, Ext::Air), ("air + tone", Wind, Ext::HalfAir), ("Slap tongue", Wind, Ext::Slap), ("flutter without tone", Brass, Ext::AirFlutter), ("key clicks", Wind, Ext::Keys), ("no air", Wind, Ext::No), ("e-bow", Fretted, Ext::Ebow), ("étouffé", Struck, Ext::Damped), ("multiphonic", Brass, Ext::Multiphonic)] {
+            assert_eq!(says(w, f), [Say::Ext(e)], "{w}");
+        }
+        for w in ["Pop ballad", "4 beats", "valve trill", "quick breath", "fair", "with the voice"] {
+            assert!(!says(w, Wind).iter().any(|s| matches!(s, Say::Ext(_))), "{w}");
+        }
+        assert!(says("ord.", Wind).contains(&Say::Ext(Ext::No)));
         assert!(says("con fuoco", Bowed).is_empty() && says("Allegro", Wind).is_empty());
         let mut s = State::default();
         s.hear(&says("col legno battuto", Bowed));

@@ -3,7 +3,7 @@
 //! performance become keys and settings for it. What it can't play goes to Lobo Sounds.
 
 use crate::clap::{Ev, Module, Plug, BLOCK};
-use crate::lobo::read::{Family, Inst, Manner, Mute, Place, Way};
+use crate::lobo::read::{Ext, Family, Inst, Manner, Mute, Place, Way};
 use crate::model::Score;
 use crate::perform::{Hit, Performance};
 use crate::strings::{Join, Tone};
@@ -88,6 +88,8 @@ pub struct Card {
     ways: Vec<String>,
     /// Drums: the keys that have one.
     keys: Vec<u8>,
+    /// Instruments of extended techniques: which keys have which, by its name.
+    zones: Vec<(u8, u8, String)>,
 }
 impl Card {
     fn read(dir: &Path) -> Option<Card> {
@@ -130,7 +132,12 @@ impl Card {
         } else {
             vec![]
         };
-        Some(Card { folder: dir.file_name()?.to_str()?.into(), name: one("name"), about: one("about"), kind: one("kind"), engine, who, ways: all("way").iter().chain(&all("made")).map(first).collect(), keys })
+        let zones = all("zone").iter().filter_map(|z| {
+            let (keys, rest) = z.split_once('|')?;
+            let mut k = keys.split_whitespace().filter_map(|n| n.parse::<u8>().ok());
+            Some((k.next()?, k.next()?, rest.split('|').next()?.trim().to_string()))
+        }).filter(|z| z.0 <= z.1).collect();
+        Some(Card { zones, folder: dir.file_name()?.to_str()?.into(), name: one("name"), about: one("about"), kind: one("kind"), engine, who, ways: all("way").iter().chain(&all("made")).map(first).collect(), keys })
     }
     fn way(&self, names: &[&str]) -> Option<usize> {
         names.iter().find_map(|n| self.ways.iter().position(|w| w == n))
@@ -320,6 +327,61 @@ pub struct Plan {
     pub fates: Vec<Fate>,
 }
 
+/// The recording of an extended technique for this note: who has it, its key, and whether that is
+/// the written one. Most are as they were recorded, so a higher note takes one further up.
+fn special(lib: &Library, h: &Hit) -> Option<(Seat, u8, bool)> {
+    use Ext::*;
+    let m = &h.manner;
+    // The instrument, and the lowest and highest note it is usually written for.
+    let (folder, lo, hi) = match m.inst {
+        Inst::Clarinet | Inst::BassClarinet => ("reed-between-the-howls", 50, 91),
+        Inst::Oboe | Inst::CorAnglais => ("oh-boy", 52, 91),
+        Inst::SopranoSax | Inst::AltoSax | Inst::TenorSax | Inst::BaritoneSax => ("sax-and-violence", 44, 86),
+        Inst::Trombone => ("slide-show", 40, 74),
+        Inst::Horn => ("horns-of-a-dilemma", 41, 77),
+        Inst::Piano => ("grandmamas-insides", 21, 108),
+        Inst::SteelGuitar | Inst::NylonGuitar | Inst::ElectricGuitar => ("skinned-steel", 40, 84),
+        Inst::Banjo => ("banjo-unstrung", 48, 84),
+        _ => return None,
+    };
+    let names: &[&str] = match m.ext {
+        // A growl is the note itself, played another way.
+        No | Growl => return None,
+        Air => &["Only air", "Long wind", "Wind and tone", "Whistling wind"],
+        AirIn => &["Breathe in", "Only air", "Long wind"],
+        HalfAir => &["Wind and tone", "Only air"],
+        Whistle => &["Whistling wind", "Top of the tree", "As high as it goes"],
+        AirFlutter => &["Flutter, no reed", "Flutter of air", "Only air"],
+        Sing => &["Sing and play", "Two at once", "Hum in the neck"],
+        Multiphonic => &["Low multiphonic", "Buzzing", "Wavering chord", "Two at once"],
+        Split => &["Split tone", "Between octaves", "Wavering chord"],
+        Beating => &["Beating", "Wavering chord"],
+        Highest => &["As high as it goes", "Top of the tree", "Squeals"],
+        Slap => &["Slap tongue", "Mouthpiece pops"],
+        Pop => &["Hand pop", "Mouthpiece pops"],
+        Kiss => &["Kiss the reed", "Kisses"],
+        Keys => &["Key thuds", "Just the valves"],
+        Ram => &["Tongue thuds"],
+        Speak => &["Talk into it", "It speaks"],
+        Damped => &["Hand on the strings"],
+        Sweep => &["Sweep the strings"],
+        Frame => &["Boom"],
+        Ebow => &["Magnet"],
+        Scrape => &["Scrape with a card"],
+        Nut => &["Above the nut"],
+        Rub => &["Rub the body", "Rub the skin"],
+        Tap => &["Ring the pot", "Tap"],
+    };
+    let c = lib.cards.iter().position(|c| c.folder == folder)?;
+    let zones = &lib.cards[c].zones;
+    let (a, b, _) = names.iter().find_map(|n| zones.iter().find(|z| z.2 == *n))?;
+    // In these the keys are notes.
+    if matches!(m.ext, Damped | Ebow) {
+        return (*a..=*b).contains(&h.key).then_some(((c, 0), h.key, true));
+    }
+    let up = (h.key.clamp(lo, hi) - lo) as u32 * (b - a) as u32 / (hi - lo) as u32;
+    Some(((c, 0), a + up as u8, false))
+}
 /// Where a note goes: its player's choice, or the first that suits, is there and has the key.
 fn seat_of(lib: &Library, part: &Part, h: &Hit, gone: &HashSet<Seat>) -> Option<Seat> {
     if part.choice == NOT {
@@ -345,6 +407,7 @@ fn sets(card: &Card, m: &Manner, tone: Tone, long: bool, joined: bool) -> Vec<(u
                 Way::Stroke if long => way(&["shiver"]),
                 Way::Stroke => way(&["short"]),
                 Way::Flutter => way(&["flutter"]),
+                _ if m.ext == Ext::Growl => way(&["growl"]),
                 _ if muted => way(&["cone"]),
                 _ => way(&["long"]),
             };
@@ -390,7 +453,9 @@ fn under(level: f32, top: f32) -> f32 {
 pub fn plan(lib: &Library, perf: &Arc<Performance>, gone: &HashSet<Seat>, mut id: impl FnMut(LaneKey) -> u16) -> Plan {
     let hits = &perf.hits;
     let none = Part::default();
-    let seats: Vec<Option<Seat>> = hits.iter().map(|h| seat_of(lib, perf.parts.get(h.player).unwrap_or(&none), h, gone)).collect();
+    // A player who was given to Lobo Sounds stays there.
+    let ext: Vec<Option<(Seat, u8, bool)>> = hits.iter().map(|h| special(lib, h).filter(|x| !gone.contains(&x.0) && perf.parts.get(h.player).is_none_or(|p| p.choice != NOT))).collect();
+    let seats: Vec<Option<Seat>> = hits.iter().zip(&ext).map(|(h, x)| if let Some(x) = x { Some(x.0) } else { seat_of(lib, perf.parts.get(h.player).unwrap_or(&none), h, gone) }).collect();
     for (i, p) in perf.parts.iter().enumerate() {
         let h = Hit { key: 60, manner: Manner { inst: p.inst, chair: p.chair, ..Default::default() }, ..Default::default() };
         let quiet = !hits.iter().any(|h| h.player == i);
@@ -408,6 +473,12 @@ pub fn plan(lib: &Library, perf: &Arc<Performance>, gone: &HashSet<Seat>, mut id
     for (i, h) in hits.iter().enumerate() {
         let (Some(seat), m) = (seats[i], &h.manner) else { continue };
         let card = &lib.cards[seat.0];
+        if let Some((_, key, false)) = ext[i] {
+            // A chord of them is one sound.
+            let same = hits[..i].iter().enumerate().rev().take_while(|o| h.at - o.1.at < 0.004).any(|(j, o)| (o.player, o.manner.line / 16) == (h.player, m.line / 16) && matches!(ext[j], Some((s, _, false)) if s == seat));
+            fates[i] = if same { Fate::Within } else { Fate::Play(Play { lane: id((h.player, seat, 0)), key, vel: h.vel.clamp(0.02, 1.0), dur: h.dur, fade: h.fade, ..Default::default() }) };
+            continue;
+        }
         let rolled = m.way == Way::Stroke && card.way(&["shiver", "tremolo", "flutter"]).is_some();
         let mine = (h.player, m.line, h.key);
         if let Some((last, first)) = rolls.get_mut(&mine).filter(|r| rolled && h.at - r.0 < 0.14) {
@@ -671,6 +742,8 @@ mod tests {
         put("pack-of-four", "players.txt", "set x\nplayer 36 81 0.3 1 0\nplayer 55 100 0 1 0\n");
         put("small-bird", "card.txt", "name = Small Bird\nkind = Orchestra\nengine = players\nfrom = winds\nkeys = 48 108\nwho = Flute: 0\nway = long Long\nway = short Short\nmade = flutter Flutter\n");
         put("winds", "players.txt", "player 59 98 0 0 3\n");
+        put("reed-between-the-howls", "card.txt", "name = Reed Between the Howls\nkind = Techniques\nkeys = 36 95\nzone = 36 47 | Only air | How. | Sign.\nzone = 72 83 | Slap tongue | How. | Sign.\n");
+        put("grandmamas-insides", "card.txt", "name = Grandmama's Insides\nkind = Techniques\nkeys = 33 93\nzone = 46 78 | Hand on the strings | How. | Sign.\n");
         put("howlitzer", "card.txt", "name = Howlitzer\nkind = Drums\nengine = drums\n");
         put("howlitzer", "kit.txt", "hit kick 0 0 0.006 0 0.00 0 36 35\nhit snare 1 0 0.006 0 0 0 38\n");
         let mut cards: Vec<Card> = std::fs::read_dir(&dir).unwrap().flatten().filter_map(|e| Card::read(&e.path())).collect();
@@ -708,7 +781,7 @@ mod tests {
     #[test]
     fn cards_are_read() {
         let l = shelf();
-        assert_eq!(l.cards.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Howlitzer", "Pack of Four", "Small Bird"]);
+        assert_eq!(l.cards.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Grandmama's Insides", "Howlitzer", "Pack of Four", "Reed Between the Howls", "Small Bird"]);
         let s = l.seat("pack-of-four|Violin 1").unwrap();
         assert_eq!((l.code(s), l.name(s)), ("pack-of-four|Violin 1".into(), "Pack of Four: Violin 1".into()));
         let c = &l.cards[s.0];
@@ -716,7 +789,7 @@ mod tests {
         // Who plays comes from the folder the card names.
         let f = l.seat("small-bird|Flute").unwrap();
         assert!(l.cards[f.0].reaches(0, 59) && !l.cards[f.0].reaches(0, 58));
-        assert!(l.cards[0].reaches(0, 36) && l.cards[0].reaches(0, 35) && !l.cards[0].reaches(0, 49));
+        assert!(l.cards[1].reaches(0, 36) && l.cards[1].reaches(0, 35) && !l.cards[1].reaches(0, 49));
     }
     #[test]
     fn players_get_what_suits_or_what_they_choose() {
@@ -747,6 +820,26 @@ mod tests {
         assert_eq!(set(&with(&|m| m.place = Place::Bridge), BOW), Some(0.95));
         assert_eq!(set(&with(&|m| m.mute = Mute::Sord), MUTE), Some(1.0));
         assert_eq!(set(&with(&|m| m.vib = 0.0), VIBRATO), Some(0.0));
+    }
+    #[test]
+    fn extended_techniques_take_their_recordings() {
+        let l = shelf();
+        let hit = |inst, ext, key| Hit { key, dur: 1.0, vel: 0.5, manner: Manner { inst, ext, ..Default::default() }, ..Default::default() };
+        let key = |inst, ext, key| match &plan_of(&l, vec![hit(inst, ext, key)], part(inst, "")).0[0] {
+            Fate::Play(p) => Some(p.key),
+            _ => None,
+        };
+        // Low notes take the first of their recordings and high ones the last.
+        assert_eq!([50, 70, 91].map(|k| key(Inst::Clarinet, Ext::Air, k)), [Some(36), Some(41), Some(47)]);
+        assert_eq!(key(Inst::Clarinet, Ext::Slap, 91), Some(83));
+        assert_eq!(key(Inst::Clarinet, Ext::Kiss, 60), None, "not recorded");
+        // Here every key is its own note, as far as they go.
+        assert_eq!([60, 90].map(|k| key(Inst::Piano, Ext::Damped, k)), [Some(60), None]);
+        // A chord is one sound, and a player given to Lobo Sounds stays there.
+        let two = || vec![hit(Inst::Clarinet, Ext::Air, 60), hit(Inst::Clarinet, Ext::Air, 67)];
+        let (f, k) = plan_of(&l, two(), part(Inst::Clarinet, ""));
+        assert!(matches!(f[0], Fate::Play(_)) && f[1] == Fate::Within && k.len() == 1);
+        assert_eq!(plan_of(&l, two(), part(Inst::Clarinet, NOT)).0, [Fate::Lobo, Fate::Lobo]);
     }
     #[test]
     fn a_tremolo_is_one_note_and_slow_strokes_are_not() {
@@ -865,7 +958,8 @@ mod tests {
     fn real_scores_are_as_loud_as_with_lobo_sounds() {
         use crate::{lobo::room::Room, perform::perform_as, sound::{wav, Channel, Choice}};
         let Ok(at) = std::env::var("LOBA") else { return };
-        let s = crate::sample::sample();
+        // LOBA_SCORE: another score, as MusicXML.
+        let s = std::env::var("LOBA_SCORE").map_or_else(|_| crate::sample::sample(), |f| crate::musicxml::import(&std::fs::read(f).unwrap()).unwrap().0);
         let p = Arc::new(perform_as(&s, true));
         let t = std::time::Instant::now();
         let mix = || vec![Channel { gain: 1.0, pan: 0.0 }; s.players.len()];
