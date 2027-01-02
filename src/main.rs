@@ -63,6 +63,7 @@ mod shell;
 mod signs;
 mod sound;
 mod sketch;
+mod fingers;
 mod staffdraw;
 mod strings;
 mod strpick;

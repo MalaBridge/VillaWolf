@@ -1548,14 +1548,32 @@ fn tuplets(d: &mut D, ix: usize, ps: &[P], quiet: bool) {
 /// Symbols of new music and the user's own.
 fn symbols(d: &mut D, ix: usize, bars: &[&SysBar], ps: &[P]) {
     let (s, sp) = (d.s, d.sp);
+    // Fingering charts stand in a row, hole beside hole.
+    let axis = |m: &Mark| match &m.kind {
+        MarkKind::Symbol(Sym { svg: Some(v), stand: Stand::Below, .. }) => crate::art::art(v).and_then(|a| Some((a.axis?, a.w))),
+        _ => None,
+    };
+    let middle = |b: &SysBar, m: &Mark| {
+        let here = || ps.iter().filter(|p| p.bar == b.bar && p.c.t == m.tick);
+        let p = here().find(|p| !p.c.ev.is_rest()).or_else(|| here().next());
+        (p, p.map_or(b.x_at(m.tick) + 0.6 * sp, |p| p.mid()))
+    };
+    let row = bars.iter().flat_map(|b| s.cell(ix, b.bar).marks.iter().map(move |m| (b, m))).filter_map(|(b, m)| {
+        let (a, w) = axis(m)?;
+        let k = sp * m.look.size.unwrap_or(1.0).clamp(0.2, 6.0);
+        let x0 = middle(b, m).1 + m.dx * sp - a[0] * k;
+        Some(d.below(x0, x0 + w * k, 0.6, 1.2) + a[1] * k)
+    }).reduce(f32::max);
     for b in bars {
         for m in &s.cell(ix, b.bar).marks {
             let MarkKind::Symbol(x) = &m.kind else { continue };
             let k = m.look.size.unwrap_or(1.0).clamp(0.2, 6.0);
             let (items, [w, h]) = crate::symbols::outlines(x, sp * k, Some(Elem::Mark { staff: ix, bar: b.bar, id: m.id }));
-            let here = || ps.iter().filter(|p| p.bar == b.bar && p.c.t == m.tick);
-            let p = here().find(|p| !p.c.ev.is_rest()).or_else(|| here().next());
-            let mut cx = p.map_or(b.x_at(m.tick) + 0.6 * sp, |p| p.mid());
+            let (p, mut cx) = middle(b, m);
+            let axis = axis(m).map(|a| a.0);
+            if let Some(a) = axis {
+                cx += w / 2.0 - a[0] * sp * k;
+            }
             let mut stand = x.stand;
             if p.is_none_or(|p| p.c.ev.is_rest()) && matches!(stand, Stand::Stem | Stand::Note) {
                 stand = Stand::Above;
@@ -1568,6 +1586,7 @@ fn symbols(d: &mut D, ix: usize, bars: &[&SysBar], ps: &[P]) {
                     (sy + if c.up { *top } else { *bot }) / 2.0 - h / 2.0
                 }
                 (Stand::Stem, Some(p)) => p.top - 0.5 * sp - h,
+                (Stand::Below, _) if axis.is_some() => row.unwrap_or(0.0) - axis.unwrap()[1] * sp * k,
                 (Stand::Below, _) => d.below(cx + dx - w / 2.0, cx + dx + w / 2.0, 0.5, 0.9),
                 _ => d.above(cx + dx - w / 2.0, cx + dx + w / 2.0, 0.45, 0.8) - h,
             };

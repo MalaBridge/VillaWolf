@@ -41,6 +41,7 @@ pub struct Shelf {
     problem: String,
     asked: bool,
     pub sketch: Sketch,
+    pub fingers: crate::fingers::Fingers,
 }
 
 /// The outlines of a symbol, for a staff space of `sp`, with its top left corner at the origin.
@@ -72,11 +73,15 @@ pub fn outlines(x: &Sym, sp: f32, e: Option<Elem>) -> (Vec<Item>, [f32; 2]) {
 
 /// Paint a symbol in the middle of a place, as large as fits but not out of proportion.
 fn paint(ui: &Ui, x: &Sym, r: Rect, color: Color32) {
+    paint_up_to(ui, x, r, color, 10.0);
+}
+/// `most` is the largest staff space it may have.
+pub fn paint_up_to(ui: &Ui, x: &Sym, r: Rect, color: Color32, most: f32) {
     let (_, [w, h]) = outlines(x, 1.0, None);
     if w.max(h) <= 0.0 {
         return;
     }
-    let sp = (r.width() / w).min(r.height() / h).min(10.0);
+    let sp = (r.width() / w).min(r.height() / h).min(most);
     let k = ui.ctx().pixels_per_point();
     let (pw, ph) = ((w * sp * k).ceil() as u32 + 2, (h * sp * k).ceil() as u32 + 2);
     // The name and the outline together, as somebody may give a new drawing an old name.
@@ -201,7 +206,7 @@ pub fn window(ui: &mut Ui, app: &mut App, t: &Theme, shelf: &mut Shelf, query: &
                     show(ui, EVERYDAY, v, &mut pick);
                 }
                 if all || group == OWN {
-                    let v = shelf.own.iter().flatten().filter(|o| fits(&o.0)).map(|(n, svg)| (Face::Sym(Sym { id: n.clone(), svg: Some(svg.clone()), ..Default::default() }), n.clone(), format!("{n}. Right-click to remove it."))).collect();
+                    let v = shelf.own.iter().flatten().filter(|o| fits(&o.0)).map(|(n, svg)| (Face::Sym(Sym { id: n.clone(), svg: Some(svg.clone()), stand: if crate::fingers::Chart::of(svg).is_some() { Stand::Below } else { Stand::Above }, ..Default::default() }), n.clone(), format!("{n}. Right-click to remove it."))).collect();
                     show(ui, OWN, v, &mut pick);
                 }
                 for (g, list) in GROUPS {
@@ -291,6 +296,7 @@ impl Shelf {
     /// The window opens again: look at the collection afresh and wait for typing.
     pub fn reopen(&mut self) {
         (self.own, self.asked, self.doomed) = (None, false, None);
+        self.fingers.open = false;
         self.problem.clear();
     }
 }

@@ -36,6 +36,11 @@ pub struct Art {
     pub w: f32,
     pub h: f32,
     pub parts: Vec<Arc<Part>>,
+    /// The point that belongs under the note, where it isn't simply the middle. Symbols that have
+    /// one stand in a row with it.
+    pub axis: Option<[f32; 2]>,
+    /// What a fingering chart was made from; see `fingers.rs`.
+    pub fingering: String,
 }
 
 /// The outlines of a saved symbol. Each one is worked out once.
@@ -58,7 +63,14 @@ pub fn import(svg: &str) -> Result<(Arc<str>, Vec<&'static str>), String> {
 fn write(a: &Art) -> String {
     let r = |v: f32| (v * UNIT * 10.0).round() / 10.0;
     let (w, h) = (r(a.w), r(a.h));
-    let mut o = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {w} {h}\" width=\"{w}\" height=\"{h}\" data-staff-space=\"{UNIT}\">");
+    let mut o = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {w} {h}\" width=\"{w}\" height=\"{h}\" data-staff-space=\"{UNIT}\"");
+    if let Some(p) = a.axis {
+        o += &format!(" data-axis=\"{} {}\"", r(p[0]), r(p[1]));
+    }
+    if !a.fingering.is_empty() {
+        o += &format!(" data-fingering=\"{}\"", a.fingering);
+    }
+    o += ">";
     for p in &a.parts {
         let fill = match p.tint {
             Tint::Ink => "#000".to_string(),
@@ -109,7 +121,8 @@ fn read(svg: &str) -> Result<(Art, Vec<&'static str>), String> {
     if all.is_empty() || !(w.max(h) > 0.0) {
         return Err(if lost.is_empty() { "There is nothing drawn in this SVG file.".into() } else { "This SVG file only holds a photo or effects, and a symbol needs lines or shapes.".to_string() });
     }
-    let given = svg.find("data-staff-space=\"").and_then(|i| svg[i + 18..].split('"').next()).and_then(|v| v.parse::<f32>().ok()).filter(|v| *v > 0.0);
+    let said = |name: &str| svg.split_once(&format!(" {name}=\"")).and_then(|x| x.1.split('"').next());
+    let given = said("data-staff-space").and_then(|v| v.parse::<f32>().ok()).filter(|v| *v > 0.0);
     let k = given.map_or_else(|| (TALL / h.max(1e-3)).min(WIDE / w.max(1e-3)), |u| 1.0 / u);
     let f = |x: f32, y: f32| ((x - b[0]) * k, (y - b[1]) * k);
     let parts = all.iter().map(|q| {
@@ -124,7 +137,9 @@ fn read(svg: &str) -> Result<(Art, Vec<&'static str>), String> {
         let (a, z) = (f(r.left(), r.top()), f(r.right(), r.bottom()));
         Arc::new(Part { skia: to_skia(&path), path, bb: [a.0, a.1, z.0, z.1], even: q.even, tint: q.tint })
     }).collect();
-    Ok((Art { w: w * k, h: h * k, parts }, lost))
+    let axis = said("data-axis").and_then(|v| v.split_once(' ')).and_then(|(x, y)| Some(f(x.parse().ok()?, y.parse().ok()?))).map(|p| [p.0, p.1]);
+    let fingering: String = said("data-fingering").unwrap_or("").chars().filter(|c| c.is_ascii_alphanumeric() || " :+-".contains(*c)).collect();
+    Ok((Art { w: w * k, h: h * k, parts, axis, fingering }, lost))
 }
 
 fn walk(g: &usvg::Group, see: f32, out: &mut Vec<Found>, lost: &mut Vec<&'static str>) {

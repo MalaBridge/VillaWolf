@@ -271,6 +271,7 @@ pub fn show(ctx: &Context, app: &mut App, f: &mut Form, t: &Theme) {
         Dialog::Pick("Symbols") => ("Symbols", 760.0),
         Dialog::Pick(what) => (*what, 640.0),
         Dialog::Sketch => ("Draw a symbol", 640.0),
+        Dialog::Fingers => ("Fingering chart", 640.0),
         Dialog::CopyPage => ("Copy page layout", 420.0),
         Dialog::CopyPart(_) => ("Copy part layout", 420.0),
         Dialog::GoTo(page) => (if *page { "Go to page" } else { "Go to bar" }, 320.0),
@@ -307,6 +308,7 @@ pub fn show(ctx: &Context, app: &mut App, f: &mut Form, t: &Theme) {
             }
             Dialog::Pick("Symbols") => crate::symbols::window(ui, app, t, &mut f.shelf, &mut f.query),
             Dialog::Sketch => crate::sketch::window(ui, app, t, &mut f.shelf.sketch),
+            Dialog::Fingers => crate::fingers::window(ui, app, t, &mut f.shelf.fingers),
             Dialog::Pick(what) => pick(ui, app, t, what),
             Dialog::CopyPage => copy_page(ui, app, f, t),
             Dialog::CopyPart(_) => copy_part(ui, app, f, t),

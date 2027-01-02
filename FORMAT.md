@@ -97,7 +97,8 @@ A tempo with `capsule` shows its text as a jazz style, under a rounded bracket.
 `Chord` (`C/G` = C with G in the bass, `F|C` = the polychord F over C, `%` = the chord before again), `Frets` (lowest string first, −1 = not played), `Figures` (figured bass, lines from top to bottom with `/` between;
 `b`, `#`, `n`, `x` accidentals, `\` after a number = raised with a stroke, `-` = a line to the next number),
 `Symbol` (a sign of new music: `id` is its name in the SMuFL standard, or the name of a symbol of one's own, whose drawing
-is then in `svg`, where 100 units are one staff space; `stand` is its place at the staff, and `sounds` the words that say how
+is then in `svg`, where 100 units are one staff space; a fingering chart is such a drawing with what is pressed in
+`data-fingering` and the place of its first hole in `data-axis`; `stand` is its place at the staff, and `sounds` the words that say how
 the notes under it are played, left out when the sign decides).
 
 ## Safety

@@ -396,6 +396,9 @@ fn symbol_at(s: &Score, e: Elem) -> Option<(Sym, f32)> {
     if let MarkKind::Symbol(x) = &m.kind { Some((x.clone(), m.look.size.unwrap_or(1.0))) } else { None }
 }
 fn symbol_details(ui: &mut Ui, app: &mut App, t: &Theme, x: &Sym, mut k: f32) {
+    if app.chosen_chart().is_some() && ui.button("Change the fingering…").on_hover_text("A double click on it does the same").clicked() {
+        app.run("sym.fingers");
+    }
     if row(ui, t, "Size", |ui| number(ui, "Size of the symbol", &mut k, 0.2..=6.0, 0.01, " ×")) {
         app.change_symbols("Symbol size", |_, l| l.size = (k != 1.0).then_some(k));
     }

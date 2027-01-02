@@ -1596,6 +1596,7 @@ impl App {
             Elem::Time { .. } => Some(Dialog::Time),
             Elem::Name { .. } => Some(Dialog::Players),
             Elem::Tuning { .. } => Some(Dialog::Tuning),
+            Elem::Mark { .. } if self.chosen_chart().is_some() => Some(Dialog::Fingers),
             _ => None,
         };
         let typing = match e {

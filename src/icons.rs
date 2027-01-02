@@ -176,6 +176,7 @@ const LINE: &[(&str, &str)] = &[
     ("press-less", include_str!("../assets/icons/villawolf/press-less.svg")),
     ("band", include_str!("../assets/icons/villawolf/band.svg")),
     ("change-line", include_str!("../assets/icons/villawolf/change-line.svg")),
+    ("fingers", include_str!("../assets/icons/villawolf/fingers.svg")),
     ("cluster", include_str!("../assets/icons/villawolf/cluster.svg")),
     ("cluster-white", include_str!("../assets/icons/villawolf/cluster-white.svg")),
     ("cluster-black", include_str!("../assets/icons/villawolf/cluster-black.svg")),

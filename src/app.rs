@@ -303,6 +303,8 @@ pub enum Dialog {
     Pick(&'static str),
     /// Draw a symbol by hand.
     Sketch,
+    /// A fingering chart for a wind instrument.
+    Fingers,
     /// Go to a page, or else to a bar.
     GoTo(bool),
     MicroRhythm,
