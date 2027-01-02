@@ -269,7 +269,20 @@ impl Library {
         b
     }
     pub fn lane(&self, seat: Seat, rate: f32) -> Result<Box<Lane>, String> {
-        Ok(Box::new(Lane::new(Plug::new(self.module.as_ref().ok_or("it isn't open")?, &self.state(seat), rate as f64)?)))
+        let mut l = Lane::new(Plug::new(self.module.as_ref().ok_or("it isn't open")?, &self.state(seat), rate as f64)?);
+        l.trim = 10f32.powf(trim(&self.cards[seat.0].folder) / 20.0);
+        Ok(Box::new(l))
+    }
+}
+
+/// Decibels that bring an instrument to the loudness of the same one in Lobo Sounds, where the
+/// difference is easy to hear. Measured with `real_loudness_of_instruments`.
+fn trim(folder: &str) -> f32 {
+    match folder {
+        "tine-piano" => 9.0,
+        "reed-piano" => 10.0,
+        "finger-bass-yr" => 3.0,
+        _ => 0.0,
     }
 }
 
@@ -583,6 +596,7 @@ pub struct Lane {
     len: f64,
     wheel: u16,
     gain: f32,
+    trim: f32,
     /// Going silent: seconds left.
     stop: Option<f32>,
     /// Seconds without a sound.
@@ -600,7 +614,7 @@ const STOP: f32 = 0.4;
 
 impl Lane {
     fn new(plug: Plug) -> Lane {
-        Lane { plug, evs: Vec::with_capacity(64), held: Vec::with_capacity(64), sets: Vec::with_capacity(8), curve: vec![], swell: vec![], fade: 0, t: 0.0, len: 0.0, wheel: MIDDLE, gain: 1.0, stop: None, quiet: 1.0, dead: false, ahead: Vec::with_capacity(BLOCK * 20), pos: 0.0 }
+        Lane { plug, evs: Vec::with_capacity(64), held: Vec::with_capacity(64), sets: Vec::with_capacity(8), curve: vec![], swell: vec![], fade: 0, t: 0.0, len: 0.0, wheel: MIDDLE, gain: 1.0, trim: 1.0, stop: None, quiet: 1.0, dead: false, ahead: Vec::with_capacity(BLOCK * 20), pos: 0.0 }
     }
     /// Press a key for so many seconds.
     pub fn note(&mut self, p: &Play, dur: f64) {
@@ -657,6 +671,7 @@ impl Lane {
     }
     /// Adds up to `BLOCK` frames to `out`, this loud on the left and the right.
     pub fn render(&mut self, out: &mut [[f32; 2]], (l, r): (f32, f32), rate: f32) {
+        let (l, r) = (l * self.trim, r * self.trim);
         let n = out.len().min(BLOCK);
         let secs = n as f32 / rate;
         let evs = &mut self.evs;
@@ -874,11 +889,6 @@ mod tests {
         assert_eq!(f.iter().filter(|f| **f == Fate::Lobo).count(), 2);
     }
 
-    /// How high a sound is, by how often it rises through zero.
-    fn pitch(x: &[f32], rate: f32) -> f32 {
-        let ups: Vec<f32> = x.windows(2).enumerate().filter(|(_, w)| w[0] <= 0.0 && w[1] > 0.0).map(|(i, w)| i as f32 - w[0] / (w[1] - w[0])).collect();
-        rate * (ups.len() - 1) as f32 / (ups[ups.len() - 1] - ups[0])
-    }
     fn loud(x: &[f32]) -> f32 {
         10.0 * (x.iter().map(|x| x * x).sum::<f32>() / x.len() as f32 + 1e-12).log10()
     }
@@ -900,19 +910,34 @@ mod tests {
         }
         Some(out)
     }
-    /// The fundamental, in cents from a key: the sound is smoothed until little else is left.
+    /// How far a sound is from a key, in cents: the time after which it repeats itself best, looked
+    /// for within half an octave. Strong overtones don't mislead this.
     fn cents(x: &[f32], key: f32) -> f32 {
-        let want = 440.0 * 2f32.powf((key - 69.0) / 12.0);
-        let k = 1.0 - (-std::f32::consts::TAU * want / 48000.0).exp();
-        let mut y = x.to_vec();
-        for _ in 0..3 {
-            let mut a = 0.0;
-            y.iter_mut().for_each(|v| {
-                a += k * (*v - a);
-                *v = a;
-            });
+        let want = 48000.0 / (440.0 * 2f32.powf((key - 69.0) / 12.0));
+        let (lo, hi) = ((want / 1.4) as usize, (want * 1.4) as usize + 2);
+        let n = (x.len() - hi).min(24000);
+        let like = |lag: usize| {
+            let (mut a, mut b, mut c) = (0.0f64, 1e-12f64, 1e-12f64);
+            for (p, q) in x[..n].iter().zip(&x[lag..]) {
+                a += (p * q) as f64;
+                b += (p * p) as f64;
+                c += (q * q) as f64;
+            }
+            (a / (b * c).sqrt()) as f32
+        };
+        let l: Vec<f32> = (lo..=hi).map(like).collect();
+        let i = (1..l.len() - 1).max_by(|a, b| l[*a].total_cmp(&l[*b])).unwrap();
+        // The top of the curve through the best and its neighbours.
+        let part = 0.5 * (l[i - 1] - l[i + 1]) / (l[i - 1] - 2.0 * l[i] + l[i + 1]);
+        1200.0 * (want / ((lo + i) as f32 + part)).log2()
+    }
+    #[test]
+    fn pitch_is_measured_through_overtones() {
+        for key in [45.0f32, 69.3, 88.0] {
+            let hz = 440.0 * 2f32.powf((key - 69.0) / 12.0);
+            let x: Vec<f32> = (0..30000).map(|i| (1..6).map(|h| [0.2, 0.5, 0.9, 0.4, 0.3][h - 1] * (std::f32::consts::TAU * (hz * h as f32 * i as f32 / 48000.0).fract()).sin()).sum()).collect();
+            assert!(cents(&x, key).abs() < 3.0, "{key}: {}", cents(&x, key));
         }
-        1200.0 * (pitch(&y[4800..], 48000.0) / want).log2()
     }
     #[test]
     fn real_notes_are_in_tune_and_follow_the_score() {
@@ -978,7 +1003,7 @@ mod tests {
     fn real_loudness_of_instruments() {
         use crate::{lobo::room::Room, sound::{wav, Channel, Choice}};
         let Ok(at) = std::env::var("LOBA") else { return };
-        let list = [(Inst::Violin, 69u8, "pack-of-four|Violin 1"), (Inst::Viola, 60, "pack-of-four|Viola"), (Inst::Cello, 50, "pack-of-four|Cello"), (Inst::Horn, 60, "wolf-call|Solo horn"), (Inst::ElectricBass, 40, "pick-of-the-litter"), (Inst::ElectricBass, 40, "finger-bass-yr"), (Inst::Organ, 60, "drawbar-organ"), (Inst::Drums, 38, "big-bad-boom"), (Inst::ElectricPiano, 60, "tine-piano")];
+        let list = [(Inst::Violin, 69u8, "pack-of-four|Violin 1"), (Inst::Viola, 60, "pack-of-four|Viola"), (Inst::Cello, 50, "pack-of-four|Cello"), (Inst::Horn, 60, "wolf-call|Solo horn"), (Inst::ElectricBass, 40, "pick-of-the-litter"), (Inst::ElectricBass, 40, "finger-bass-yr"), (Inst::Organ, 60, "drawbar-organ"), (Inst::Drums, 38, "big-bad-boom"), (Inst::ElectricPiano, 60, "tine-piano"), (Inst::ElectricPiano, 60, "reed-piano")];
         for (inst, key, choice) in list {
             let hits: Vec<Hit> = (0..4).map(|i| Hit { at: i as f64, dur: 0.9, key: key + [0, 2, 4, 0][if inst == Inst::Drums { 0 } else { i }], vel: 0.55, manner: Manner { inst, vib: 1.0, ..Default::default() }, ..Default::default() }).collect();
             let p = Arc::new(Performance { hits, parts: part(inst, choice), len: 4.0, ..Default::default() });
