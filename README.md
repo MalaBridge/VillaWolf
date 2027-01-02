@@ -1,8 +1,20 @@
-# VillaWolf
+<p align="center"><img src="docs/pictures/banner.svg" alt="VillaWolf: music notation, guitar and new music" width="100%"></p>
 
-A music-notation editor for Linux and Windows. It works offline and needs no account.
+A music-notation editor for Linux and Windows. It brings traditional notation, guitar notation and new music together
+in one place. It works offline and needs no account.
 
-## Start it
+**[Download the latest version](https://github.com/MalaBridge/VillaWolf/releases/latest)** for Windows
+(`setup.exe`), Debian and Ubuntu (`.deb`) or any other Linux (`.tar.gz`).
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/pictures/app-day.png">
+  <img src="docs/pictures/app-night.png" alt="The VillaWolf window with the sample score Night March: clarinet, drums, and guitar with tablature">
+</picture>
+
+It opens Finale, MuseScore, MusicXML, Guitar Pro and MIDI files, and exports PDF, PNG, SVG, MusicXML, Guitar Pro, MIDI
+and WAV.
+
+## Build it yourself
 
 You need a current Rust toolchain (https://rustup.rs). In this folder:
 
