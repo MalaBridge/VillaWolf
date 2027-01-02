@@ -344,7 +344,9 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
         let shape = Shape::new(s, si);
         let pedals: Vec<(Tick, Tick)> = s.spans.iter().filter(|x| (x.kind == SpanKind::Pedal || x.kind == SpanKind::LetRing && s.tab_of(si).is_none()) && s.staff_ix(x.staff).map_or(false, |i| s.staves[i].player == st.player)).map(|x| (starts[x.b0] + x.t0, starts[x.b1] + x.t1 + Q / 2)).collect();
         let slurs: Vec<(Tick, Tick)> = s.spans.iter().filter(|x| x.kind == SpanKind::Slur && x.staff == st.id).map(|x| (starts[x.b0] + x.t0, starts[x.b1] + x.t1)).collect();
-        let glisses: Vec<&Span> = s.spans.iter().filter(|x| matches!(x.kind, SpanKind::GlissLine | SpanKind::GlissWavy | SpanKind::Band) && x.staff == st.id).collect();
+        let slides = slides(s, si, &starts);
+        // Hits that slide: from when, until when, and how many half steps.
+        let mut glides: Vec<(usize, f64, f64, f32)> = vec![];
         // Lines that hold a note: from when, until when, and whether it shakes.
         let holds: Vec<(Tick, Tick, bool)> = s.spans.iter().filter(|x| matches!(x.kind, SpanKind::Hold | SpanKind::Wave) && x.staff == st.id).map(|x| {
             let len = s.cell(si, x.b1).voices[x.voice as usize % 4].iter().scan(0, |q, e| { *q += e.ticks(); Some(*q) }).find(|q| *q > x.t1).unwrap_or(s.bar_len(x.b1));
@@ -384,7 +386,8 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
                 }
                 let program = s.instr_at(si, b).program;
                 let inst = Inst::of(s.instr_at(si, b));
-                let glides = full && (matches!(inst.family(), Family::Bowed | Family::Voice | Family::Fretted) || matches!(inst, Inst::Trombone | Inst::Timpani | Inst::Synth));
+                // Keys, bars and the strings of a harp can only run through the notes in between.
+                let smooth = full && !matches!(inst.family(), Family::Drums) && (inst == Inst::Timpani || inst.family() != Family::Struck) && !matches!(inst, Inst::Organ | Inst::Accordion);
                 let grid = &grids[k];
                 let drums = st.kind == StaffKind::Percussion;
                 let micro = micros[b].layer(drums, k);
@@ -561,6 +564,18 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
                         let h = push(&mut p, a, 0.1, 41, vel * 0.7, t, Q / 8);
                         (p.hits[h].program, p.hits[h].tone) = (128, Tone::Knock);
                     }
+                    // Where a slide that begins here takes one of the notes, in cents.
+                    let dest = slides.get(&(v, abs));
+                    let goal = |i: usize, key: u8| -> Option<i32> {
+                        // Every note of a chord goes to its own one in the next; inside a cluster they spread evenly.
+                        let to = &dest?.notes;
+                        if i < e.notes.len() && keys.len() == e.notes.len() {
+                            return to.get(crate::strings::goal(&e.notes, i, to)?).map(|n| n.pitch.tone());
+                        }
+                        let edge = |v: &[Note]| Some((v.iter().map(|n| n.pitch.tone()).min()?, v.iter().map(|n| n.pitch.tone()).max()?));
+                        let ((a0, a1), (b0, b1)) = (edge(&e.notes)?, edge(to)?);
+                        Some(b0 + (key as i32 * 100 - a0).max(0) * (b1 - b0) / (a1 - a0).max(1))
+                    };
                     let touch = |hit: usize, i: usize, a: f64| {
                         let &(_, string, _) = frets.iter().find(|f| f.0 == i)?;
                         let (_, cents, auto) = tab.as_ref()?;
@@ -573,10 +588,51 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
                         };
                         // A line of several bars goes on in the bars after this one.
                         let ring = ring.map(|x| within(&rings).filter(|r| r.1 > starts[b] + pass.len).map_or(x, |r| pass.end + (r.1 - starts[b] - pass.len) as f64 * (pass.end - pass.at) / pass.len.max(1) as f64));
-                        Some(Touch { hit, string, a, z, note: e.notes[i].clone(), whammy: e.play.whammy.clone(), damp: e.art & art::DAMP != 0, ring, cents: cents.get(string as usize).copied().unwrap_or(0) })
+                        Some(Touch { hit, string, a, z, note: Note { slide: if dest.is_some() && e.notes[i].slide == Slide::No { Slide::Shift } else { e.notes[i].slide }, ..e.notes[i].clone() }, long: dest.is_some(), whammy: e.play.whammy.clone(), damp: e.art & art::DAMP != 0, ring, cents: cents.get(string as usize).copied().unwrap_or(0) })
                     };
                     let beat = s.time_at(b).beat();
                     let back = if drums && micro.split != 0 && s.bars[b].len.is_none() && t % beat == 0 && t / beat % 2 == 1 { micro.back.clamp(0.0, 40.0) as f64 / 1000.0 } else { 0.0 };
+                    let scale = s.key_at(b);
+                    let mut slide = |p: &mut Performance, h: usize, key: u8, fine: f32, to: i32| {
+                        let far = (to - key as i32 * 100) as f32 / 100.0 - fine;
+                        if tab.is_some() || far.abs() < 0.01 {
+                            return;
+                        }
+                        if smooth {
+                            p.hits[h].dur = z - p.hits[h].at;
+                            glides.push((h, a + (z - a) * 0.2, z - (z - a) * 0.03, far));
+                            // The note it arrives at grows out of it.
+                            slid = Some(starts[b] + end);
+                            return;
+                        }
+                        let (from, to) = (key as i32, (to as f32 / 100.0).round() as i32);
+                        let way = (to - from).signum();
+                        let all: Vec<i32> = (1..(to - from).abs()).map(|j| from + way * j).collect();
+                        let black = |k: i32| matches!(k.rem_euclid(12), 1 | 3 | 6 | 8 | 10);
+                        let fits = |k: i32| match inst {
+                            _ if !full => true,
+                            // The pedals of the harp are set to the key.
+                            Inst::Harp => (0..7).any(|d| ([0, 2, 4, 5, 7, 9, 11][d as usize] + key_alter(scale, d) as i32).rem_euclid(12) == k.rem_euclid(12)),
+                            _ => black(k) == (black(from) && black(to)),
+                        };
+                        let mut run: Vec<i32> = all.iter().copied().filter(|k| fits(*k)).collect();
+                        if run.is_empty() {
+                            run = all;
+                        }
+                        let n = run.len() as f64 + 1.0;
+                        let begin = a + (z - a) * 0.3;
+                        let step = (z - begin) / n;
+                        if run.is_empty() {
+                            return;
+                        }
+                        p.hits[h].dur = begin + step - p.hits[h].at;
+                        for (j, k) in run.into_iter().enumerate() {
+                            let x = begin + step * (j + 1) as f64;
+                            let at = t + (len as f64 * (x - a) / (z - a)) as Tick;
+                            let ring = if full && inst.family() == Family::Struck { 3.0 } else { 1.0 };
+                            push(p, x, step * ring, k.clamp(0, 127) as u8, vel * 0.85, at, (len as f64 * 0.7 / n) as Tick);
+                        }
+                    };
                     for (ord, &i) in order.iter().enumerate() {
                         let (key, tied, note) = keys[i];
                         // The snare leans back on 2 and 4.
@@ -602,6 +658,9 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
                             if tied {
                                 open.insert(same, h);
                             }
+                            if let Some(to) = goal(i, key) {
+                                slide(&mut p, h, key, fine, to);
+                            }
                             continue;
                         }
                         if round(key, tied) {
@@ -618,13 +677,20 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
                             let n = fig.len() as i64;
                             let total: f64 = fig.iter().map(|f| f.1).sum();
                             let mut q = 0.0;
+                            let far = goal(i, key).map_or(0.0, |to| (to - key as i32 * 100) as f32 / 100.0 - fine);
                             for (j, (off, w)) in fig.iter().enumerate() {
                                 let x = a + (z - a) * q / total;
                                 q += w;
                                 let y = a + (z - a) * q / total;
-                                let ka = (key as i32 + off).clamp(0, 127) as u8;
+                                // A slide takes the strokes along.
+                                let along = |x: f64| far * (((x - a) / (z - a) - 0.2) / 0.77).clamp(0.0, 1.0) as f32;
+                                let step = if smooth { 0 } else { along(x).round() as i32 };
+                                let ka = (key as i32 + off + step).clamp(0, 127) as u8;
                                 let h = push(&mut p, x, (y - x) * 0.96, ka, vel * if j == 0 { 1.0 } else { 0.9 }, t + len * j as i64 / n, len / n);
                                 (p.hits[h].tone, p.hits[h].fine) = (tone(note), fine);
+                                if smooth && far != 0.0 {
+                                    p.hits[h].curve = vec![(0.0, along(x)), (1.0, along(y))];
+                                }
                                 if full {
                                     let trem = e.trem > 0 && fig.iter().all(|f| f.0 == 0);
                                     let m = &mut p.hits[h].manner;
@@ -667,35 +733,8 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
                                 (at, 0.45 * (at * hit.dur as f32 * 1.6 * std::f32::consts::TAU).sin() * (at * hit.dur as f32).min(1.0))
                             }).collect();
                         }
-                        // Slides run through the notes in between during the last third.
-                        if let Some(g) = glisses.iter().find(|g| (g.b0, g.t0) == (b, t)) {
-                            let to = s.cell(si, g.b1).voices[v].iter().scan(0, |q, e| { let r = (*q, e); *q += e.ticks(); Some(r) }).find(|x| x.0 == g.t1).and_then(|x| {
-                                // Every note of a chord goes to its own one in the next; inside a cluster they spread evenly.
-                                let to = &x.1.notes;
-                                if i < e.notes.len() && keys.len() == e.notes.len() {
-                                    return to.get(crate::strings::goal(&e.notes, i, to)?).map(|n| n.pitch.tone());
-                                }
-                                let edge = |v: &[Note]| Some((v.iter().map(|n| n.pitch.tone()).min()?, v.iter().map(|n| n.pitch.tone()).max()?));
-                                let ((a0, a1), (b0, b1)) = (edge(&e.notes)?, edge(to)?);
-                                Some(b0 + (key as i32 * 100 - a0).max(0) * (b1 - b0) / (a1 - a0).max(1))
-                            });
-                            if let (Some(to), true) = (to, glides && tab.is_none()) {
-                                let hit = &mut p.hits[h];
-                                hit.dur = z - hit.at;
-                                hit.curve.push((0.45, 0.0));
-                                hit.curve.push((0.98, (to - key as i32 * 100) as f32 / 100.0 - fine));
-                                // The note it arrives at grows out of it.
-                                slid = Some(s.bar_start(g.b1) + g.t1);
-                            } else if let Some(to) = to {
-                                let (from, to) = (key as i32, (to as f32 / 100.0).round() as i32);
-                                let n = (to - from).abs().max(1);
-                                let begin = a + (z - a) * 0.55;
-                                p.hits[h].dur = begin - a;
-                                for j in 1..n {
-                                    let x = begin + (z - begin) * j as f64 / n as f64;
-                                    push(&mut p, x, (z - begin) / n as f64, (from + (to - from).signum() * j) as u8, vel * 0.8, t + len * 11 / 20 + len * 9 / 20 * j as i64 / n as i64, len / 2 / n as i64);
-                                }
-                            }
+                        if let Some(to) = goal(i, key) {
+                            slide(&mut p, h, key, fine, to);
                         }
                     }
                     t = end;
@@ -715,6 +754,13 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
                 }
             }
             hit.manner.swell = l;
+        }
+        for (h, from, to, far) in glides {
+            let hit = &mut p.hits[h];
+            let at = |x: f64| ((x - hit.at) / hit.dur) as f32;
+            let (from, to) = (at(from), at(to));
+            hit.curve.retain(|c| c.0 < from);
+            hit.curve.extend([(from, 0.0), (to, far)]);
         }
         for (h, list) in swells {
             let hit = &mut p.hits[h];
@@ -745,6 +791,51 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
     p
 }
 
+/// The notes of a staff that slide, by voice and position, with the note each one goes to. A line
+/// takes along every note it passes, and its ends needn't stand exactly at one. The bare word
+/// "gliss." above a note means the same as a line to the next.
+fn slides<'a>(s: &'a Score, si: usize, starts: &[Tick]) -> HashMap<(usize, Tick), &'a Event> {
+    let st = &s.staves[si];
+    let mut out = HashMap::new();
+    let lines = s.spans.iter().filter(|x| matches!(x.kind, SpanKind::GlissLine | SpanKind::GlissWavy | SpanKind::Band) && x.staff == st.id);
+    let lines: Vec<(usize, Tick, Tick)> = lines.map(|x| (x.voice as usize % 4, starts[x.b0] + x.t0, starts[x.b1.min(starts.len() - 1)] + x.t1)).collect();
+    let word = |t: &str| {
+        let t = t.trim().to_lowercase();
+        (t.starts_with("gliss") || matches!(t.as_str(), "port." | "portamento" | "port")) && !t.contains("string")
+    };
+    let words: Vec<Tick> = st.cells.iter().enumerate().flat_map(|(b, c)| c.marks.iter().filter(|m| matches!(&m.kind, MarkKind::Text(t, _) if word(t))).map(move |m| starts[b] + m.tick)).collect();
+    if lines.is_empty() && words.is_empty() {
+        return out;
+    }
+    for v in 0..4 {
+        let mut evs: Vec<(Tick, Tick, &Event)> = vec![];
+        for (b, c) in st.cells.iter().enumerate() {
+            let mut t = starts[b];
+            for e in &c.voices[v] {
+                evs.push((t, t + e.ticks(), e));
+                t += e.ticks();
+            }
+        }
+        let next = |i: usize| evs[i + 1..].iter().position(|e| !e.2.is_rest()).map(|k| i + 1 + k);
+        for &(_, a, b) in lines.iter().filter(|l| l.0 == v) {
+            let Some(from) = evs.iter().rposition(|e| e.0 <= a && !e.2.is_rest()).or_else(|| evs.iter().position(|e| !e.2.is_rest())) else { continue };
+            let to = evs.iter().rposition(|e| e.0 <= b && !e.2.is_rest()).filter(|i| *i > from).or_else(|| next(from));
+            for i in from..to.unwrap_or(from) {
+                if let Some(j) = next(i).filter(|_| !evs[i].2.is_rest()) {
+                    out.insert((v, evs[i].0), evs[j].2);
+                }
+            }
+        }
+        for &a in &words {
+            if let Some(i) = evs.iter().position(|e| e.0 == a && !e.2.is_rest()) {
+                if let Some(j) = next(i).filter(|j| *j == i + 1) {
+                    out.entry((v, a)).or_insert(evs[j].2);
+                }
+            }
+        }
+    }
+    out
+}
 /// The words at both ends of the arrows from one way of playing to another.
 fn changes<'a>(s: &'a Score, st: &Staff, starts: &[Tick]) -> Vec<(Tick, &'a str)> {
     s.spans.iter().filter(|x| x.kind == SpanKind::Change && x.staff == st.id).flat_map(|x| {

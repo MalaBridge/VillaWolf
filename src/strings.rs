@@ -40,6 +40,8 @@ pub struct Touch {
     pub a: f64,
     pub z: f64,
     pub note: Note,
+    /// The slide is a glissando line, which takes most of the note.
+    pub long: bool,
     pub whammy: Curve,
     pub damp: bool,
     /// Rings on, at most to here.
@@ -190,7 +192,7 @@ pub fn play(hits: &mut [Hit], list: &mut [Touch], stops: &[f64]) {
             b.insert(0, (t.a, -2.0 * t.note.slide_in.signum() as f32));
             b.insert(1, (t.a + ((t.z - t.a) * 0.3).min(0.09), 0.0));
         }
-        let glide = ((t.z - t.a) * 0.4).min(0.22);
+        let glide = if t.long { (t.z - t.a) * 0.8 } else { ((t.z - t.a) * 0.4).min(0.22) };
         let (mut stop, mut join) = (None, Join::No);
         if let Some(n) = joined {
             if t.note.slide != Slide::No {

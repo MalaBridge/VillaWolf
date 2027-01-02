@@ -226,6 +226,12 @@ pub struct Picked {
 }
 
 impl Picked {
+    /// Without what belongs to every staff.
+    pub fn only_staff(mut self) -> Picked {
+        self.shared.clear();
+        self.lines.clear();
+        self
+    }
     /// For a place inside a bar, where bar lines and endings make no sense.
     pub fn without_bars(mut self) -> Picked {
         self.shared.retain(|x| !matches!(x.2, Shared::Barline(..)));

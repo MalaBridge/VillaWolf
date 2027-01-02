@@ -1,4 +1,4 @@
-//! Changing note values without losing a note. A note that grows takes its time from what follows
+//! Changing note values, without losing a note where that is possible. A note that grows takes its time from what follows
 //! it: from rests, otherwise from the next notes, which become shorter. Every pitch stays, and the
 //! music comes back to its old beats as soon as it can. A note that shrinks leaves rests behind.
 
@@ -269,6 +269,31 @@ impl Score {
         self.fix_ties(staff);
         true
     }
+    /// The same where there isn't room for everything: the last notes of the bar go, one after the
+    /// other, until the rest fits. If that isn't enough the new notes are written over what follows.
+    pub fn revalue_over(&mut self, staff: usize, bar: usize, voice: usize, want: &[(Target, Dur)]) {
+        let old = self.cell(staff, bar).voices[voice].clone();
+        let new = |e: &Event| want.iter().any(|w| w.0 .3 == e.id);
+        let first = old.iter().position(new).unwrap_or(0);
+        for i in (first + 1..old.len()).rev() {
+            if new(&old[i]) || old[i].is_rest() {
+                continue;
+            }
+            let e = &mut self.cell_mut(staff, bar).voices[voice][i];
+            *e = Event { id: e.id, tup: e.tup, ..Event::rest(e.dur) };
+            if self.revalue(staff, bar, voice, want) {
+                return;
+            }
+        }
+        self.cell_mut(staff, bar).voices[voice] = old;
+        for (t, d) in want {
+            // One that another has been written over is gone.
+            if let Some((tick, e)) = self.find_event(staff, bar, voice, t.3).map(|x| (x.0, x.1.clone())) {
+                self.put(staff, bar, tick, voice, Event { dur: *d, ..e });
+            }
+        }
+        self.fix_ties(staff);
+    }
     /// Slurs, lines and dynamics go with the notes they stand at.
     fn follow(&mut self, staff: usize, bar: usize, voice: usize, moved: &[(Tick, Tick)]) {
         let to = |t: Tick| moved.iter().find(|m| m.0 == t).map_or(t, |m| m.1);
@@ -361,12 +386,28 @@ mod tests {
         a.run("dur.1");
         assert_eq!((text(&a, 0), text(&a, 1)), ("c4 d4 e4 f~4".into(), "f4 g8 a8 b4 c4".into()));
         crate::edit::check_sums(a.s()).unwrap();
-        // No room without losing notes: nothing changes, and it says why.
-        let mut a = open("c4:q d4:q e4:q f4:q");
-        pick(&mut a, 0, &[0]);
-        let n = a.undo.len();
-        a.run("dur.0");
-        assert_eq!((text(&a, 0), a.undo.len()), ("c4 d4 e4 f4".into(), n));
+    }
+    #[test]
+    fn what_has_no_room_goes() {
+        for (bars, which, id, want, next) in [
+            ("c4:q d4:q e4:q f4:q | g4:w", &[0][..], "dur.0", "c1", "g1"),
+            ("c4:h d4:h | g4:w", &[0], "dur.0", "c1", "g1"),
+            ("c4:h. d4:q | g4:w", &[0], "dur.0", "c1", "g1"),
+            ("c4:q d4:e e4:e f4:h | g4:w", &[0, 1], "dur.0", "c1", "g1"),
+            // Over the barline only as far as the value asks for.
+            ("c4:h d4:q e4:q | g4:h a4:h", &[1], "dur.0", "c2 d~2", "d2 g4 a4"),
+        ] {
+            let mut a = open(bars);
+            let was = (text(&a, 0), text(&a, 1));
+            pick(&mut a, 0, which);
+            let n = a.undo.len();
+            a.run(id);
+            assert_eq!((text(&a, 0), text(&a, 1)), (want.into(), next.into()), "{bars} {which:?}");
+            crate::edit::check_sums(a.s()).unwrap();
+            assert!(a.undo.len() == n + 1 && matches!(&a.sel, Sel::Items(v) if v.len() == 1), "one step, and still selected");
+            a.run("edit.undo");
+            assert_eq!((text(&a, 0), text(&a, 1)), was);
+        }
     }
     #[test]
     fn tuplets_keep_their_own_time() {
@@ -447,7 +488,13 @@ mod tests {
             let id = ["dur.dot", "dur.dots2", "dur.1", "dur.2", "dur.3", "dur.4", "dur.0"][dice(7) as usize];
             a.run(id);
             crate::edit::check_sums(a.s()).unwrap_or_else(|e| panic!("{round} {bar:?} {id} {e}"));
-            assert_eq!(one(heard(&a)), was, "{round} {bar:?} {id} {} | {}", text(&a, 0), text(&a, 1));
+            let now = one(heard(&a));
+            if a.toasts.iter().any(|x| x.text.contains("no room")) {
+                let mut all = was.iter();
+                assert!(now.iter().all(|p| all.any(|q| q == p)), "{round} {bar:?} {id}: nothing new, and in order");
+            } else {
+                assert_eq!(now, was, "{round} {bar:?} {id} {} | {}", text(&a, 0), text(&a, 1));
+            }
         }
         let _ = Elem::Meta(0);
     }

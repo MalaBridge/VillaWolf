@@ -286,3 +286,105 @@ fn bends_and_dotted_slurs_are_things_of_their_own() {
         a.ensure_layout();
     }
 }
+/// However a glissando is written, it is heard in the note, in every engine.
+#[test]
+fn glissandos_sound_however_they_are_written() {
+    let hits = |a: &App, full: bool| crate::perform::perform_as(a.s(), full).hits;
+    // Half steps from the key just before the end of a hit, and at its beginning.
+    let bend = |h: &crate::perform::Hit| h.curve.iter().map(|c| c.1).fold(0.0f32, |a, b| if b.abs() > a.abs() { b } else { a });
+    for who in ["violin", "flute", "clarinet-bb", "trumpet-bb", "trombone", "guitar", "guitar-tab", "bass-guitar", "soprano"] {
+        for id in ["span.9", "span.10", "gliss.text"] {
+            let mut a = open(who, "c4:h g4:h");
+            a.select(Sel::Items(vec![note(&a, 0, 0)]));
+            a.run(id);
+            assert!((bend(&hits(&a, true)[0]) - 7.0).abs() < 0.01, "{who} {id}");
+        }
+    }
+    // Keys and bars run through the notes in between.
+    for (who, want) in [("piano", &[60u8, 62, 64, 65, 67][..]), ("marimba", &[60, 62, 64, 65, 67]), ("harp", &[60, 62, 64, 65, 67])] {
+        let mut a = open(who, "c4:h g4:h");
+        a.select(Sel::Items(vec![note(&a, 0, 0), note(&a, 0, 1)]));
+        a.run("span.10");
+        assert_eq!(hits(&a, true).iter().map(|h| h.key).collect::<Vec<_>>(), want, "{who}");
+        assert_eq!(hits(&a, false).len(), 8, "{who}: every half step for MIDI");
+    }
+    // Over a passage, every note slides to the next.
+    let mut a = open("violin", "c4:q e4:q g4:q c5:q | d5:w");
+    a.select(Sel::Range(crate::app::Range { s0: 0, s1: 0, a: (0, 0), b: (1, 4 * Q) }));
+    a.run("span.9");
+    assert_eq!(hits(&a, true).iter().map(|h| bend(h).round()).collect::<Vec<_>>(), [4.0, 3.0, 5.0, 2.0, 0.0]);
+    // One long line over several notes, and ends that were pulled away from the notes.
+    let line = |t0: Tick, t1: Tick| {
+        let mut a = open("violin", "c4:q e4:q g4:h");
+        a.select(Sel::Items(vec![note(&a, 0, 0), note(&a, 0, 1)]));
+        a.run("span.10");
+        a.edit("pull", |s| (s.spans[0].t0, s.spans[0].t1) = (t0, t1));
+        hits(&a, true).iter().map(|h| bend(h).round()).collect::<Vec<_>>()
+    };
+    assert_eq!(line(0, 2 * Q), [4.0, 3.0, 0.0]);
+    assert_eq!(line(Q / 2, Q + Q / 2), [4.0, 0.0, 0.0]);
+    assert_eq!(line(Q / 2, Q / 2), [4.0, 0.0, 0.0]);
+    // From the end of a tied note, in a tremolo, and with the bare word.
+    let mut a = open("violin", "c4:h c4:q g4:q");
+    a.edit("tie", |s| s.cell_mut(0, 0).voices[0][0].notes[0].tie = true);
+    a.select(Sel::Items(vec![note(&a, 0, 1)]));
+    a.run("span.10");
+    let h = hits(&a, true);
+    assert!(h.len() == 2 && h[0].curve[0].0 > 0.66 && (bend(&h[0]) - 7.0).abs() < 0.01, "{:?}", h[0].curve);
+    let mut a = open("violin", "c4:h g4:h");
+    a.edit("trem", |s| s.cell_mut(0, 0).voices[0][0].trem = 3);
+    a.select(Sel::Items(vec![note(&a, 0, 0)]));
+    a.run("span.10");
+    let h = hits(&a, true);
+    assert!(h.len() > 6 && bend(&h[h.len() - 2]) > 6.0);
+    let mut a = open("violin", "c4:h g4:h");
+    a.select(Sel::Items(vec![note(&a, 0, 0)]));
+    a.add_mark(MarkKind::Text("gliss.".into(), TextStyle::Technique));
+    assert!((bend(&hits(&a, true)[0]) - 7.0).abs() < 0.01);
+}
+/// The arrow from one way of playing to another, copied by itself, lands on every selected staff.
+#[test]
+fn a_copied_line_goes_on_every_selected_staff() {
+    let mut s = crate::edit::blank("t", "", &["violin", "violin", "viola", "cello"], 4, TimeSig::new(4, 4), 0, 120.0);
+    for st in 0..4 {
+        crate::sample::put_bars(&mut s, st, 0, 0, "c4:q d4:q e4:q f4:q | c4:h d4:h | c4:w");
+    }
+    let mut a = App::new(Prefs::default(), true);
+    a.open_score(s, None, true);
+    a.select(Sel::Items(vec![note(&a, 0, 0), note(&a, 0, 3)]));
+    a.run("span.18");
+    let first = a.s().spans[0].clone();
+    assert_eq!((first.kind, first.text.as_str()), (SpanKind::Change, "ord.|sul pont."));
+    let bars = |s0, s1, b0, b1| Sel::Range(crate::app::Range { s0, s1, a: (b0, 0), b: (b1, 4 * Q) });
+    let places = |a: &App| {
+        let mut v: Vec<_> = a.s().spans.iter().filter(|x| x.id != first.id).map(|x| (a.s().staff_ix(x.staff).unwrap(), x.b0, x.t0, x.b1, x.t1, x.text.clone())).collect();
+        v.sort();
+        v
+    };
+    let want = |list: &[(usize, usize)]| list.iter().map(|&(st, b)| (st, b, 0, b, 3 * Q, "ord.|sul pont.".to_string())).collect::<Vec<_>>();
+    a.select(Sel::Items(vec![Elem::Span { id: first.id }]));
+    a.run("edit.copy");
+    for (sel, list) in [
+        (bars(1, 3, 0, 0), vec![(1, 0), (2, 0), (3, 0)]),
+        (bars(1, 2, 1, 2), vec![(1, 1), (1, 2), (2, 1), (2, 2)]),
+        (bars(2, 2, 3, 3), vec![(2, 3)]),
+        (Sel::Items((1..4).map(|st| Elem::Note { staff: st, bar: 1, voice: 0, ev: a.s().cell(st, 1).voices[0][0].id, n: 0 }).collect()), vec![(1, 1), (2, 1), (3, 1)]),
+    ] {
+        a.select(sel);
+        a.run("edit.paste");
+        assert_eq!(places(&a), want(&list));
+        assert!(matches!(&a.sel, Sel::Items(v) if v.len() == list.len()), "what is new is selected");
+        a.run("edit.undo");
+        assert!(places(&a).is_empty(), "one undo");
+        assert!(a.s().staves.iter().all(|x| x.cells[0].voices[0].len() == 4), "the notes stay");
+    }
+    // Two staves copied, four selected.
+    a.select(bars(0, 1, 0, 0));
+    a.run("span.18");
+    let two: Vec<Elem> = a.s().spans.iter().skip(1).map(|x| Elem::Span { id: x.id }).collect();
+    a.select(Sel::Items(two));
+    a.run("edit.copy");
+    a.select(bars(0, 3, 1, 1));
+    a.run("edit.paste");
+    assert_eq!(places(&a).iter().filter(|x| x.1 == 1).map(|x| x.0).collect::<Vec<_>>(), [0, 1, 2, 3]);
+}

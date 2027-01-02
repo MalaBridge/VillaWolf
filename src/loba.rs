@@ -1002,6 +1002,33 @@ mod tests {
         }
     }
     /// One instrument after the other, to find how much louder or softer it is than in Lobo Sounds.
+    /// A glissando line in a score, all the way to the sound of the plugin.
+    #[test]
+    fn real_glissandos_slide() {
+        use crate::model::{new_id, Bend, Span, SpanKind, TimeSig};
+        use crate::{lobo::room::Room, perform::perform_as, sound::{wav, Channel, Choice}};
+        let Ok(at) = std::env::var("LOBA") else { return };
+        for (who, bars) in [("violin", "c4:w | g4:w"), ("cello", "c3:w | g3:w"), ("flute", "c5:w | g5:w"), ("clarinet-bb", "c4:w | g4:w"), ("trombone", "c3:w | g3:w"), ("electric-guitar", "c3:w | g3:w"), ("bass-guitar", "c2:w | g2:w")] {
+            let mut s = crate::edit::blank("t", "", &[who], 2, TimeSig::new(4, 4), 0, 80.0);
+            crate::sample::put_bars(&mut s, 0, 0, 0, bars);
+            let staff = s.staves[0].id;
+            s.spans.push(Span { id: new_id(), kind: SpanKind::GlissLine, staff, b0: 0, t0: 0, b1: 1, t1: 0, voice: 0, text: String::new(), side: 0, dx: 0.0, dy: 0.0, bend: Bend::default() });
+            let p = Arc::new(perform_as(&s, true));
+            let (key, moved) = (p.hits[0].key as f32, p.hits[0].curve.last().map_or(0.0, |c| c.1));
+            assert!((moved - 7.0).abs() < 0.01, "{who}");
+            for (name, loba) in [("Lobo Sounds", None), ("Loba Cero", Some(at.clone().into()))] {
+                let w = wav(p.clone(), vec![Channel { gain: 1.0, pan: 0.0 }], 0.8, Choice { lobo: Some(Room::default()), loba });
+                let x: Vec<f32> = w[44..].chunks(4).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect();
+                // `cents` counts on 48 kHz; the file has 44.1.
+                let off: Vec<f32> = [0.35f32, 0.6, 0.85].iter().map(|q| {
+                    let want = key + 7.0 * (q - 0.2) / 0.77;
+                    let from = ((q * 3.0 - 0.06) * 44100.0) as usize;
+                    cents(&x[from..from + 5300 + 1100], want - 12.0 * (44100.0f32 / 48000.0).log2())
+                }).collect();
+                println!("{who} in {name}: {off:.0?} cents off the line");
+            }
+        }
+    }
     #[test]
     fn real_loudness_of_instruments() {
         use crate::{lobo::room::Room, sound::{wav, Channel, Choice}};
