@@ -1055,7 +1055,7 @@ pub fn run_export(app: &mut App, what: usize, path: &std::path::Path, all_parts:
         }
         _ => {
             let p = std::sync::Arc::new(crate::perform::perform_as(&shown, app.prefs.lobo));
-            files::write_safely(path, &crate::sound::wav(p, app.channels(), app.prefs.volume, app.prefs.lobo_room()))?;
+            files::write_safely(path, &crate::sound::wav(p, app.channels(), app.prefs.volume, app.prefs.sounds()))?;
             Ok(vec![])
         }
     }

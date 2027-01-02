@@ -57,6 +57,8 @@ pub struct Performance {
     /// Metronome clicks: time and whether it starts a bar.
     pub clicks: Vec<(f64, bool)>,
     pub len: f64,
+    /// Who plays what, for Loba Cero. Only filled in by `perform_as(.., true)`.
+    pub parts: Vec<crate::loba::Part>,
 }
 
 /// Order in which bars are played.
@@ -738,6 +740,7 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
         for h in &mut p.hits {
             h.manner.chair = kinds.get(h.player).map_or(0, |k| kinds[..h.player].iter().filter(|x| *x == k).count() as u8);
         }
+        p.parts = crate::loba::parts(s);
     }
     p
 }

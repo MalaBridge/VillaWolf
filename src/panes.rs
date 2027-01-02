@@ -465,16 +465,22 @@ fn passage(ui: &mut Ui, app: &mut App, t: &Theme) {
     }
 }
 
-/// MIDI sounds or Lobo Sounds, and the room.
+/// What plays: MIDI sounds, Lobo Sounds or Loba Cero, and the room.
 fn sounds(ui: &mut Ui, app: &mut App, t: &Theme) {
     use crate::lobo::room::Room;
-    let was = app.prefs.lobo_room();
-    let name = |on: bool| if on { "Lobo Sounds" } else { "MIDI sounds" };
+    let was = (app.prefs.lobo_room(), app.prefs.loba, app.prefs.loba_at.clone());
+    const WITH: [(bool, bool, &str, &str); 3] = [
+        (false, false, "MIDI sounds", "The small synthesizer: light on any computer"),
+        (true, false, "Lobo Sounds", "Recorded instruments that follow the articulations, techniques and dynamics in the score"),
+        (true, true, "Loba Cero", "The instruments of the VillaWolf Suite, if it is installed on this computer. No other program has to be open."),
+    ];
+    let now = (app.prefs.lobo, app.prefs.lobo && app.prefs.loba);
     row(ui, t, "Play with", |ui| {
-        ComboBox::from_id_salt("engine").selected_text(name(app.prefs.lobo)).width(ui.available_width() - 8.0).show_ui(ui, |ui| {
-            for on in [false, true] {
-                let tip = if on { "Recorded instruments that follow the articulations, techniques and dynamics in the score" } else { "The small synthesizer: light on any computer" };
-                ui.selectable_value(&mut app.prefs.lobo, on, name(on)).on_hover_text(tip);
+        ComboBox::from_id_salt("engine").selected_text(WITH.iter().find(|w| (w.0, w.1) == now).map_or("", |w| w.2)).width(ui.available_width() - 8.0).show_ui(ui, |ui| {
+            for (lobo, loba, name, tip) in WITH {
+                if ui.selectable_label((lobo, loba) == now, name).on_hover_text(tip).clicked() {
+                    (app.prefs.lobo, app.prefs.loba) = (lobo, loba);
+                }
             }
         });
     });
@@ -486,13 +492,81 @@ fn sounds(ui: &mut Ui, app: &mut App, t: &Theme) {
                 }
             });
         });
-        if app.speaker.busy() {
+        if app.prefs.loba {
+            band(ui, app, t);
+        } else if app.speaker.busy() {
             ui.label(RichText::new("Preparing Lobo Sounds…").color(t.dim));
         }
     }
-    if app.prefs.lobo_room() != was {
+    if (app.prefs.lobo_room(), app.prefs.loba, app.prefs.loba_at.clone()) != was {
         app.choose_sound();
         app.prefs.save();
+    }
+}
+
+/// How Loba Cero is getting on, and where it is.
+fn band(ui: &mut Ui, app: &mut App, t: &Theme) {
+    let r = app.speaker.report();
+    let dim = |s: String| RichText::new(s).color(t.dim);
+    let none = app.cero.is_none();
+    if let Some(e) = r.problem.clone().or_else(|| app.cero_problem.clone()) {
+        ui.label(dim(format!("Loba Cero can't play here: {e}. Lobo Sounds plays instead.")));
+    } else if none {
+        ui.label(dim("Loba Cero wasn't found on this computer. Lobo Sounds plays instead.".into()));
+    } else if r.ready.0 < r.ready.1 {
+        ui.label(dim(format!("Opening Loba Cero's instruments: {} of {}…", r.ready.0 + 1, r.ready.1)));
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(150));
+    } else if app.speaker.busy() {
+        ui.label(dim("Preparing…".into()));
+    }
+    if !r.missing.is_empty() {
+        let names: Vec<&str> = r.missing.iter().map(|m| m.0.as_str()).collect();
+        let why: Vec<String> = r.missing.iter().map(|m| format!("{}: {}", m.0, m.1)).collect();
+        ui.label(dim(format!("Couldn't be opened, so Lobo Sounds plays instead: {}", names.join(", ")))).on_hover_text(why.join("\n"));
+    }
+    if none && ui.button("Show where it is…").on_hover_text("Choose the file loba-cero.clap. Its instruments folder has to be next to it.").clicked() {
+        if let Some(p) = rfd::FileDialog::new().add_filter("Loba Cero", &["clap"]).pick_file() {
+            app.prefs.loba_at = p.to_string_lossy().into_owned();
+        }
+    }
+}
+/// Which instrument of Loba Cero plays a player's notes.
+fn seat(ui: &mut Ui, app: &mut App, p: &Player, i: usize) {
+    use crate::loba::NOT;
+    let Some(lib) = app.cero.clone() else { return };
+    let part = crate::loba::parts(app.s()).swap_remove(i);
+    let suits = lib.suit(part.inst, &Default::default(), part.chair).first().map_or("Lobo Sounds".into(), |s| lib.name(*s));
+    let auto = format!("Automatic: {suits}");
+    let now = match p.loba.as_str() {
+        "" => suits,
+        NOT => "Lobo Sounds".into(),
+        c => lib.seat(c).map_or(format!("{} (not here)", c.replace('|', ": ")), |s| lib.name(s)),
+    };
+    let mut to = None;
+    ComboBox::from_id_salt("seat").truncate().selected_text(now).width(ui.available_width() - 8.0).height(360.0).show_ui(ui, |ui| {
+        for (code, name) in [("", auto.as_str()), (NOT, "Lobo Sounds")] {
+            if ui.selectable_label(p.loba == code, name).clicked() {
+                to = Some(code.to_string());
+            }
+        }
+        let mut kind = "";
+        for (c, card) in lib.cards.iter().enumerate() {
+            if card.kind != kind {
+                kind = &card.kind;
+                ui.separator();
+                ui.label(RichText::new(kind).strong());
+            }
+            for w in 0..card.who.len() {
+                let code = lib.code((c, w));
+                if ui.selectable_label(p.loba == code, lib.name((c, w))).on_hover_text(&card.about).clicked() {
+                    to = Some(code);
+                }
+            }
+        }
+    });
+    if let Some(code) = to.filter(|c| *c != p.loba) {
+        change(app, p.id, "Loba Cero instrument", |q| q.loba = code);
+        app.refresh_sound();
     }
 }
 
@@ -509,7 +583,7 @@ fn mixer(ui: &mut Ui, app: &mut App, t: &Theme) {
     if app.score.is_none() {
         return;
     }
-    for p in app.s().players.clone() {
+    for (i, p) in app.s().players.clone().into_iter().enumerate() {
         ui.push_id(p.id, |ui| {
             ui.separator();
             ui.horizontal(|ui| {
@@ -525,16 +599,23 @@ fn mixer(ui: &mut Ui, app: &mut App, t: &Theme) {
                     }
                 }
             });
+            // One choice of sound for each player: that of what plays.
+            let cero = app.prefs.lobo && app.prefs.loba && app.cero.is_some();
+            if cero {
+                seat(ui, app, &p, i);
+            }
             let now = SOUNDS.iter().find(|x| x.0 == p.instr.program).map_or("Other", |x| x.1);
-            ComboBox::from_id_salt("sound").truncate().selected_text(now).width(ui.available_width() - 8.0).show_ui(ui, |ui| {
-                for (g, name) in SOUNDS.iter().filter(|x| (x.0 == 128) == (p.instr.program == 128)) {
-                    if ui.selectable_label(*g == p.instr.program, *name).clicked() {
-                        change(app, p.id, "Sound", |q| q.instr.program = *g);
-                        let i = Instrument { program: *g, ..p.instr.clone() };
-                        app.tap(*g, Some(&i), ((p.instr.lo as u16 + p.instr.hi as u16) / 2) as u8, 0.7, 0.6);
+            if !cero {
+                ComboBox::from_id_salt("sound").truncate().selected_text(now).width(ui.available_width() - 8.0).show_ui(ui, |ui| {
+                    for (g, name) in SOUNDS.iter().filter(|x| (x.0 == 128) == (p.instr.program == 128)) {
+                        if ui.selectable_label(*g == p.instr.program, *name).clicked() {
+                            change(app, p.id, "Sound", |q| q.instr.program = *g);
+                            let i = Instrument { program: *g, ..p.instr.clone() };
+                            app.tap(*g, Some(&i), ((p.instr.lo as u16 + p.instr.hi as u16) / 2) as u8, 0.7, 0.6);
+                        }
                     }
-                }
-            });
+                });
+            }
             let (mut v, mut pan) = (p.volume, p.pan);
             let a = row(ui, t, "Volume", |ui| ui.add(Slider::new(&mut v, 0.0..=1.5).show_value(false)));
             a.widget_info(|| WidgetInfo::slider(true, v as f64, format!("Volume of {}", p.instr.name)));

@@ -21,7 +21,7 @@ A reader refuses a `version` above the one it knows.
 | Field | Holds |
 | --- | --- |
 | `meta` | `title`, `subtitle`, `composer`, `lyricist`, `copyright` |
-| `players` | who plays: `instr`, `family`, `volume`, `pan`, `mute`, `solo` |
+| `players` | who plays: `instr`, `family`, `volume`, `pan`, `mute`, `solo`, `loba` (its instrument in Loba Cero: left out for one that suits, `-` for Lobo Sounds, else `folder\|who`) |
 | `staves` | staves in score order; `cells` has one entry per bar |
 | `bars` | what all staves share: `time`, `key`, `len` (pickup), `barline`, `repeat_start`, `repeat_end` (times played), `tempos`, `rehearsal`, `jumps`, `micro`, `stretch` |
 | `spans` | slurs, hairpins, octave lines, pedal, endings and so on, from `b0`/`t0` to the start of the last note, `b1`/`t1` |

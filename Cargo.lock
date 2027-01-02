@@ -731,6 +731,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "clap-sys"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a76abbdb2907f6fd97fb6bc0b7be96b77d328f2dd9669d1075cc03369ed22154"
+
+[[package]]
 name = "clipboard-win"
 version = "5.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4089,11 +4095,13 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "villawolf"
-version = "0.7.1-test.4"
+version = "0.7.1-test.5"
 dependencies = [
+ "clap-sys",
  "cpal",
  "eframe",
  "fontdb",
+ "libloading",
  "midir",
  "midly",
  "miniz_oxide 0.8.9",

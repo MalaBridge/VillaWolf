@@ -999,6 +999,10 @@ pub struct Player {
     pub mute: bool,
     #[serde(default, skip_serializing_if = "is_def")]
     pub solo: bool,
+    /// The instrument of Loba Cero that plays this: empty for one that suits, `-` for Lobo Sounds,
+    /// else its folder, and after a bar who of its people.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub loba: String,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum StaffKind {

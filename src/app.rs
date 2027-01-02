@@ -149,11 +149,19 @@ pub struct Prefs {
     /// Play with Lobo Sounds, else with the MIDI sounds.
     pub lobo: bool,
     pub room: crate::lobo::room::Room,
+    /// Play with Loba Cero, with Lobo Sounds for what it can't. Only counts when `lobo` is on too.
+    pub loba: bool,
+    /// Where the user says it is; empty to look for it.
+    pub loba_at: String,
 }
 impl Prefs {
     /// The room for Lobo Sounds, when they are chosen.
     pub fn lobo_room(&self) -> Option<crate::lobo::room::Room> {
         self.lobo.then_some(self.room)
+    }
+    /// Everything that is chosen to play with.
+    pub fn sounds(&self) -> crate::sound::Choice {
+        crate::sound::Choice { lobo: self.lobo_room(), loba: (self.lobo && self.loba).then(|| crate::loba::find(&self.loba_at)).flatten() }
     }
 }
 impl Default for Prefs {
@@ -184,6 +192,8 @@ impl Default for Prefs {
             ribbon: true,
             lobo: false,
             room: Default::default(),
+            loba: false,
+            loba_at: String::new(),
         }
     }
 }
@@ -374,6 +384,9 @@ pub struct App {
     pub reveal: bool,
 
     pub speaker: Speaker,
+    /// The instruments of Loba Cero, while it is chosen, or why it can't be opened.
+    pub cero: Option<Arc<crate::loba::Library>>,
+    pub cero_problem: Option<String>,
     pub perf: Arc<Performance>,
     perf_for: usize,
     pub speed: f32,
@@ -399,7 +412,7 @@ pub fn ptr(s: &Arc<Score>) -> usize {
 impl App {
     /// `quiet` opens no sound, no MIDI and no recovery session: for checks and pictures.
     pub fn new(prefs: Prefs, quiet: bool) -> App {
-        App {
+        let mut app = App {
             score: None,
             path: None,
             undo: vec![],
@@ -437,11 +450,9 @@ impl App {
             toasts: vec![],
             quit: false,
             reveal: false,
-            speaker: {
-                let mut s = if quiet { Speaker::silent() } else { Speaker::new() };
-                s.choose(prefs.lobo_room());
-                s
-            },
+            speaker: if quiet { Speaker::silent() } else { Speaker::new() },
+            cero: None,
+            cero_problem: None,
             perf: Default::default(),
             perf_for: 0,
             speed: 1.0,
@@ -455,7 +466,9 @@ impl App {
             checks: vec![],
             checks_for: u64::MAX,
             prefs,
-        }
+        };
+        app.choose_sound();
+        app
     }
 
     // ------------------------------------------------------------ document
@@ -1247,11 +1260,21 @@ impl App {
             self.speaker.load(self.perf.clone());
         }
     }
-    /// MIDI sounds or Lobo Sounds, and the room, as the settings say.
+    fn open_cero(&mut self, with: &crate::sound::Choice) {
+        (self.cero, self.cero_problem) = match with.loba.as_ref().map(|p| crate::loba::library(p)) {
+            Some(Ok(l)) => (Some(l), None),
+            Some(Err(e)) => (None, Some(e)),
+            None => (None, None),
+        };
+    }
+    /// What plays, and the room, as the settings say.
     pub fn choose_sound(&mut self) {
-        self.speaker.choose(self.prefs.lobo_room());
+        let with = self.prefs.sounds();
+        self.open_cero(&with);
+        self.speaker.choose(with);
         self.perf_for = 0;
-        if self.speaker.playing() {
+        // Loba Cero takes a while to open its instruments, so it may begin.
+        if self.speaker.playing() || self.cero.is_some() {
             self.refresh_sound();
         }
     }

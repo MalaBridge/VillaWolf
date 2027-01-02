@@ -1120,7 +1120,7 @@ fn read_part(s: &mut Score, part: Node, pi: usize, name: &str, abbr: &str, progr
     }
     let vol = midi.and_then(|m| num::<f32>(m, "volume")).map_or(1.0, |v| (v / 78.0).clamp(0.0, 1.25));
     let pan = midi.and_then(|m| num::<f32>(m, "pan")).map_or(0.0, |v| (v / 90.0).clamp(-1.0, 1.0));
-    s.players.push(Player { id: pid, instr: ins.clone(), family: def.family.into(), volume: if vol == 0.0 { 1.0 } else { vol }, pan, mute: false, solo: false });
+    s.players.push(Player { id: pid, instr: ins.clone(), family: def.family.into(), volume: if vol == 0.0 { 1.0 } else { vol }, pan, mute: false, solo: false, loba: String::new() });
     let base = s.staves.len();
     let sids: Vec<Id> = (0..nst).map(|_| new_id()).collect();
     for k in 0..nst {

@@ -30,7 +30,8 @@ that installs everything for the person who runs it.
 - Click a bar, press `N`, choose a length on the number pad (`4` is a quarter note), then type letters A to G.
 - The digits above the letters add intervals: `3` a third above, `Shift+3` a third below.
 - The keypad has the six Sibelius pages on `F7` to `F12`, in the places of the number pad.
-- The mixer (`M`) plays with **MIDI sounds** or **Lobo Sounds**, VillaWolf's own players made from recorded notes.
+- The mixer (`M`) plays with **MIDI sounds** or **Lobo Sounds**, VillaWolf's own players made from recorded notes, or
+  with **Loba Cero** from the VillaWolf Suite, when it is installed.
 - `F1` opens the searchable help. **Feature status** separates what works, what is basic and what is planned.
 
 ## From a terminal

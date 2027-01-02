@@ -728,7 +728,7 @@ impl Score {
         let fam = |f: &str| FAMILIES.iter().position(|x| *x == f).unwrap_or(99);
         let at = self.players.iter().position(|p| fam(&p.family) > fam(def.family)).unwrap_or(self.players.len());
         let staff_at = self.players.get(at).and_then(|p| self.staves.iter().position(|s| s.player == p.id)).unwrap_or(self.staves.len());
-        self.players.insert(at, Player { id, instr: def.instrument(), family: def.family.into(), volume: 1.0, pan: 0.0, mute: false, solo: false });
+        self.players.insert(at, Player { id, instr: def.instrument(), family: def.family.into(), volume: 1.0, pan: 0.0, mute: false, solo: false, loba: String::new() });
         let blank = Arc::new(Cell::default());
         let mut first = None;
         for (i, c) in def.clefs.iter().enumerate() {

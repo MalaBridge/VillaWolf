@@ -2,14 +2,16 @@
 //! The same engine drives the speakers and writes WAV files.
 
 use crate::backing::{Backing, Stretch};
+use crate::loba::{self, Fate, Lane, LaneKey, Library, Plan, Play, Seat};
 use crate::lobo::{amp::Amp, book::{Book, Id}, read::Way, room::{Reverb, Room}, voice::Voice as Lobo};
 use crate::perform::{Hit, Performance};
 use crate::strings::{Join, Tone};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::f32::consts::TAU;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 const TABLE: usize = 2048;
 
@@ -388,6 +390,12 @@ pub enum Msg {
     Tap(Hit),
     /// Play with Lobo Sounds from this book, or with the small synthesizer.
     Lobo(Option<Arc<Book>>),
+    /// What Loba Cero plays, or that it doesn't.
+    Loba(Option<Arc<Plan>>),
+    /// A copy of one of its instruments takes this place, or leaves it.
+    Lane(u16, Option<(usize, Box<Lane>)>),
+    /// Sound one note on it now.
+    Touch(Play),
     Room(Box<Reverb>),
 }
 
@@ -417,6 +425,10 @@ pub struct Engine {
     count: u32,
     book: Option<Arc<Book>>,
     lobo: Vec<Lobo>,
+    loba: Option<Arc<Plan>>,
+    lanes: Vec<Option<(usize, Box<Lane>)>>,
+    /// Where copies go that are no longer needed: giving back their memory takes too long here.
+    done: Option<Sender<Box<Lane>>>,
     /// The amplifiers of the electric guitars that need one.
     amps: Vec<Amp>,
     room: Box<Reverb>,
@@ -452,6 +464,9 @@ impl Engine {
             count: 0,
             book: None,
             lobo: vec![],
+            loba: None,
+            lanes: vec![],
+            done: None,
             amps: vec![],
             room: Box::new(Reverb::new(Room::default(), rate)),
             combs: [0, 1].map(|s| [1557, 1617, 1491, 1422].map(|n| (vec![0.0; len(n, s)], 0, 0.0))),
@@ -467,10 +482,32 @@ impl Engine {
             }
             Msg::Lobo(b) => self.book = b,
             Msg::Room(r) => self.room = r,
+            Msg::Loba(p) => {
+                if p.is_none() {
+                    self.lanes.iter_mut().flatten().for_each(|l| l.1.stop());
+                }
+                self.loba = p;
+            }
+            Msg::Lane(i, l) => {
+                let i = i as usize;
+                if self.lanes.len() <= i {
+                    self.lanes.resize_with(i + 1, || None);
+                }
+                let old = std::mem::replace(&mut self.lanes[i], l);
+                if let (Some(o), Some(tx)) = (old, &self.done) {
+                    let _ = tx.send(o.1);
+                }
+            }
+            Msg::Touch(p) => {
+                if let Some(Some(l)) = self.lanes.get_mut(p.lane as usize) {
+                    l.1.note(&p, p.dur);
+                }
+            }
             Msg::Play(at) => {
                 self.voices.clear();
                 self.lobo.clear();
                 self.amps.clear();
+                self.lanes.iter_mut().flatten().for_each(|l| l.1.clear());
                 self.playing = true;
                 self.rounds = 0;
                 self.seek(at);
@@ -521,6 +558,22 @@ impl Engine {
     fn hush(&mut self) {
         self.voices.iter_mut().for_each(|v| v.end = 0);
         self.lobo.iter_mut().for_each(|v| v.stop(0.15, self.rate));
+        self.lanes.iter_mut().flatten().for_each(|l| l.1.stop());
+    }
+    /// A note for Loba Cero, unless it leaves it to Lobo Sounds.
+    fn loba(&mut self, h: &Hit) -> bool {
+        let Some(plan) = self.loba.as_ref().filter(|p| Arc::ptr_eq(&p.perf, &self.perf)) else { return false };
+        match plan.fates.get(self.next) {
+            Some(Fate::Play(p)) => {
+                if let Some(Some(l)) = self.lanes.get_mut(p.lane as usize) {
+                    // The same change of speed as the note itself has had.
+                    l.1.note(p, p.dur * h.dur / self.perf.hits[self.next].dur);
+                }
+                true
+            }
+            Some(Fate::Within) => true,
+            _ => false,
+        }
     }
     /// A note for Lobo Sounds: it may grow out of the one before it, or silence another.
     fn sound(&mut self, h: &Hit) {
@@ -601,6 +654,10 @@ impl Engine {
                 while let Some(h) = self.perf.hits.get(self.next).filter(|h| h.at <= self.at) {
                     self.count = self.count.wrapping_add(1);
                     let h = Hit { dur: h.dur / self.speed / pace, ..h.clone() };
+                    if self.loba(&h) {
+                        self.next += 1;
+                        continue;
+                    }
                     if self.book.is_some() {
                         self.sound(&h);
                         self.next += 1;
@@ -690,6 +747,13 @@ impl Engine {
                 }
                 on
             });
+            for (player, l) in self.lanes.iter_mut().flatten() {
+                let c = mix.get(*player).copied().unwrap_or(Channel { gain: 1.0, pan: 0.0 });
+                let a = (c.pan + 1.0) * std::f32::consts::FRAC_PI_4;
+                let g = LOBA * c.gain * own * std::f32::consts::SQRT_2;
+                // It brings its own room.
+                l.render(&mut close[..n], (a.cos() * g, a.sin() * g), rate);
+            }
             if self.book.is_some() || !self.lobo.is_empty() {
                 self.room.run(&mut lobo[..n]);
             }
@@ -729,14 +793,150 @@ impl Engine {
 
 /// Brings Lobo Sounds to the loudness of the small synthesizer.
 const LOBO: f32 = 1.8;
+/// The same for Loba Cero.
+const LOBA: f32 = 1.0;
 
-/// Render a whole performance to a stereo 16-bit WAV file, in this room with Lobo Sounds.
-pub fn wav(p: Arc<Performance>, mix: Vec<Channel>, master: f32, lobo: Option<Room>) -> Vec<u8> {
+/// What plays the score. Nothing chosen: the small synthesizer.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Choice {
+    /// Lobo Sounds, in this room.
+    pub lobo: Option<Room>,
+    /// The Loba Cero plugin. Lobo Sounds plays what it can't.
+    pub loba: Option<PathBuf>,
+}
+impl From<Option<Room>> for Choice {
+    fn from(lobo: Option<Room>) -> Choice {
+        Choice { lobo, loba: None }
+    }
+}
+
+/// How Loba Cero is getting on, for the mixer.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Report {
+    /// Instruments ready, and how many there will be.
+    pub ready: (usize, usize),
+    /// Why it can't play at all.
+    pub problem: Option<String>,
+    /// Instruments that couldn't be opened, and why.
+    pub missing: Vec<(String, String)>,
+}
+
+/// Opens the instruments of Loba Cero that a performance needs, one after the other.
+struct Band {
+    lib: Arc<Library>,
+    rate: f32,
+    lanes: Vec<Option<LaneKey>>,
+    open: HashSet<u16>,
+    todo: VecDeque<u16>,
+    gone: HashSet<Seat>,
+    plan: Arc<Plan>,
+    report: Arc<Mutex<Report>>,
+}
+impl Band {
+    fn new(lib: Arc<Library>, rate: f32, report: Arc<Mutex<Report>>) -> Band {
+        Band { lib, rate, lanes: vec![], open: HashSet::new(), todo: VecDeque::new(), gone: HashSet::new(), plan: Default::default(), report }
+    }
+    fn tell(&self, f: impl FnOnce(&mut Report)) {
+        if let Ok(mut r) = self.report.lock() {
+            f(&mut r);
+            r.ready = (self.open.len(), self.open.len() + self.todo.len());
+        }
+    }
+    /// Shares out the notes. Copies that nobody needs any more are closed.
+    fn plan(&mut self, p: &Arc<Performance>) -> Vec<Msg> {
+        let (lib, gone, lanes) = (self.lib.clone(), &self.gone, &mut self.lanes);
+        let mut used = HashSet::new();
+        let plan = loba::plan(&lib, p, gone, |k| {
+            let i = lanes.iter().position(|l| *l == Some(k)).unwrap_or_else(|| {
+                // A new number, so that a copy on its way out is never mistaken for this one.
+                lanes.push(Some(k));
+                lanes.len() - 1
+            }) as u16;
+            used.insert(i);
+            i
+        });
+        let mut out = vec![];
+        for (i, l) in self.lanes.iter_mut().enumerate().filter(|(i, l)| l.is_some() && !used.contains(&(*i as u16))) {
+            *l = None;
+            self.open.remove(&(i as u16));
+            out.push(Msg::Lane(i as u16, None));
+        }
+        let mut todo: Vec<u16> = used.into_iter().filter(|i| !self.open.contains(i)).collect();
+        todo.sort_unstable();
+        self.todo = todo.into();
+        self.plan = Arc::new(plan);
+        out.push(Msg::Loba(Some(self.plan.clone())));
+        self.tell(|_| {});
+        out
+    }
+    /// Opens the next instrument. One that can't be opened is given up, and its notes go elsewhere.
+    fn work(&mut self) -> Vec<Msg> {
+        let Some(i) = self.todo.pop_front() else { return vec![] };
+        let Some(Some((player, seat, _))) = self.lanes.get(i as usize).copied() else { return vec![] };
+        match self.lib.lane(seat, self.rate) {
+            Ok(l) => {
+                self.open.insert(i);
+                self.tell(|_| {});
+                vec![Msg::Lane(i, Some((player, l)))]
+            }
+            Err(e) => {
+                self.gone.insert(seat);
+                let name = self.lib.name(seat);
+                self.tell(|r| r.missing.push((name, e)));
+                let p = self.plan.perf.clone();
+                self.plan(&p)
+            }
+        }
+    }
+    /// The notes that are left for Lobo Sounds.
+    fn rest<'a>(&'a self, p: &'a Performance) -> impl Iterator<Item = &'a Hit> {
+        let mine = std::ptr::eq(p, &*self.plan.perf);
+        p.hits.iter().enumerate().filter(move |(i, _)| !mine || matches!(self.plan.fates.get(*i), Some(Fate::Lobo) | None)).map(|h| h.1)
+    }
+    /// One note to hear now, on a copy that is open.
+    fn touch(&self, h: &Hit) -> Option<Play> {
+        let m = &h.manner;
+        let part = loba::Part { inst: m.inst, ..Default::default() };
+        let one = Arc::new(Performance { hits: vec![Hit { player: 0, ..h.clone() }], parts: vec![part], ..Default::default() });
+        // The player who has this instrument may have another copy of it, and may have chosen it.
+        for choice in self.plan.perf.parts.iter().filter(|p| p.inst.solo() == m.inst.solo()).map(|p| p.choice.clone()).chain([String::new()]) {
+            let mut one = Performance::clone(&one);
+            one.parts[0].choice = choice;
+            let mut key = None;
+            let plan = loba::plan(&self.lib, &Arc::new(one), &self.gone, |k| {
+                key = Some(k);
+                0
+            });
+            let (Some((_, seat, off)), Some(Fate::Play(p))) = (key, plan.fates.first()) else { continue };
+            let found = self.lanes.iter().position(|l| l.is_some_and(|l| l.1 == seat && l.2 == off)).filter(|i| self.open.contains(&(*i as u16)));
+            if let Some(i) = found {
+                return Some(Play { lane: i as u16, ..p.clone() });
+            }
+        }
+        None
+    }
+}
+
+/// Render a whole performance to a stereo 16-bit WAV file with these sounds.
+pub fn wav(p: Arc<Performance>, mix: Vec<Channel>, master: f32, with: impl Into<Choice>) -> Vec<u8> {
+    let Choice { lobo, loba } = with.into();
     let rate = 44100u32;
     let mut e = Engine::new(rate as f32);
     let mut t = Tables::new();
     if let Some(room) = lobo {
-        e.handle(Msg::Lobo(Some(Arc::new(Book::whole(&p.hits)))));
+        let mut rest = vec![];
+        if let Some(lib) = loba.and_then(|l| loba::library(&l).ok()) {
+            let mut b = Band::new(lib, rate as f32, Default::default());
+            let mut all = b.plan(&p);
+            while !b.todo.is_empty() {
+                all.extend(b.work());
+            }
+            all.into_iter().for_each(|m| e.handle(m));
+            rest = b.rest(&p).cloned().collect();
+        } else {
+            rest.clone_from(&p.hits);
+        }
+        e.handle(Msg::Lobo(Some(Arc::new(Book::whole(&rest)))));
         e.handle(Msg::Room(Box::new(Reverb::new(room, rate as f32))));
     } else {
         tables(&p, rate as f32, &mut t);
@@ -774,8 +974,7 @@ pub fn wav(p: Arc<Performance>, mix: Vec<Channel>, master: f32, lobo: Option<Roo
 enum Job {
     Msg(Msg),
     Load(Arc<Performance>, Tables),
-    /// Lobo Sounds in a room, or the small synthesizer.
-    Choose(Option<Room>),
+    Choose(Choice),
 }
 /// Prepares Lobo Sounds in the background and passes everything on to the engine in order. A piece
 /// starts as soon as its next seconds are ready; the rest follows while it plays.
@@ -791,13 +990,18 @@ struct Desk {
     /// Waiting to start here, until these are ready.
     start: Option<(f64, Vec<Id>)>,
     busy: Arc<AtomicBool>,
+    loba: Option<Band>,
+    report: Arc<Mutex<Report>>,
+    /// Instruments the engine has given back.
+    back: Receiver<Box<Lane>>,
 }
 /// Seconds that have to be ready before the music starts.
 const AHEAD: f64 = 8.0;
 impl Desk {
     fn run(mut self, rx: Receiver<Job>) {
         loop {
-            let idle = self.todo.is_empty() && self.start.is_none();
+            self.back.try_iter().for_each(drop);
+            let idle = self.todo.is_empty() && self.start.is_none() && self.loba.as_ref().is_none_or(|b| b.todo.is_empty());
             self.busy.store(!idle, Ordering::Relaxed);
             let first = if idle { rx.recv().map_err(|_| true) } else { rx.try_recv().map_err(|e| e == std::sync::mpsc::TryRecvError::Disconnected) };
             match first {
@@ -822,9 +1026,21 @@ impl Desk {
     }
     fn take(&mut self, j: Job) {
         match j {
-            Job::Choose(room) => {
-                self.lobo = room.is_some();
-                match room {
+            Job::Choose(Choice { lobo, loba }) => {
+                self.lobo = lobo.is_some();
+                if let Ok(mut r) = self.report.lock() {
+                    *r = Report::default();
+                }
+                if let Some(b) = self.loba.take() {
+                    self.send(Msg::Loba(None));
+                    b.lanes.iter().enumerate().filter(|l| l.1.is_some()).for_each(|(i, _)| self.send(Msg::Lane(i as u16, None)));
+                }
+                match loba.map(|l| loba::library(&l)) {
+                    Some(Ok(lib)) => self.loba = Some(Band::new(lib, self.rate, self.report.clone())),
+                    Some(Err(e)) => self.report.lock().iter_mut().for_each(|r| r.problem = Some(e.clone())),
+                    None => {}
+                }
+                match lobo {
                     Some(r) => {
                         self.send(Msg::Room(Box::new(Reverb::new(r, self.rate))));
                         self.send(Msg::Lobo(Some(self.book.clone())));
@@ -837,23 +1053,27 @@ impl Desk {
             }
             Job::Load(p, tabs) => {
                 self.perf = p.clone();
-                if self.lobo {
-                    let (b, todo) = Book::plan(p.hits.iter(), &self.book);
-                    self.todo = todo.into();
-                    self.hand(b);
+                if let Some(mut b) = self.loba.take() {
+                    b.plan(&p).into_iter().for_each(|m| self.send(m));
+                    self.loba = Some(b);
                 }
                 self.send(Msg::Load(p, tabs));
+                self.book();
             }
             Job::Msg(Msg::Play(at)) if self.lobo => {
-                let (_, need) = Book::plan(self.perf.hits.iter().filter(|h| h.at + h.dur > at && h.at < at + AHEAD), &self.book);
-                let (_, order) = Book::plan(self.perf.hits.iter().filter(|h| h.at >= at).chain(self.perf.hits.iter()), &self.book);
+                let (_, order) = Book::plan(self.rest().filter(|h| h.at >= at).chain(self.rest()), &self.book);
                 self.todo = order.into();
-                self.start = Some((at, need));
+                self.start = Some((at, vec![]));
+                self.need();
                 self.go();
             }
             Job::Msg(m) => {
                 match &m {
                     Msg::Stop => self.start = None,
+                    Msg::Tap(h) if self.loba.as_ref().is_some_and(|b| b.touch(h).is_some()) => {
+                        let p = self.loba.as_ref().and_then(|b| b.touch(h));
+                        return p.into_iter().for_each(|p| self.send(Msg::Touch(p)));
+                    }
                     Msg::Tap(h) if self.lobo => {
                         let (b, todo) = Book::plan(std::iter::once(h), &self.book);
                         b.fill_all(&todo);
@@ -871,7 +1091,39 @@ impl Desk {
         self.last = Some(std::mem::replace(&mut self.book, Arc::new(b)));
         self.send(Msg::Lobo(Some(self.book.clone())));
     }
+    /// The notes Lobo Sounds plays: all of them, or what Loba Cero leaves.
+    fn rest(&self) -> Box<dyn Iterator<Item = &Hit> + '_> {
+        match &self.loba {
+            Some(b) => Box::new(b.rest(&self.perf)),
+            None => Box::new(self.perf.hits.iter()),
+        }
+    }
+    fn book(&mut self) {
+        if self.lobo {
+            let (b, todo) = Book::plan(self.rest(), &self.book);
+            self.todo = todo.into();
+            self.hand(b);
+        }
+    }
+    /// What has to be ready for the start that is waiting.
+    fn need(&mut self) {
+        if let Some(at) = self.start.as_ref().map(|s| s.0) {
+            let (_, need) = Book::plan(self.rest().filter(|h| h.at + h.dur > at && h.at < at + AHEAD), &self.book);
+            self.start = Some((at, need));
+        }
+    }
     fn work(&mut self) {
+        if let Some(b) = self.loba.as_mut().filter(|b| !b.todo.is_empty()) {
+            let was = b.gone.len();
+            let list = b.work();
+            let changed = b.gone.len() != was;
+            list.into_iter().for_each(|m| self.send(m));
+            if changed {
+                self.book();
+                self.need();
+            }
+            return self.go();
+        }
         let n = std::thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(1)).clamp(1, 6);
         let list: Vec<Id> = self.todo.drain(..n.min(self.todo.len())).collect();
         self.book.fill_all(&list);
@@ -880,6 +1132,9 @@ impl Desk {
     /// Starts when enough is ready.
     fn go(&mut self) {
         if let Some((at, need)) = &self.start {
+            if self.loba.as_ref().is_some_and(|b| !b.todo.is_empty()) {
+                return;
+            }
             if self.todo.is_empty() || need.iter().all(|id| self.book.get(id).is_some()) {
                 let at = *at;
                 self.start = None;
@@ -893,6 +1148,7 @@ pub struct Player {
     tx: Option<Sender<Job>>,
     busy: Arc<AtomicBool>,
     lobo: bool,
+    report: Arc<Mutex<Report>>,
     at: Arc<AtomicU64>,
     on: Arc<AtomicBool>,
     pace: Arc<AtomicU64>,
@@ -909,6 +1165,7 @@ impl Player {
             tx: None,
             busy: Default::default(),
             lobo: false,
+            report: Default::default(),
             at: Default::default(),
             on: Default::default(),
             pace: Default::default(),
@@ -926,11 +1183,12 @@ impl Player {
     #[cfg(feature = "audio")]
     pub fn new() -> Player {
         let mut p = Player::silent();
-        match open(p.at.clone(), p.on.clone(), p.pace.clone()) {
+        let (done, back) = channel();
+        match open(p.at.clone(), p.on.clone(), p.pace.clone(), done) {
             Ok((s, tx, rate)) => {
                 p._stream = Some(s);
                 let (jobs, rx) = channel();
-                let desk = Desk { tx, rate, lobo: false, perf: Default::default(), book: Default::default(), last: None, todo: Default::default(), start: None, busy: p.busy.clone() };
+                let desk = Desk { tx, rate, lobo: false, perf: Default::default(), book: Default::default(), last: None, todo: Default::default(), start: None, busy: p.busy.clone(), loba: None, report: p.report.clone(), back };
                 if let Err(e) = std::thread::Builder::new().name("sounds".into()).spawn(move || desk.run(rx)) {
                     p.problem = Some(format!("No sound output: {e}."));
                     return p;
@@ -957,10 +1215,13 @@ impl Player {
         }
         self.ask(Job::Load(p, self.tabs.clone()));
     }
-    /// Lobo Sounds in this room, or the small synthesizer.
-    pub fn choose(&mut self, room: Option<Room>) {
-        self.lobo = room.is_some();
-        self.ask(Job::Choose(room));
+    pub fn choose(&mut self, with: Choice) {
+        self.lobo = with.lobo.is_some();
+        self.ask(Job::Choose(with));
+    }
+    /// How far Loba Cero is with its instruments.
+    pub fn report(&self) -> Report {
+        self.report.lock().map(|r| r.clone()).unwrap_or_default()
     }
     /// Sounds are still being prepared.
     pub fn busy(&self) -> bool {
@@ -988,7 +1249,7 @@ impl Player {
 }
 
 #[cfg(feature = "audio")]
-fn open(at: Arc<AtomicU64>, on: Arc<AtomicBool>, pace: Arc<AtomicU64>) -> Result<(cpal::Stream, Sender<Msg>, f32), String> {
+fn open(at: Arc<AtomicU64>, on: Arc<AtomicBool>, pace: Arc<AtomicU64>, done: Sender<Box<Lane>>) -> Result<(cpal::Stream, Sender<Msg>, f32), String> {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     let dev = cpal::default_host().default_output_device().ok_or("no output device was found")?;
     let cfg = dev.default_output_config().map_err(|e| e.to_string())?;
@@ -998,7 +1259,7 @@ fn open(at: Arc<AtomicU64>, on: Arc<AtomicBool>, pace: Arc<AtomicU64>) -> Result
     let rate = cfg.sample_rate().0 as f32;
     let ch = cfg.channels() as usize;
     let (tx, rx) = channel();
-    let mut run = runner(rate, rx, at, on, pace);
+    let mut run = runner(rate, rx, at, on, pace, done);
     let err = |_| {};
     let stream = if cfg.sample_format() == cpal::SampleFormat::F32 {
         dev.build_output_stream(&cfg.config(), move |o: &mut [f32], _: &_| run(o.len() / ch, &mut |i, l, r| spread(&mut o[i * ch..(i + 1) * ch], l, r)), err, None)
@@ -1020,8 +1281,9 @@ fn spread<T: Copy + Default>(o: &mut [T], l: T, r: T) {
     }
 }
 #[cfg(feature = "audio")]
-fn runner(rate: f32, rx: Receiver<Msg>, at: Arc<AtomicU64>, on: Arc<AtomicBool>, pace: Arc<AtomicU64>) -> impl FnMut(usize, &mut dyn FnMut(usize, f32, f32)) + Send {
+fn runner(rate: f32, rx: Receiver<Msg>, at: Arc<AtomicU64>, on: Arc<AtomicBool>, pace: Arc<AtomicU64>, done: Sender<Box<Lane>>) -> impl FnMut(usize, &mut dyn FnMut(usize, f32, f32)) + Send {
     let mut e = Engine::new(rate);
+    e.done = Some(done);
     let mut buf = vec![];
     move |frames, put| {
         while let Ok(m) = rx.try_recv() {
@@ -1084,10 +1346,10 @@ mod tests {
     fn music_waits_until_its_lobo_sounds_are_ready() {
         let (tx, heard) = channel();
         let (jobs, rx) = channel();
-        let desk = Desk { tx, rate: 48000.0, lobo: false, perf: Default::default(), book: Default::default(), last: None, todo: Default::default(), start: None, busy: Default::default() };
+        let desk = Desk { tx, rate: 48000.0, lobo: false, perf: Default::default(), book: Default::default(), last: None, todo: Default::default(), start: None, busy: Default::default(), loba: None, report: Default::default(), back: channel().1 };
         let run = std::thread::spawn(move || desk.run(rx));
         let p = Arc::new(crate::perform::perform_as(&crate::sample::sample(), true));
-        for j in [Job::Choose(Some(Room::default())), Job::Load(p.clone(), Tables::new()), Job::Msg(Msg::Play(0.0))] {
+        for j in [Job::Choose(Some(Room::default()).into()), Job::Load(p.clone(), Tables::new()), Job::Msg(Msg::Play(0.0))] {
             jobs.send(j).unwrap();
         }
         let mut e = Engine::new(48000.0);
@@ -1103,7 +1365,7 @@ mod tests {
         e.handle(Msg::Mix(vec![Channel { gain: 1.0, pan: 0.0 }; 5], 0.8));
         assert!(self::run(&mut e, 2.0) > 0.05);
         // Stopped while it still prepares: nothing starts afterwards.
-        for j in [Job::Choose(None), Job::Choose(Some(Room::default())), Job::Msg(Msg::Play(0.0)), Job::Msg(Msg::Stop)] {
+        for j in [Job::Choose(Choice::default()), Job::Choose(Some(Room::default()).into()), Job::Msg(Msg::Play(0.0)), Job::Msg(Msg::Stop)] {
             jobs.send(j).unwrap();
         }
         drop(jobs);

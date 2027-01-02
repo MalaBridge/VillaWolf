@@ -212,7 +212,7 @@ mod tests {
     #[test]
     fn a_wav_file_is_read() {
         let p = std::env::temp_dir().join(format!("villawolf-backing-{}.wav", std::process::id()));
-        std::fs::write(&p, crate::sound::wav(Default::default(), vec![], 0.8, None)).unwrap();
+        std::fs::write(&p, crate::sound::wav(Default::default(), vec![], 0.8, None::<crate::lobo::room::Room>)).unwrap();
         let t = read(&p, 48000.0);
         let _ = std::fs::remove_file(&p);
         assert!((t.unwrap().secs() - 2.0).abs() < 0.05);
