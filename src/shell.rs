@@ -774,6 +774,11 @@ impl eframe::App for Shell {
         }
         for f in ctx.input(|i| i.raw.dropped_files.clone()) {
             if let Some(p) = f.path {
+                if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("svg")) {
+                    // Becomes one of the user's own symbols.
+                    self.form.add_svg(&mut self.app, p);
+                    continue;
+                }
                 self.open_recent(p);
             }
         }

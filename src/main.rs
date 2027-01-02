@@ -3,6 +3,7 @@
 
 mod act;
 mod align;
+mod art;
 mod app;
 mod backing;
 mod bar;
@@ -59,13 +60,16 @@ mod rhythm;
 mod sample;
 mod selftest;
 mod shell;
+mod signs;
 mod sound;
+mod sketch;
 mod staffdraw;
 mod strings;
 mod strpick;
 #[cfg(test)]
 mod tests;
 mod technique;
+mod symbols;
 mod texts;
 mod tunings;
 

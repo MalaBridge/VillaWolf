@@ -342,7 +342,12 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
         let shape = Shape::new(s, si);
         let pedals: Vec<(Tick, Tick)> = s.spans.iter().filter(|x| (x.kind == SpanKind::Pedal || x.kind == SpanKind::LetRing && s.tab_of(si).is_none()) && s.staff_ix(x.staff).map_or(false, |i| s.staves[i].player == st.player)).map(|x| (starts[x.b0] + x.t0, starts[x.b1] + x.t1 + Q / 2)).collect();
         let slurs: Vec<(Tick, Tick)> = s.spans.iter().filter(|x| x.kind == SpanKind::Slur && x.staff == st.id).map(|x| (starts[x.b0] + x.t0, starts[x.b1] + x.t1)).collect();
-        let glisses: Vec<&Span> = s.spans.iter().filter(|x| matches!(x.kind, SpanKind::GlissLine | SpanKind::GlissWavy) && x.staff == st.id).collect();
+        let glisses: Vec<&Span> = s.spans.iter().filter(|x| matches!(x.kind, SpanKind::GlissLine | SpanKind::GlissWavy | SpanKind::Band) && x.staff == st.id).collect();
+        // Lines that hold a note: from when, until when, and whether it shakes.
+        let holds: Vec<(Tick, Tick, bool)> = s.spans.iter().filter(|x| matches!(x.kind, SpanKind::Hold | SpanKind::Wave) && x.staff == st.id).map(|x| {
+            let len = s.cell(si, x.b1).voices[x.voice as usize % 4].iter().scan(0, |q, e| { *q += e.ticks(); Some(*q) }).find(|q| *q > x.t1).unwrap_or(s.bar_len(x.b1));
+            (starts[x.b0] + x.t0, starts[x.b1] + len, x.kind == SpanKind::Wave)
+        }).collect();
         let trills: Vec<(Tick, Tick)> = s.spans.iter().filter(|x| x.kind == SpanKind::Trill && x.staff == st.id).map(|x| (starts[x.b0] + x.t0, starts[x.b1] + x.t1)).collect();
         let mutes: Vec<(Tick, Tick)> = s.spans.iter().filter(|x| x.kind == SpanKind::PalmMute && x.staff == st.id).map(|x| (starts[x.b0] + x.t0, starts[x.b1] + x.t1)).collect();
         // Fretted instruments: what is done to each string is worked out once all notes are known.
@@ -351,7 +356,10 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
         // Words with a line hold as long as the line, others until the next ones.
         let lined: Vec<(Tick, Tick, Tone)> = s.spans.iter().filter(|x| x.kind == SpanKind::Words && x.staff == st.id).filter_map(|x| Some((starts[x.b0] + x.t0, starts[x.b1] + x.t1, tone_of(&x.text)?))).collect();
         let mut words: Vec<(Tick, Tone)> = st.cells.iter().enumerate().flat_map(|(b, c)| c.marks.iter().map(move |m| (b, m))).filter_map(|(b, m)| if let MarkKind::Text(t, _) = &m.kind { Some((starts[b] + m.tick, tone_of(t)?)) } else { None }).collect();
+        words.extend(changes(s, st, &starts).into_iter().filter_map(|x| Some((x.0, tone_of(x.1)?))));
         words.sort_by_key(|w| w.0);
+        // Symbols that change the sound of the notes they stand on.
+        let signs: Vec<(Tick, &str)> = signs_of(st, &starts).into_iter().filter(|x| !x.2).map(|x| (x.0, x.1)).collect();
         let mut touches: Vec<Touch> = vec![];
         let mut stops: Vec<f64> = vec![];
         let reader = full.then(|| Reader::new(s, si, &starts));
@@ -423,6 +431,13 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
                         continue;
                     }
                     let abs = starts[b] + t;
+                    let shaken;
+                    let e = if e.trem == 0 && signs.iter().any(|x| x.0 == abs && x.1 == "tremolo") {
+                        shaken = Event { trem: 4, ..e.clone() };
+                        &shaken
+                    } else {
+                        e
+                    };
                     let within = |r: &[(Tick, Tick)]| r.iter().find(|x| x.0 <= abs && abs <= x.1).copied();
                     let mut vel = shape.level(s, (b, t));
                     if !full && shape.silent(s, abs) {
@@ -468,7 +483,15 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
                     let (a, z) = (sec(t), sec(end));
                     if full && e.art & (art::BREATH | art::CAESURA) != 0 { gate = gate.min(1.0 - 0.22 / (z - a).max(0.44)) }
                     let ring = within(&pedals).map(|x| (x.1 - starts[b]).max(end)).map(|t| sec(t.min(pass.len)));
-                    let mut keys: Vec<(u8, bool, &Note)> = e.notes.iter().map(|n| (if e.slash != Slash::No && st.kind == StaffKind::Percussion { 38 } else if st.kind == StaffKind::Percussion { drum_midi(&n.pitch, n.head) } else { n.pitch.midi().clamp(0, 127) as u8 }, n.tie, n)).collect();
+                    let hold = holds.iter().find(|x| x.0 == abs);
+                    // A line of several bars goes on in the bars after this one.
+                    let ring = hold.map(|x| {
+                        let over = (x.1 - starts[b] - pass.len).max(0);
+                        sec((x.1 - starts[b]).clamp(end, pass.len.max(end))) + over as f64 * (pass.end - pass.at) / pass.len.max(1) as f64
+                    }).or(ring);
+                    let mut keys: Vec<(u8, bool, &Note)> = between(e).into_iter().map(|k| (k, e.notes[0].tie, &e.notes[0])).chain(e.notes.iter().map(|n| (if e.slash != Slash::No && st.kind == StaffKind::Percussion { 38 } else if st.kind == StaffKind::Percussion { drum_midi(&n.pitch, n.head) } else { n.pitch.midi().clamp(0, 127) as u8 }, n.tie, n))).collect();
+                    // A cluster is one sound, not that many times as loud.
+                    let vel = vel * (4.0 / keys.len().max(4) as f32).powf(0.25);
                     if full && inst.family() == Family::Bowed {
                         // A diamond above a stopped note: the finger that only touches makes no note of its own.
                         let touch = e.notes.iter().position(|n| n.head == Head::Diamond);
@@ -496,7 +519,7 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
                             Strike::No if e.art & art::PIZZ_LH != 0 => Tone::Tap,
                             Strike::No if e.play.wah != 0 => if e.play.wah > 0 { Tone::Bright } else { Tone::Dark },
                             Strike::No if e.play.scrape != 0 => Tone::Dead,
-                            Strike::No => lined.iter().find(|x| x.0 <= abs && abs <= x.1).map(|x| x.2).or_else(|| words.iter().rev().find(|w| w.0 <= abs).map(|w| w.1)).unwrap_or_default(),
+                            Strike::No => signs.iter().filter(|x| x.0 == abs).find_map(|x| tone_of(x.1)).or_else(|| lined.iter().find(|x| x.0 <= abs && abs <= x.1).map(|x| x.2)).or_else(|| words.iter().rev().find(|w| w.0 <= abs).map(|w| w.1)).unwrap_or_default(),
                         }
                     };
                     let tone = |n: &Note| match n.head {
@@ -634,9 +657,26 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
                                 p.hits[h].curve = lean(e.art, p.hits[h].dur as f32);
                             }
                         }
+                        if hold.is_some_and(|x| x.2) && st.kind != StaffKind::Percussion && tab.is_none() && !matches!(program, 0..=15) {
+                            let hit = &mut p.hits[h];
+                            let n = ((hit.dur * 12.0) as usize).clamp(8, 600);
+                            hit.curve = (0..=n).map(|i| {
+                                let at = i as f32 / n as f32;
+                                (at, 0.45 * (at * hit.dur as f32 * 1.6 * std::f32::consts::TAU).sin() * (at * hit.dur as f32).min(1.0))
+                            }).collect();
+                        }
                         // Slides run through the notes in between during the last third.
                         if let Some(g) = glisses.iter().find(|g| (g.b0, g.t0) == (b, t)) {
-                            let to = s.cell(si, g.b1).voices[v].iter().scan(0, |q, e| { let r = (*q, e); *q += e.ticks(); Some(r) }).find(|x| x.0 == g.t1).and_then(|x| x.1.notes.first().map(|n| n.pitch.tone()));
+                            let to = s.cell(si, g.b1).voices[v].iter().scan(0, |q, e| { let r = (*q, e); *q += e.ticks(); Some(r) }).find(|x| x.0 == g.t1).and_then(|x| {
+                                // Every note of a chord goes to its own one in the next; inside a cluster they spread evenly.
+                                let to = &x.1.notes;
+                                if i < e.notes.len() && keys.len() == e.notes.len() {
+                                    return to.get(crate::strings::goal(&e.notes, i, to)?).map(|n| n.pitch.tone());
+                                }
+                                let edge = |v: &[Note]| Some((v.iter().map(|n| n.pitch.tone()).min()?, v.iter().map(|n| n.pitch.tone()).max()?));
+                                let ((a0, a1), (b0, b1)) = (edge(&e.notes)?, edge(to)?);
+                                Some(b0 + (key as i32 * 100 - a0).max(0) * (b1 - b0) / (a1 - a0).max(1))
+                            });
                             if let (Some(to), true) = (to, glides && tab.is_none()) {
                                 let hit = &mut p.hits[h];
                                 hit.dur = z - hit.at;
@@ -702,11 +742,36 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
     p
 }
 
+/// The words at both ends of the arrows from one way of playing to another.
+fn changes<'a>(s: &'a Score, st: &Staff, starts: &[Tick]) -> Vec<(Tick, &'a str)> {
+    s.spans.iter().filter(|x| x.kind == SpanKind::Change && x.staff == st.id).flat_map(|x| {
+        let (a, b) = x.text.split_once('|').unwrap_or((&x.text, ""));
+        [(starts[x.b0] + x.t0, a), (starts[x.b1] + x.t1, b)]
+    }).collect()
+}
+/// The notes inside a cluster that aren't written.
+fn between(e: &Event) -> Vec<u8> {
+    let Some(h) = e.notes.iter().map(|n| n.head).find(|h| h.cluster()) else { return vec![] };
+    let own: Vec<i32> = e.notes.iter().map(|n| n.pitch.midi()).collect();
+    let (lo, hi) = (own.iter().copied().min().unwrap_or(0).max(0), own.iter().copied().max().unwrap_or(0).min(127));
+    let black = |k: i32| matches!(k % 12, 1 | 3 | 6 | 8 | 10);
+    (lo..=hi).filter(|k| !own.contains(k) && match h {
+        Head::ClusterWhite => !black(*k),
+        Head::ClusterBlack => black(*k),
+        _ => true,
+    }).map(|k| k as u8).collect()
+}
+/// What the symbols on a staff say about the sound: when, in which words, and whether it holds.
+fn signs_of<'a>(st: &'a Staff, starts: &[Tick]) -> Vec<(Tick, &'a str, bool)> {
+    st.cells.iter().enumerate().flat_map(|(b, c)| c.marks.iter().map(move |m| (b, m))).filter_map(|(b, m)| if let MarkKind::Symbol(x) = &m.kind { x.says().map(|w| (starts[b] + m.tick, w.0, w.1)) } else { None }).collect()
+}
 /// Words above one staff, for instruments that change their sound with them.
 struct Reader {
     family: Family,
     states: Vec<(Tick, State)>,
     lined: Vec<(Tick, Tick, Vec<Say>)>,
+    /// Symbols, which count for the notes they stand on.
+    signs: Vec<(Tick, Vec<Say>)>,
     /// Where words about the bow stand, and whether they ask for it.
     arco: Vec<(Tick, bool)>,
 }
@@ -714,7 +779,7 @@ impl Reader {
     fn new(s: &Score, si: usize, starts: &[Tick]) -> Reader {
         let st = &s.staves[si];
         let family = Inst::of(&s.players.iter().find(|p| p.id == st.player).unwrap().instr).family();
-        let mut list: Vec<(Tick, Vec<Say>)> = vec![];
+        let mut list: Vec<(Tick, Vec<Say>)> = changes(s, st, starts).into_iter().map(|x| (x.0, read::says(x.1, family))).collect();
         for (b, c) in st.cells.iter().enumerate() {
             for m in &c.marks {
                 if let MarkKind::Text(t, _) = &m.kind {
@@ -725,6 +790,9 @@ impl Reader {
                 }
             }
         }
+        let (hold, once): (Vec<_>, Vec<_>) = signs_of(st, starts).into_iter().partition(|x| x.2);
+        list.extend(hold.into_iter().map(|x| (x.0, read::says(x.1, family))));
+        let signs = once.into_iter().map(|x| (x.0, read::says(x.1, family))).collect();
         list.sort_by_key(|x| x.0);
         let mut now = State::default();
         let arco = list.iter().filter_map(|(t, x)| x.iter().rev().find_map(|s| if let Say::Way(w) = s { Some((*t, *w == Way::Ord)) } else { None })).collect();
@@ -733,7 +801,7 @@ impl Reader {
             (t, now)
         }).collect();
         let lined = s.spans.iter().filter(|x| x.kind == SpanKind::Words && x.staff == st.id).map(|x| (starts[x.b0] + x.t0, starts[x.b1] + x.t1, read::says(&x.text, family))).filter(|x| !x.2.is_empty()).collect();
-        Reader { family, states, lined, arco }
+        Reader { family, states, lined, signs, arco }
     }
     /// "arco" was the last word about how to play.
     fn bowed(&self, t: Tick) -> bool {
@@ -744,6 +812,9 @@ impl Reader {
         let mut now = i.checked_sub(1).map_or_else(State::default, |i| self.states[i].1);
         for l in self.lined.iter().filter(|l| l.0 <= t && t <= l.1) {
             now.hear(&l.2);
+        }
+        for x in self.signs.iter().filter(|x| x.0 == t) {
+            now.hear(&x.1);
         }
         now
     }

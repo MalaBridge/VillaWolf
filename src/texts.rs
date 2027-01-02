@@ -167,6 +167,7 @@ impl Score {
                 SpanKind::Rit | SpanKind::Accel => Gradual,
                 SpanKind::Oct8va | SpanKind::Oct8vb | SpanKind::Oct15ma | SpanKind::Oct15mb => Octaves,
                 SpanKind::PalmMute | SpanKind::LetRing | SpanKind::Words | SpanKind::Barre => Guitar,
+                SpanKind::Change => Technique,
                 _ => return None,
             },
             Elem::Mark { staff, bar, id } => match &self.cell(staff, bar).marks.iter().find(|m| m.id == id)?.kind {

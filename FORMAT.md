@@ -68,6 +68,7 @@ plop, fall, doit, golpe, damp all strings, let vibrate.
 | `meta` | `0` title to `4` copyright, `name` and a staff's id |
 
 A `Words` **span** holds its words in `text`; a `Barre` span its roman number, with `C` or `½C` for a barré. A hairpin with the text `o` comes from nothing or goes there. A glissando's `text` is written over its line.
+A `Change` span holds the two ways of playing with `|` between them (`ord.|sul pont.`). `Hold` and `Wave` are held lines, `PressMore` and `PressLess` wedges of bow pressure, `Band` a filled band between two clusters.
 
 **Span** ends that were dragged: `bend` has `a` and `b`, each `[right, down]`, and `arc`, how much further a slur bulges. `tab` holds the two ends of a glissando where it stands on tablature.
 
@@ -94,7 +95,10 @@ A tempo with `capsule` shows its text as a jazz style, under a rounded bracket.
 
 **Mark kinds:** `Dynamic`, `Text` (with style; `Capsule` = under a rounded bracket),
 `Chord` (`C/G` = C with G in the bass, `F|C` = the polychord F over C, `%` = the chord before again), `Frets` (lowest string first, −1 = not played), `Figures` (figured bass, lines from top to bottom with `/` between;
-`b`, `#`, `n`, `x` accidentals, `\` after a number = raised with a stroke, `-` = a line to the next number).
+`b`, `#`, `n`, `x` accidentals, `\` after a number = raised with a stroke, `-` = a line to the next number),
+`Symbol` (a sign of new music: `id` is its name in the SMuFL standard, or the name of a symbol of one's own, whose drawing
+is then in `svg`, where 100 units are one staff space; `stand` is its place at the staff, and `sounds` the words that say how
+the notes under it are played, left out when the sign decides).
 
 ## Safety
 

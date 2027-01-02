@@ -27,6 +27,14 @@ fn head_name(h: Head) -> Option<&'static str> {
         Head::Triangle => "triangle",
         Head::CircleX => "circle-x",
         Head::Headless => "none",
+        Head::TriangleDown => "inverted triangle",
+        Head::Square => "square",
+        Head::Plus => "cross",
+        Head::Moon => "other",
+        Head::Circled => "circled",
+        Head::ArrowUp => "arrow up",
+        Head::ArrowDown => "arrow down",
+        Head::Cluster | Head::ClusterWhite | Head::ClusterBlack => "cluster",
     })
 }
 fn clef_xml(c: Clef) -> (&'static str, i32, i32) {
@@ -87,6 +95,15 @@ pub fn export(s: &Score) -> (String, Vec<String>) {
     let mut lost: Vec<String> = vec!["Other programs lay the music out again, so page layout and hand-made placement arrive only roughly, and beam choices not at all.".into()];
     if s.staves.iter().any(|x| x.ossia.is_some()) {
         lost.push("Ossia staves were left out: MusicXML has no reliable way to show them.".into());
+    }
+    if s.staves.iter().flat_map(|x| &x.cells).flat_map(|c| &c.marks).any(|m| matches!(&m.kind, MarkKind::Symbol(x) if x.svg.is_some())) {
+        lost.push("Your own symbols are only named, not drawn: MusicXML has no room for drawings.".into());
+    }
+    if s.spans.iter().any(|x| matches!(x.kind, SpanKind::PressMore | SpanKind::PressLess | SpanKind::Band)) {
+        lost.push("Wedges of bow pressure and cluster bands were left out.".into());
+    }
+    if s.staves.iter().flat_map(|x| &x.cells).flat_map(|c| c.voices.iter().flatten()).any(|e| e.notes.iter().any(|n| n.head.cluster())) {
+        lost.push("Clusters are marked on their outer notes. Most programs draw those as ordinary notes.".into());
     }
     if s.uses_fonts() {
         lost.push("The fonts you chose were left out. Other programs use their own.".into());
@@ -302,6 +319,10 @@ fn bar_out(s: &Score, staves: &[usize], b: usize, first: bool, lines: &HashMap<I
                         Some(h) => format!("{h}<staff>{}</staff></harmony>", k + 1),
                         None => dir(&format!("<words>{}</words>", esc(t)), true, k, ""),
                     },
+                    MarkKind::Symbol(x) => {
+                        let id = if x.svg.is_none() { format!(" smufl=\"{}\"", esc(&x.id)) } else { String::new() };
+                        dir(&format!("<other-direction{id}>{}</other-direction>", esc(x.name())), x.stand != Stand::Below, k, "")
+                    }
                     MarkKind::Figures(t) => format!("{}</figured-bass>", crate::figbass::to_xml(t)),
                     MarkKind::Frets(f) => {
                         let max = *f.iter().max().unwrap_or(&0);
@@ -312,7 +333,7 @@ fn bar_out(s: &Score, staves: &[usize], b: usize, first: bool, lines: &HashMap<I
                 };
                 let at = xmllook::moved_out(m.dx, m.dy);
                 let x = if at.is_empty() { x } else {
-                    ["<harmony", "<words", "<dynamics"].iter().find(|t| x.contains(**t)).map_or(x.clone(), |t| x.replacen(t, &format!("{t}{at}"), 1))
+                    ["<harmony", "<words", "<dynamics", "<other-direction"].iter().find(|t| x.contains(**t)).map_or(x.clone(), |t| x.replacen(t, &format!("{t}{at}"), 1))
                 };
                 dirs.push((m.tick, 2, x));
             }
@@ -357,6 +378,11 @@ fn bar_out(s: &Score, staves: &[usize], b: usize, first: bool, lines: &HashMap<I
                         };
                         (format!("<words>{w}</words></direction-type><direction-type><dashes type=\"start\" number=\"{n}\"/>"), format!("<dashes type=\"stop\" number=\"{n}\"/>"), true)
                     }
+                    SpanKind::Change => {
+                        let (p, q) = x.text.split_once('|').unwrap_or((&x.text, ""));
+                        (format!("<words>{}</words></direction-type><direction-type><bracket type=\"start\" number=\"{n}\" line-end=\"none\"/>", esc(p)), format!("<bracket type=\"stop\" number=\"{n}\" line-end=\"arrow\"/></direction-type><direction-type><words>{}</words>", esc(q)), true)
+                    }
+                    SpanKind::Hold | SpanKind::Wave => (format!("<bracket type=\"start\" number=\"{n}\" line-end=\"none\" line-type=\"{}\"/>", if x.kind == SpanKind::Wave { "wavy" } else { "solid" }), format!("<bracket type=\"stop\" number=\"{n}\" line-end=\"arrow\"/>"), true),
                     _ => continue,
                 };
                 if x.b0 == b {
@@ -527,7 +553,7 @@ fn note_out(s: &Score, lines: &HashMap<Id, u8>, staff: usize, k: usize, bar: usi
         };
         let h = head_name(n.head);
         if h.is_some() || n.paren {
-            *o += &format!("<notehead{}>{}</notehead>", if n.paren { " parentheses=\"yes\"" } else { "" }, h.unwrap_or("normal"));
+            *o += &format!("<notehead{}{}>{}</notehead>", if n.paren { " parentheses=\"yes\"" } else { "" }, if n.head == Head::Moon { " smufl=\"noteheadMoonBlack\"" } else { "" }, h.unwrap_or("normal"));
         }
         *o += &format!("<staff>{}</staff>", k + 1);
         let mut nt = String::new();
@@ -1765,12 +1791,20 @@ fn settle(evs: Vec<(Tick, Event)>, len: Tick, ts: TimeSig, hide: bool) -> (Optio
 fn read_note(n: Node, shift: (i32, i32), perc: bool, tab: bool, said: &mut BTreeMap<&'static str, usize>) -> Option<Note> {
     let step = |t: &str| STEP_NAMES.iter().position(|x| *x == t).map(|x| x as i8);
     let head = match txt(n, "notehead") {
-        Some("x" | "cross") => Head::Cross,
+        Some("x") => Head::Cross,
+        Some("cross") => Head::Plus,
         Some("diamond") => Head::Diamond,
         Some("slash") => Head::Slash,
         Some("triangle") => Head::Triangle,
         Some("circle-x") => Head::CircleX,
         Some("none") => Head::Headless,
+        Some("inverted triangle") => Head::TriangleDown,
+        Some("square") => Head::Square,
+        Some("circled") => Head::Circled,
+        Some("arrow up") => Head::ArrowUp,
+        Some("arrow down") => Head::ArrowDown,
+        Some("cluster") => Head::Cluster,
+        Some("other") if kid(n, "notehead").and_then(|h| h.attribute("smufl")) == Some("noteheadMoonBlack") => Head::Moon,
         None | Some("normal") => Head::Normal,
         Some(_) => {
             *said.entry("Unusual notehead shapes were changed to round ones").or_default() += 1;
@@ -1986,6 +2020,12 @@ fn direction(s: &mut Score, n: Node, b: usize, at: Tick, base: usize, nst: usize
                     if !v.is_empty() {
                         mark(s, MarkKind::Dynamic(v), t);
                     }
+                }
+            }
+            "other-direction" => {
+                let id = t.attribute("smufl").unwrap_or("");
+                if let Some(x) = crate::signs::sign(id) {
+                    mark(s, MarkKind::Symbol(Sym { id: id.into(), stand: x.stand, ..Default::default() }), t);
                 }
             }
             "wedge" => span(s, Some(if ty == Some("diminuendo") { SpanKind::Dim } else { SpanKind::Cresc }), "wedge", no, ty, if t.attribute("niente") == Some("yes") { NIENTE } else { "" }),

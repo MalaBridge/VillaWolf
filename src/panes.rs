@@ -358,10 +358,26 @@ fn paint_notes(app: &mut App, c: Option<[u8; 3]>) {
     });
 }
 fn mark_details(ui: &mut Ui, app: &mut App, t: &Theme, e: Elem) {
+    if let Some((x, k)) = symbol_at(app.s(), e) {
+        symbol_details(ui, app, t, &x, k);
+        return shifts(ui, app, t, e);
+    }
     if !matches!(e, Elem::Span { .. }) && ui.button("Change the words…").clicked() {
         return app.retype(e);
     }
     if let Elem::Span { id } = e {
+        if let Some(x) = app.s().spans.iter().find(|x| x.id == id && x.kind == SpanKind::Change) {
+            let (a, b) = x.text.split_once('|').unwrap_or((&x.text, ""));
+            let mut w = [a.to_string(), b.to_string()];
+            let mut changed = false;
+            for (name, v) in ["From", "To"].into_iter().zip(&mut w) {
+                changed |= row(ui, t, name, |ui| ui.add(TextEdit::singleline(v).desired_width(ui.available_width().min(150.0)))).changed();
+            }
+            if changed {
+                let text = w.map(|v| v.replace('|', "")).join("|");
+                app.edit_smooth("Change of sound", |s| s.spans.iter_mut().filter(|x| x.id == id).for_each(|x| x.text = text.clone()));
+            }
+        }
         let side = app.s().spans.iter().find(|x| x.id == id).map_or(0, |x| x.side);
         row(ui, t, "Side", |ui| {
             for (v, name) in [(0, "Auto"), (1, "Above"), (-1, "Below")] {
@@ -372,6 +388,38 @@ fn mark_details(ui: &mut Ui, app: &mut App, t: &Theme, e: Elem) {
         });
     }
     shifts(ui, app, t, e);
+}
+/// A symbol and how much larger than usual it is.
+fn symbol_at(s: &Score, e: Elem) -> Option<(Sym, f32)> {
+    let Elem::Mark { staff, bar, id } = e else { return None };
+    let m = s.cell(staff, bar).marks.iter().find(|m| m.id == id)?;
+    if let MarkKind::Symbol(x) = &m.kind { Some((x.clone(), m.look.size.unwrap_or(1.0))) } else { None }
+}
+fn symbol_details(ui: &mut Ui, app: &mut App, t: &Theme, x: &Sym, mut k: f32) {
+    if row(ui, t, "Size", |ui| number(ui, "Size of the symbol", &mut k, 0.2..=6.0, 0.01, " ×")) {
+        app.change_symbols("Symbol size", |_, l| l.size = (k != 1.0).then_some(k));
+    }
+    row(ui, t, "Place", |ui| {
+        let now = Stand::ALL.iter().find(|q| q.0 == x.stand).unwrap().1;
+        ComboBox::from_id_salt("stand").selected_text(now).width(130.0_f32.min(ui.available_width())).show_ui(ui, |ui| {
+            for (q, name) in Stand::ALL {
+                if ui.selectable_label(q == x.stand, name).clicked() {
+                    app.change_symbols("Place of the symbol", |x, _| x.stand = q);
+                }
+            }
+        });
+    });
+    row(ui, t, "Sounds", |ui| {
+        let now = crate::symbols::SOUNDS.iter().find(|q| q.0 == x.sounds).map_or(x.sounds.as_str(), |q| q.1);
+        ComboBox::from_id_salt("sounds").selected_text(now).width(130.0_f32.min(ui.available_width())).show_ui(ui, |ui| {
+            for (w, name) in crate::symbols::SOUNDS {
+                if ui.selectable_label(w == x.sounds, name).clicked() {
+                    app.change_symbols("Sound of the symbol", |x, _| x.sounds = w.into());
+                }
+            }
+        });
+    });
+    ui.label(RichText::new("How the note under it is played, where the instrument in Lobo Sounds can do it.").font(narrow(13.0)).color(t.dim));
 }
 /// How far a thing was moved by hand, for all of them.
 fn shifts(ui: &mut Ui, app: &mut App, t: &Theme, e: Elem) {

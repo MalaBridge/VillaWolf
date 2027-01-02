@@ -251,7 +251,7 @@ pub fn svg(pg: &Page) -> String {
     let mut o = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{0}mm\" height=\"{1}mm\" viewBox=\"0 0 {0} {1}\">\n<rect width=\"100%\" height=\"100%\" fill=\"#ffffff\"/>\n", pg.w, pg.h);
     let r = |v: f32| (v * 1000.0).round() / 1000.0;
     for it in &pg.items {
-        o.push_str(&format!("<path fill=\"{}\" d=\"", hex(it.ink)));
+        o.push_str(&format!("<path fill=\"{}\"{} d=\"", hex(it.ink), if it.shape.even() { " fill-rule=\"evenodd\"" } else { "" }));
         for c in it.shape.outline() {
             match c {
                 Cmd::M(x, y) => o.push_str(&format!("M{} {}", r(x), r(y))),
@@ -330,7 +330,11 @@ pub fn pdf(l: &Layout, title: &str, author: &str) -> Vec<u8> {
                     }
                 }
             }
-            c.fill_nonzero();
+            if it.shape.even() {
+                c.fill_even_odd();
+            } else {
+                c.fill_nonzero();
+            }
         }
         let raw = c.finish();
         let raw: &[u8] = raw.as_ref();

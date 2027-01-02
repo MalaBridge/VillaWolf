@@ -266,9 +266,22 @@ pub enum Head {
     Triangle,
     CircleX,
     Headless,
+    /// Pointing down: as a rule the lowest note there is, as `Triangle` is the highest.
+    TriangleDown,
+    Square,
+    Plus,
+    Moon,
+    Circled,
+    ArrowUp,
+    ArrowDown,
+    /// Everything between the lowest and the highest note of the chord, drawn as one block.
+    Cluster,
+    /// The same with only the white keys, or only the black ones.
+    ClusterWhite,
+    ClusterBlack,
 }
 impl Head {
-    pub const ALL: [(Head, &'static str); 7] = [
+    pub const ALL: [(Head, &'static str); 17] = [
         (Head::Normal, "Round"),
         (Head::Cross, "Cross"),
         (Head::Diamond, "Diamond"),
@@ -276,7 +289,20 @@ impl Head {
         (Head::Triangle, "Triangle"),
         (Head::CircleX, "Circled cross"),
         (Head::Headless, "No head"),
+        (Head::TriangleDown, "Triangle down"),
+        (Head::Square, "Square"),
+        (Head::Plus, "Plus"),
+        (Head::Moon, "Half moon"),
+        (Head::Circled, "Circled"),
+        (Head::ArrowUp, "Arrow up"),
+        (Head::ArrowDown, "Arrow down"),
+        (Head::Cluster, "Cluster"),
+        (Head::ClusterWhite, "Cluster, white keys"),
+        (Head::ClusterBlack, "Cluster, black keys"),
     ];
+    pub fn cluster(self) -> bool {
+        matches!(self, Head::Cluster | Head::ClusterWhite | Head::ClusterBlack)
+    }
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -573,6 +599,44 @@ pub enum MarkKind {
     Frets(Vec<i8>),
     /// Figured bass, one line of figures after the other: "6/4/2". See `figbass.rs`.
     Figures(String),
+    Symbol(Sym),
+}
+/// Where a symbol stands.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
+pub enum Stand {
+    #[default]
+    Above,
+    Below,
+    /// On the middle of the stem.
+    Stem,
+    /// Over the notehead itself.
+    Note,
+}
+impl Stand {
+    pub const ALL: [(Stand, &'static str); 4] = [(Stand::Above, "Above the staff"), (Stand::Below, "Below the staff"), (Stand::Stem, "On the stem"), (Stand::Note, "On the note")];
+}
+/// A sign from `signs.rs`, or one of the user's own.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub struct Sym {
+    /// Its name in the SMuFL standard; for the user's own, the name they gave it.
+    pub id: String,
+    /// The outlines of the user's own symbol, as `art.rs` writes them.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub svg: Option<Arc<str>>,
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub stand: Stand,
+    /// Words that say how the notes here are played because of it, as they might stand in a score.
+    #[serde(default, skip_serializing_if = "is_def")]
+    pub sounds: String,
+}
+impl Sym {
+    /// What it says about the sound, and whether that holds until something else is said.
+    pub fn says(&self) -> Option<(&str, bool)> {
+        if self.sounds.is_empty() && self.svg.is_none() { crate::signs::says(&self.id) } else { Some((self.sounds.as_str(), false)).filter(|x| !x.0.is_empty()) }
+    }
+    pub fn name(&self) -> &str {
+        if self.svg.is_some() { &self.id } else { crate::signs::sign(&self.id).map_or(&self.id, |s| s.name) }
+    }
 }
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Mark {
@@ -811,6 +875,17 @@ pub enum SpanKind {
     Words,
     /// Where the first finger stands, in roman numbers, with C or ½C when it holds down several strings.
     Barre,
+    /// An arrow from one way of playing to another: "ord.|sul pont.".
+    Change,
+    /// A thick line that holds a note for as long as it goes on, with an arrowhead.
+    Hold,
+    /// The same as a wave.
+    Wave,
+    /// A wedge that fills up: more and more pressure of the bow, and less and less.
+    PressMore,
+    PressLess,
+    /// A black band from one chord to the next, for clusters that move.
+    Band,
 }
 impl Span {
     /// A hairpin that begins or ends in silence.
@@ -821,7 +896,7 @@ impl Span {
 /// The words of a hairpin from or to nothing: the small ring at its point.
 pub const NIENTE: &str = "o";
 impl SpanKind {
-    pub const ALL: [(SpanKind, &'static str); 18] = [
+    pub const ALL: [(SpanKind, &'static str); 24] = [
         (SpanKind::Slur, "Slur"),
         (SpanKind::Cresc, "Crescendo"),
         (SpanKind::Dim, "Diminuendo"),
@@ -840,9 +915,19 @@ impl SpanKind {
         (SpanKind::Volta, "Ending"),
         (SpanKind::Words, "Words with a line"),
         (SpanKind::Barre, "Position or barré"),
+        (SpanKind::Change, "Change of sound"),
+        (SpanKind::Hold, "Held note line"),
+        (SpanKind::Wave, "Wavy held line"),
+        (SpanKind::PressMore, "More bow pressure"),
+        (SpanKind::PressLess, "Less bow pressure"),
+        (SpanKind::Band, "Cluster band"),
     ];
     pub fn name(&self) -> &'static str {
         Self::ALL.iter().find(|x| x.0 == *self).unwrap().1
+    }
+    /// Joins one note to another, and needs both.
+    pub fn joins(&self) -> bool {
+        matches!(self, SpanKind::Slur | SpanKind::GlissLine | SpanKind::GlissWavy | SpanKind::Band)
     }
     /// Shown once for the whole system, whichever part is being looked at.
     pub fn system(&self) -> bool {

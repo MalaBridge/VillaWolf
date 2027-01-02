@@ -301,6 +301,8 @@ pub enum Dialog {
     Keys,
     /// A window of buttons: lines, clefs or symbols.
     Pick(&'static str),
+    /// Draw a symbol by hand.
+    Sketch,
     /// Go to a page, or else to a bar.
     GoTo(bool),
     MicroRhythm,
@@ -969,6 +971,7 @@ impl App {
                     MarkKind::Chord(t) if t.contains('|') => format!("Polychord {}", t.replace('|', " over ")),
                     MarkKind::Chord(t) => format!("Chord symbol {t}"),
                     MarkKind::Frets(_) => "Chord diagram".into(),
+                    MarkKind::Symbol(x) => format!("Symbol “{}”", x.name()),
                     MarkKind::Figures(t) => format!("Figured bass {}", crate::figbass::spoken(t)),
                 }),
                 Elem::Span { id } => s.spans.iter().find(|x| x.id == id).map_or(String::new(), |x| x.kind.name().into()),

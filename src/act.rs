@@ -1334,6 +1334,7 @@ impl App {
         }
     }
     pub fn add_span(&mut self, kind: SpanKind, text: &str) {
+        let text = if kind == SpanKind::Change && text.is_empty() { "ord.|sul pont." } else { text };
         let Some(r) = self.as_range() else { return self.warn("Select the notes the line should cover.") };
         let t = self.targets();
         let s = self.s();
@@ -1342,7 +1343,7 @@ impl App {
             let x = make(s.staves[0].id, (r.a.0, 0), (self.bar_range().unwrap().1, 0), 0);
             return self.edit("Add ending", |s| s.spans.push(x));
         }
-        let reach = matches!(kind, SpanKind::Slur | SpanKind::GlissLine | SpanKind::GlissWavy);
+        let reach = kind.joins();
         let mut staves: Vec<usize> = t.iter().map(|x| x.0).collect();
         staves.dedup();
         if staves.is_empty() {
@@ -1603,6 +1604,7 @@ impl App {
                 MarkKind::Text(t, st) => ty(Words::Text(*st), staff, bar, m.tick, t.clone()),
                 MarkKind::Chord(t) => ty(Words::Chord, staff, bar, m.tick, t.clone()),
                 MarkKind::Figures(t) => ty(Words::Figures, staff, bar, m.tick, t.clone()),
+                MarkKind::Symbol(_) => None,
                 MarkKind::Frets(f) => ty(Words::Diagram, staff, bar, m.tick, f.iter().map(|x| if *x < 0 { "x".into() } else { x.to_string() }).collect::<Vec<_>>().join(" ")),
             }),
             Elem::Tempo { bar, id } => s.bars[bar].tempos.iter().find(|t| t.id == id).and_then(|t| ty(Words::Tempo, top, bar, t.tick, tempo_text(t))),
@@ -1811,7 +1813,7 @@ fn put_marks(s: &mut Score, at: &[(usize, usize, Tick)], kind: &MarkKind) {
 }
 pub fn put_mark(s: &mut Score, staff: usize, bar: usize, m: Mark) {
     let c = s.cell_mut(staff, bar);
-    if !matches!(m.kind, MarkKind::Text(..)) {
+    if !matches!(m.kind, MarkKind::Text(..) | MarkKind::Symbol(_)) {
         c.marks.retain(|x| !(x.tick == m.tick && std::mem::discriminant(&x.kind) == std::mem::discriminant(&m.kind)));
     }
     c.marks.push(m);

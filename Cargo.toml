@@ -1,6 +1,6 @@
 [package]
 name = "villawolf"
-version = "0.7.1-test.2"
+version = "0.7.1-test.3"
 edition = "2021"
 description = "VillaWolf - an offline, open music-notation editor"
 default-run = "villawolf"
@@ -24,7 +24,7 @@ miniz_oxide = "0.8"
 rfd = "0.15"
 cpal = { version = "0.15", optional = true }
 midir = { version = "0.10", optional = true }
-resvg = { version = "0.45", default-features = false }
+resvg = { version = "0.45", default-features = false, features = ["text"] }
 symphonia = { version = "0.5", default-features = false, features = ["wav", "pcm", "mp3", "aac", "isomp4", "ogg", "vorbis", "flac"] }
 fontdb = { version = "0.23", default-features = false, features = ["std", "fs", "memmap", "fontconfig"] }
 

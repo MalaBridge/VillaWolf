@@ -703,6 +703,16 @@ pub fn staff(s: &Score, v: &View, sys: &Sys, ix: usize, an: &[StaffBar], is_top:
         glide(&mut d, [a.x + a.w + (0.4 + g.dx + p[0]) * sp, ya + (g.dy + p[1]) * sp], [b.x - (b.c.left + 0.4 - g.dx - q[0]) * sp, yb + (g.dy + q[1]) * sp], g, Word::Along);
     }
 
+    for x in mine.iter().filter(|x| x.kind == SpanKind::Band && !tab) {
+        let (Some(a), Some(b)) = (near(x.b0, x.t0, x.voice), near(x.b1, x.t1, x.voice)) else { continue };
+        let (p, q) = (x.bend.a, x.bend.b);
+        let (x0, x1) = (a.x + a.w - 0.05 * sp + (x.dx + p[0]) * sp, b.x + 0.05 * sp + (x.dx + q[0]) * sp);
+        let (m, n) = ((x.dy + p[1]) * sp, (x.dy + q[1]) * sp);
+        if x1 > x0 {
+            d.push(Shape::Poly(vec![[x0, a.top + m], [x1, b.top + n], [x1, b.bot + n], [x0, a.bot + m]]), Some(Elem::Span { id: x.id }), true);
+        }
+    }
+
     tuplets(&mut d, ix, &ps, tab && linked);
 
     // Spans measured along the staff.
@@ -790,6 +800,67 @@ pub fn staff(s: &Score, v: &View, sys: &Sys, ix: usize, an: &[StaffBar], is_top:
             let ly = if up { y - 1.2 * sp * set.k } else { y };
             d.dashes(r[2] + 0.4 * sp, b, ly, if !stops { 0.0 } else if up { 1.0 } else { -1.0 }, e);
         }
+        symbols(&mut d, ix, &bars, &ps);
+        for x in mine.iter().filter(|x| matches!(x.kind, SpanKind::Hold | SpanKind::Wave) && !tab) {
+            // At the height of its notes, also on the next line of music.
+            let heads: Vec<(f32, i32)> = match near(x.b0, x.t0, x.voice) {
+                Some(p) => p.c.heads.iter().map(|h| (p.x + p.w + 0.35 * sp, h.pos)).collect(),
+                None if x.b0 < sys.b0 => an[x.b0].chords.iter().find(|c| c.t == x.t0 && c.v == x.voice as usize).map_or(vec![], |c| c.heads.iter().map(|h| (first.start - 0.5 * sp, h.pos)).collect()),
+                None => vec![],
+            };
+            let (_, b, starts, stops) = ends(x);
+            let block = s.cell(ix, x.b0).voices[x.voice as usize % 4].iter().scan(0, |t, e| { *t += e.ticks(); Some((*t - e.ticks(), e)) }).any(|(t, e)| t == x.t0 && e.notes.iter().any(|n| n.head.cluster()));
+            if let (true, SpanKind::Hold, Some(lo), Some(hi)) = (block, x.kind, heads.first(), heads.last()) {
+                // A cluster goes on as a band.
+                let a = lo.0 - 0.4 * sp + if starts { (x.dx + x.bend.a[0]) * sp } else { 0.0 };
+                let (t, u) = (d.y(hi.1) - 0.5 * sp + x.dy * sp, d.y(lo.1) + 0.5 * sp + x.dy * sp);
+                if b > a {
+                    d.push(Shape::Poly(vec![[a, t], [b, t], [b, u], [a, u]]), Some(Elem::Span { id: x.id }), true);
+                }
+                continue;
+            }
+            for (a, pos) in heads {
+                let a = a + if starts { (x.dx + x.bend.a[0]) * sp } else { 0.0 };
+                let y = d.y(pos) + x.dy * sp;
+                held(&mut d, x, a, b, y, stops);
+            }
+        }
+        for x in mine.iter().filter(|x| matches!(x.kind, SpanKind::PressMore | SpanKind::PressLess)) {
+            let (a, b, starts, stops) = ends(x);
+            let (e, low) = (Some(Elem::Span { id: x.id }), x.side < 0);
+            let y = if low { d.below(a, b, 0.6, 0.9) + 1.0 * sp } else { d.above(a, b, 0.6, 0.9) } + x.dy * sp;
+            // Broken over two lines of music, it goes on as thick as it stopped.
+            let (from, to) = (if starts { 0.0 } else { 0.5 }, if stops { 1.0 } else { 0.5 });
+            let h = |v: f32| (0.08 + 0.92 * if x.kind == SpanKind::PressMore { v } else { 1.0 - v }) * sp;
+            if b > a {
+                d.push(Shape::Poly(vec![[a, y], [a, y - h(from)], [b, y - h(to)], [b, y]]), e, true);
+            }
+        }
+        for x in mine.iter().filter(|x| x.kind == SpanKind::Change) {
+            let (a, b, starts, stops) = ends(x);
+            let (e, low) = (Some(Elem::Span { id: x.id }), x.side < 0);
+            let set = s.style.plain_set(Kind::Technique);
+            let (f, size) = (set.font, set.size * sp);
+            let (from, to) = x.text.split_once('|').unwrap_or((&x.text, ""));
+            let from = if starts || from.is_empty() { from.to_string() } else { format!("({from})") };
+            let wide = |t: &str| if t.is_empty() { 0.0 } else { text_width(f, t, size) + 0.5 * sp };
+            let (w0, w1) = (wide(&from), if stops { wide(to) } else { 0.0 });
+            // Two words need room for an arrow between them.
+            let b = b.max(a + w0 + w1 + 1.8 * sp);
+            let y = if low { d.below(a, b, 0.6, 1.0) + 1.3 * sp } else { d.above(a, b, 0.7, 1.0) } + x.dy * sp;
+            if !from.is_empty() {
+                d.text(f, &from, size, a, y, e);
+            }
+            if stops && !to.is_empty() {
+                d.text(f, to, size, b - w1 + 0.5 * sp, y, e);
+            }
+            let (p, q, h) = (a + w0, b - w1, y - 0.28 * size);
+            let tip = if stops { 0.9 * sp } else { 0.0 };
+            d.line([p, h], [q - 0.6 * tip, h], 0.13, e);
+            if stops {
+                d.push(Shape::Poly(vec![[q, h], [q - tip, h - 0.32 * sp], [q - 0.75 * tip, h], [q - tip, h + 0.32 * sp]]), e, true);
+            }
+        }
         rows(&mut d, ix, &bars, &ps, &mine, &ends);
     }
     if is_top {
@@ -846,6 +917,34 @@ fn rest(d: &mut D, ix: usize, b: usize, c: &Ch, x: f32) {
 }
 
 /// Decide where stems end, group by group, and draw the beams.
+/// A line that holds a note, straight or as a wave, with its arrowhead.
+fn held(d: &mut D, x: &Span, a: f32, b: f32, y: f32, tip: bool) {
+    let (sp, e) = (d.sp, Some(Elem::Span { id: x.id }));
+    let end = if tip { b - 0.9 * sp } else { b };
+    if end <= a {
+        return;
+    }
+    if x.kind == SpanKind::Hold {
+        d.line([a, y], [end + 0.2 * sp, y], 0.32, e);
+    } else {
+        // Half waves, all of one thickness.
+        let n = (((end - a) / (1.1 * sp)).round() as usize).max(1);
+        let (w, high, thick) = ((end - a) / n as f32, 0.42 * sp, 0.24 * sp);
+        let at = |k: usize, side: f32| {
+            let t = k as f32 / 10.0 * std::f32::consts::PI;
+            let slope = -high * std::f32::consts::PI / w * t.cos();
+            let l = (1.0 + slope * slope).sqrt();
+            [a + t / std::f32::consts::PI * w - slope / l * side, y - high * t.sin() + side / l]
+        };
+        let up = (0..=n * 10).map(|k| at(k, -thick / 2.0));
+        let down = (0..=n * 10).rev().map(|k| at(k, thick / 2.0));
+        d.push(Shape::Poly(up.chain(down).collect()), e, true);
+    }
+    if tip {
+        d.push(Shape::Poly(vec![[b, y], [end, y - 0.5 * sp], [end, y + 0.5 * sp]]), e, true);
+    }
+}
+
 fn stems(d: &mut D, ix: usize, ps: &mut [P]) {
     let sp = d.sp;
     let sty = &d.s.style;
@@ -978,6 +1077,10 @@ fn chord(d: &mut D, ix: usize, p: &P) {
         d.line([lx, d.y(q)], [rx, d.y(q)], 0.16, None);
     }
     let mut dots: Vec<i32> = vec![];
+    let block = c.ev.slash == Slash::No && c.ev.notes.iter().any(|n| n.head.cluster());
+    if block {
+        cluster(d, p, &el);
+    }
     for h in &c.heads {
         let y = d.y(h.pos);
         let note = &c.ev.notes[h.n];
@@ -1004,7 +1107,7 @@ fn chord(d: &mut D, ix: usize, p: &P) {
                 d.line([x - 0.2 * sp, d.y(q)], [x + 0.95 * sp, d.y(q)], 0.12, None);
             }
         }
-        if let Some(g) = own {
+        if let Some(g) = own.filter(|_| !block) {
             let r = d.g(g, p.x + h.x * sp, y, k, el(h.n));
             if note.paren {
                 d.g('\u{E0F5}', p.x + h.x * sp - (gw('\u{E0F5}') + 0.12) * k * sp, y, k, el(h.n));
@@ -1130,6 +1233,45 @@ fn chord(d: &mut D, ix: usize, p: &P) {
         }
     }
     d.ink = Ink::Ink;
+}
+
+/// Everything from the lowest to the highest note as one block: open for long notes, filled for
+/// short ones, like the heads it stands for.
+fn cluster(d: &mut D, p: &P, el: &dyn Fn(usize) -> Option<Elem>) {
+    let (sp, c) = (d.sp, p.c);
+    let (x0, x1) = (p.x, p.x + p.w);
+    let n = c.heads.len();
+    let y = |i: usize| d.y(c.heads[i].pos);
+    // Each note owns the part around it, so it can be chosen and moved.
+    let cut: Vec<[f32; 2]> = (0..n).map(|i| [if i + 1 == n { y(i) - 0.5 * sp } else { (y(i) + y(i + 1)) / 2.0 }, if i == 0 { y(i) + 0.5 * sp } else { (y(i) + y(i - 1)) / 2.0 }]).collect();
+    let w = 0.2 * sp;
+    for (i, [a, b]) in cut.iter().enumerate() {
+        let e = el(c.heads[i].n);
+        let mut rect = |x0: f32, y0: f32, x1: f32, y1: f32| d.push(Shape::Poly(vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]]), e, true);
+        if c.ev.dur.base >= 2 {
+            // A little over the seam, or a pale line shows there.
+            rect(x0, *a, x1, if i == 0 { *b } else { b + 0.05 * sp });
+        } else {
+            rect(x0, *a, x0 + w, *b);
+            rect(x1 - w, *a, x1, *b);
+            if i == 0 {
+                rect(x0, b - w, x1, *b);
+            }
+            if i + 1 == n {
+                rect(x0, *a, x1, a + w);
+            }
+        }
+    }
+    // White or black keys: a natural or a sharp on the side without a stem.
+    let g = match c.ev.notes.iter().map(|n| n.head).find(|h| h.cluster()) {
+        Some(Head::ClusterWhite) => acc_char(0),
+        Some(Head::ClusterBlack) => acc_char(1),
+        _ => return,
+    };
+    let bb = glyph(Font::Music, g).bb;
+    let (k, x) = (0.8, p.mid() - gw(g) * 0.4 * sp);
+    let y = if c.up && p.stem.is_some() { cut[0][1] + 0.3 * sp - bb[1] * 4.0 * sp * k } else { cut[n - 1][0] - 0.3 * sp - bb[3] * 4.0 * sp * k };
+    d.g(g, x, y, k, el(c.heads[0].n));
 }
 
 fn tie(d: &mut D, p: &P, pos: i32, a: f32, b: f32, e: Option<Elem>) {
@@ -1399,6 +1541,44 @@ fn tuplets(d: &mut D, ix: usize, ps: &[P], quiet: bool) {
             }
             d.line([x0, by], [x0, by + hook], 0.13, e);
             d.line([x1, by], [x1, by + hook], 0.13, e);
+        }
+    }
+}
+
+/// Symbols of new music and the user's own.
+fn symbols(d: &mut D, ix: usize, bars: &[&SysBar], ps: &[P]) {
+    let (s, sp) = (d.s, d.sp);
+    for b in bars {
+        for m in &s.cell(ix, b.bar).marks {
+            let MarkKind::Symbol(x) = &m.kind else { continue };
+            let k = m.look.size.unwrap_or(1.0).clamp(0.2, 6.0);
+            let (items, [w, h]) = crate::symbols::outlines(x, sp * k, Some(Elem::Mark { staff: ix, bar: b.bar, id: m.id }));
+            let here = || ps.iter().filter(|p| p.bar == b.bar && p.c.t == m.tick);
+            let p = here().find(|p| !p.c.ev.is_rest()).or_else(|| here().next());
+            let mut cx = p.map_or(b.x_at(m.tick) + 0.6 * sp, |p| p.mid());
+            let mut stand = x.stand;
+            if p.is_none_or(|p| p.c.ev.is_rest()) && matches!(stand, Stand::Stem | Stand::Note) {
+                stand = Stand::Above;
+            }
+            let (dx, dy) = (m.dx * sp, m.dy * sp);
+            let y = match (stand, p) {
+                (Stand::Note, Some(p)) => (p.top + p.bot) / 2.0 - h / 2.0,
+                (Stand::Stem, Some(P { stem: Some((sx, sy)), c, top, bot, .. })) => {
+                    cx = *sx;
+                    (sy + if c.up { *top } else { *bot }) / 2.0 - h / 2.0
+                }
+                (Stand::Stem, Some(p)) => p.top - 0.5 * sp - h,
+                (Stand::Below, _) => d.below(cx + dx - w / 2.0, cx + dx + w / 2.0, 0.5, 0.9),
+                _ => d.above(cx + dx - w / 2.0, cx + dx + w / 2.0, 0.45, 0.8) - h,
+            };
+            for mut it in items {
+                it.shift(cx - w / 2.0 + dx, y + dy);
+                if it.ink == Ink::Ink {
+                    it.ink = d.ink;
+                }
+                d.keep(it.bb, it.elem);
+                d.b.items.push(it);
+            }
         }
     }
 }

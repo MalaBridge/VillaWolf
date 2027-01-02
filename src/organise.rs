@@ -14,7 +14,7 @@ use crate::place::{contents, setup_of};
 /// shape they were given.
 fn in_rows(s: &Score, e: &Elem) -> bool {
     match e {
-        Elem::Span { id } => s.spans.iter().any(|x| x.id == *id && !matches!(x.kind, SpanKind::Slur | SpanKind::GlissLine | SpanKind::GlissWavy)),
+        Elem::Span { id } => s.spans.iter().any(|x| x.id == *id && !x.kind.joins() && !matches!(x.kind, SpanKind::Hold | SpanKind::Wave)),
         Elem::Mark { .. } | Elem::Lyric { .. } | Elem::Tempo { .. } | Elem::Rehearsal { .. } | Elem::Jump { .. } | Elem::Number { .. } | Elem::Change { .. } => true,
         _ => false,
     }

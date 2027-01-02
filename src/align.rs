@@ -22,7 +22,7 @@ pub struct Handle {
 }
 /// Lines from one note to another, as opposed to those along the staff.
 fn between_notes(k: SpanKind) -> bool {
-    matches!(k, SpanKind::Slur | SpanKind::GlissWavy | SpanKind::GlissLine)
+    k.joins()
 }
 fn hairpin(k: SpanKind) -> bool {
     matches!(k, SpanKind::Cresc | SpanKind::Dim)
@@ -299,6 +299,7 @@ fn sort_of(s: &Score, e: &Elem) -> String {
             Some(MarkKind::Text(_, t)) => format!("{t:?}"),
             Some(MarkKind::Chord(_)) => "chord".into(),
             Some(MarkKind::Frets(_)) => "frets".into(),
+            Some(MarkKind::Symbol(_)) => "symbol".into(),
             Some(MarkKind::Figures(_)) => "figures".into(),
             None => String::new(),
         },

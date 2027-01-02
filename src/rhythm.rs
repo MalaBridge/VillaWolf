@@ -278,7 +278,7 @@ impl Score {
         let id = self.staves[self.source(staff)].id;
         let alone = self.cell(staff, bar).voices.iter().enumerate().all(|(v, x)| v == voice || x.is_empty());
         for x in self.spans.iter_mut().filter(|x| x.staff == id && !x.kind.system()) {
-            let own = matches!(x.kind, SpanKind::Slur | SpanKind::GlissLine | SpanKind::GlissWavy) && x.voice as usize == voice;
+            let own = x.kind.joins() && x.voice as usize == voice;
             if own || alone {
                 if x.b0 == bar {
                     x.t0 = to(x.t0);

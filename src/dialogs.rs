@@ -52,6 +52,7 @@ pub struct Form {
     /// Micro-Rhythm: for the whole score rather than the selection.
     whole: bool,
     copy: Copying,
+    shelf: crate::symbols::Shelf,
 }
 /// What to copy a layout from and to.
 #[derive(Default)]
@@ -63,6 +64,16 @@ struct Copying {
     from: Option<Id>,
     to: std::collections::BTreeSet<Id>,
     breaks: bool,
+}
+impl Form {
+    /// An SVG file dropped on the window becomes a symbol, and the collection opens.
+    pub fn add_svg(&mut self, app: &mut App, p: std::path::PathBuf) {
+        app.dialog = Some(Dialog::Pick("Symbols"));
+        self.open = app.dialog.clone();
+        self.query.clear();
+        self.shelf.reopen();
+        self.shelf.bring(app, &[p]);
+    }
 }
 impl Default for Form {
     fn default() -> Self {
@@ -98,6 +109,7 @@ impl Default for Form {
             notice: String::new(),
             whole: true,
             copy: Copying::default(),
+            shelf: Default::default(),
             whammy: false,
         }
     }
@@ -211,7 +223,8 @@ pub fn show(ctx: &Context, app: &mut App, f: &mut Form, t: &Theme) {
     };
     if f.open.as_ref() != Some(&d) {
         // Start from what the score says now.
-        let keep = Form { dpi: f.dpi, what: f.what, article: f.article, page: f.page, ..Default::default() };
+        let mut keep = Form { dpi: f.dpi, what: f.what, article: f.article, page: f.page, shelf: std::mem::take(&mut f.shelf), ..Default::default() };
+        keep.shelf.reopen();
         *f = keep;
         f.open = Some(d.clone());
         f.whole = !matches!(app.sel, Sel::Range(_)) || app.caret.is_some();
@@ -255,7 +268,9 @@ pub fn show(ctx: &Context, app: &mut App, f: &mut Form, t: &Theme) {
         Dialog::Status => ("What works today", 640.0),
         Dialog::Recover(_) => ("Recovered work", 540.0),
         Dialog::Keys => ("Keyboard shortcuts", 720.0),
+        Dialog::Pick("Symbols") => ("Symbols", 760.0),
         Dialog::Pick(what) => (*what, 640.0),
+        Dialog::Sketch => ("Draw a symbol", 640.0),
         Dialog::CopyPage => ("Copy page layout", 420.0),
         Dialog::CopyPart(_) => ("Copy part layout", 420.0),
         Dialog::GoTo(page) => (if *page { "Go to page" } else { "Go to bar" }, 320.0),
@@ -290,6 +305,8 @@ pub fn show(ctx: &Context, app: &mut App, f: &mut Form, t: &Theme) {
                 shortcuts(ui, app, f, t);
                 false
             }
+            Dialog::Pick("Symbols") => crate::symbols::window(ui, app, t, &mut f.shelf, &mut f.query),
+            Dialog::Sketch => crate::sketch::window(ui, app, t, &mut f.shelf.sketch),
             Dialog::Pick(what) => pick(ui, app, t, what),
             Dialog::CopyPage => copy_page(ui, app, f, t),
             Dialog::CopyPart(_) => copy_part(ui, app, f, t),
@@ -482,9 +499,9 @@ pub fn show(ctx: &Context, app: &mut App, f: &mut Form, t: &Theme) {
 /// A gallery of buttons. The arrow keys move between them, Enter presses one.
 fn pick(ui: &mut Ui, app: &mut App, t: &Theme, what: &str) -> bool {
     let ids: &[&str] = match what {
-        "Lines" => &["span.0", "span.1", "span.2", "span.3", "span.4", "span.5", "span.6", "span.7", "span.8", "span.9", "span.10", "gliss.text", "niente.in", "niente.out", "span.11", "span.12", "span.13", "span.14", "volta.1", "volta.2"],
+        "Lines" => &["span.0", "span.1", "span.2", "span.3", "span.4", "span.5", "span.6", "span.7", "span.8", "span.9", "span.10", "gliss.text", "niente.in", "niente.out", "span.11", "span.12", "span.13", "span.14", "volta.1", "volta.2", "span.18", "span.19", "span.20", "span.21", "span.22", "span.23"],
         "Clefs" => &["clef.0", "clef.1", "clef.2", "clef.3", "clef.4", "clef.5", "clef.6", "clef.7", "clef.8"],
-        _ => &["art.10", "art.11", "art.12", "art.13", "art.14", "art.5", "art.15", "art.16", "art.6", "art.7", "art.8", "art.9", "art.17", "mark.arpeggio", "mark.arpup", "mark.arpdown", "trem.1", "trem.2", "trem.3", "trem.6", "jump.0", "jump.1", "rep.simile"],
+        _ => &[],
     };
     let mut run = None;
     let w = (ui.available_width() - 12.0) / 3.0;

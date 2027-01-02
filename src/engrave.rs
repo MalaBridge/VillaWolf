@@ -232,6 +232,15 @@ pub fn head_char(h: Head, base: i8) -> Option<char> {
         Head::Triangle => [0xE0BA, 0xE0BB, 0xE0BC, 0xE0BE],
         Head::CircleX => [0xE0B0, 0xE0B1, 0xE0B2, 0xE0B3],
         Head::Headless => return None,
+        Head::TriangleDown => [0xE0C3, 0xE0C4, 0xE0C5, 0xE0C7],
+        Head::Square => [0xE0A1, 0xE0B8, 0xE0B8, 0xE0B9],
+        Head::Plus => [0xE0AC, 0xE0AD, 0xE0AE, 0xE0AF],
+        Head::Moon => [0xE0CA, 0xE0CA, 0xE0CA, 0xE0CB],
+        Head::Circled => [0xE0E7, 0xE0E6, 0xE0E5, 0xE0E4],
+        Head::ArrowUp => [0xE0ED, 0xE0EE, 0xE0EF, 0xE0F0],
+        Head::ArrowDown => [0xE0F1, 0xE0F2, 0xE0F3, 0xE0F4],
+        // Drawn as one block; this is how wide it is.
+        Head::Cluster | Head::ClusterWhite | Head::ClusterBlack => [0xE0A2, 0xE0A2, 0xE0A3, 0xE0A4],
     };
     char::from_u32(row[i])
 }

@@ -275,6 +275,8 @@ pub enum Shape {
     Poly(Vec<[f32; 2]>),
     /// Tapered curve: four control points and its thickness in the middle.
     Curve([[f32; 2]; 4], f32),
+    /// One outline of a symbol of the user's own; `size` is a staff space.
+    Art { part: std::sync::Arc<crate::art::Part>, size: f32, x: f32, y: f32 },
 }
 #[derive(Clone, Debug)]
 pub struct Item {
@@ -291,7 +293,7 @@ impl Item {
     pub fn shift(&mut self, dx: f32, dy: f32) {
         self.bb = [self.bb[0] + dx, self.bb[1] + dy, self.bb[2] + dx, self.bb[3] + dy];
         match &mut self.shape {
-            Shape::Glyph { x, y, .. } | Shape::Text { x, y, .. } => {
+            Shape::Glyph { x, y, .. } | Shape::Text { x, y, .. } | Shape::Art { x, y, .. } => {
                 *x += dx;
                 *y += dy;
             }
@@ -343,11 +345,16 @@ impl Shape {
                 [r[0] - h, r[1] - h, r[2] + h, r[3] + h]
             }
             Shape::Poly(v) => hull(v.iter().copied()),
+            Shape::Art { part, size, x, y } => [x + part.bb[0] * size, y + part.bb[1] * size, x + part.bb[2] * size, y + part.bb[3] * size],
             Shape::Curve(p, w) => {
                 let r = hull((0..=8).map(|i| bezier(p, i as f32 / 8.0)));
                 [r[0], r[1] - w / 2.0, r[2], r[3] + w / 2.0]
             }
         }
+    }
+    /// Where its outline crosses itself it is open rather than filled.
+    pub fn even(&self) -> bool {
+        matches!(self, Shape::Art { part, .. } if part.even)
     }
     /// The filled outline, for exporters.
     pub fn outline(&self) -> Vec<Cmd> {
@@ -370,6 +377,7 @@ impl Shape {
                 poly(&[[a[0] + nx, a[1] + ny], [b[0] + nx, b[1] + ny], [b[0] - nx, b[1] - ny], [a[0] - nx, a[1] - ny]])
             }
             Shape::Poly(v) => poly(v),
+            Shape::Art { part, size, x, y } => place(&part.path, *size, *x, *y),
             Shape::Curve(p, w) => {
                 // Offset the inner control points both ways to get a crescent with fine tips.
                 let k = w * 0.62;
@@ -463,6 +471,12 @@ pub fn raster(items: &[Item], s: f32, ox: f32, oy: f32, w: u32, h: u32, p: &Pain
                         pm.fill_path(path, &paint, FillRule::Winding, Transform::from_row(k, 0.0, 0.0, k, px * s - ox, y * s - oy), None);
                     }
                     px += g.adv * size;
+                }
+            }
+            Shape::Art { part, size, x, y } => {
+                if let Some(path) = &part.skia {
+                    let k = size * s;
+                    pm.fill_path(path, &paint, if part.even { FillRule::EvenOdd } else { FillRule::Winding }, Transform::from_row(k, 0.0, 0.0, k, x * s - ox, y * s - oy), None);
                 }
             }
             // Straight lines snap to whole pixels, or staves turn into grey fog at low zoom.

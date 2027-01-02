@@ -91,7 +91,7 @@ impl Score {
     fn drop_note_lines(&mut self, staff: usize, a: (usize, Tick), z: (usize, Tick)) {
         let id = self.staves[staff].id;
         self.spans.retain(|x| {
-            let on_notes = matches!(x.kind, SpanKind::Slur | SpanKind::GlissLine | SpanKind::GlissWavy | SpanKind::Trill);
+            let on_notes = x.kind.joins() || matches!(x.kind, SpanKind::Trill | SpanKind::Hold | SpanKind::Wave);
             !(on_notes && x.staff == id && (x.b0, x.t0) < z && (x.b1, x.t1) >= a)
         });
     }
