@@ -1952,6 +1952,38 @@ fn direction(s: &mut Score, n: Node, b: usize, at: Tick, base: usize, nst: usize
             return;
         }
     }
+    // Lines with an arrow at the end: notes held on, and changes from one way of playing to another.
+    if let Some(d) = types.iter().find(|t| t.has_tag_name("bracket")) {
+        let no = d.attribute("number").unwrap_or("1");
+        let arrow = d.attribute("line-end") == Some("arrow");
+        match d.attribute("type") {
+            Some("start") if d.attribute("line-end") == Some("none") => {
+                let kind = match d.attribute("line-type") {
+                    _ if !text.is_empty() => SpanKind::Change,
+                    Some("wavy") => SpanKind::Wave,
+                    _ => SpanKind::Hold,
+                };
+                span(s, Some(kind), "bracket", no, Some("start"), &text);
+                return;
+            }
+            Some("stop") => {
+                let n = s.spans.len();
+                span(s, None, "bracket", no, Some("stop"), "");
+                if s.spans.len() > n {
+                    let x = s.spans.last_mut().unwrap();
+                    if x.kind == SpanKind::Change || !text.is_empty() {
+                        x.kind = SpanKind::Change;
+                        x.text = format!("{}|{text}", x.text);
+                        return;
+                    } else if arrow {
+                        return;
+                    }
+                    s.spans.pop();
+                }
+            }
+            _ => {}
+        }
+    }
     let jump = sound.and_then(|x| {
         let low = text.to_lowercase();
         let (fine, coda) = (low.contains("fine"), low.contains("coda"));

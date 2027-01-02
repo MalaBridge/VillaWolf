@@ -208,6 +208,11 @@ impl Score {
                 }
             }
         }
+        // A kept bar that the new metre doesn't fit, such as one the part shows as empty: the score
+        // has it as it stands here from now on.
+        if let Some(p) = here.filter(|_| shape) {
+            self.parts[p].own.cells.retain(|c| lengths(&c.cell).iter().all(|l| *l == len[c.bar]));
+        }
         if let Some(p) = here.filter(|&p| !self.parts[p].own.is_empty()) {
             self.placed = Some(self.parts[p].id);
         }
@@ -323,6 +328,21 @@ mod tests {
         let to = part.map_or(Showing::Full, |i| Showing::Part(a.s().parts[i].id));
         a.show(to);
         a.ensure_layout();
+    }
+    /// The part shows a bar as empty that the score has music in, and the metre changes there.
+    #[test]
+    fn a_new_metre_leaves_a_file_that_opens() {
+        let mut a = trio();
+        go(&mut a, Some(0));
+        a.part_only = true;
+        a.edit("clear", |s| {
+            let c = s.cell_mut(0, 3);
+            c.voices = Default::default();
+        });
+        a.edit("time", |s| s.set_time(3, TimeSig::new(7, 8)));
+        check_sums(a.s()).unwrap();
+        check_sums(&a.whole()).unwrap();
+        assert!(crate::files::from_text(&crate::files::to_text(&a.whole())).is_ok());
     }
     fn drawn(a: &App, f: impl Fn(&Elem) -> bool) -> bool {
         a.layout.pages.iter().flat_map(|p| &p.items).any(|i| i.elem.as_ref().is_some_and(&f))

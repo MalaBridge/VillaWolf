@@ -552,7 +552,7 @@ mod tests {
     #[test]
     fn what_cannot_be_shown_is_said() {
         let at = HEAD.replace("<sign>G</sign><line>2</line>", "<sign>G</sign><line>1</line>");
-        let n = eighth("E", 5, "<notehead>square</notehead><notations><non-arpeggiate type=\"bottom\"/></notations><lyric number=\"part1verse2\"><text>a</text><elision>_</elision><text>o</text></lyric>").repeat(8);
+        let n = eighth("E", 5, "<notehead>left triangle</notehead><notations><non-arpeggiate type=\"bottom\"/></notations><lyric number=\"part1verse2\"><text>a</text><elision>_</elision><text>o</text></lyric>").repeat(8);
         let x = wrap(&part("Flute", ""), "", &format!("<part id=\"P1\"><measure number=\"1\">{at}{n}</measure></part>"));
         let (s, notes) = musicxml::import(x.as_bytes()).unwrap();
         for w in ["clef", "notehead", "playing marks"] {

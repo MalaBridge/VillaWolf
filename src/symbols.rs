@@ -388,10 +388,13 @@ mod tests {
             assert_eq!(crate::musicxml::import(xml.as_bytes()).unwrap().0.cell(0, 0).voices[0][0].notes[0].head, h);
         }
         a.select(Sel::Items(vec![note(&a, 0, 0), note(&a, 0, 2)]));
-        ["span.18", "span.20"].iter().for_each(|x| a.run(x));
+        a.run("span.18");
+        a.select(Sel::Items(vec![note(&a, 1, 0)]));
+        a.run("span.20");
         let (xml, _) = crate::musicxml::export(a.s());
-        crate::musicxml::import(xml.as_bytes()).unwrap();
-        assert!(xml.contains("line-type=\"wavy\"") && xml.contains("<words>sul pont.</words>"));
+        let back = crate::musicxml::import(xml.as_bytes()).unwrap().0;
+        let lines: Vec<_> = back.spans.iter().map(|x| (x.kind, x.b0, x.text.as_str())).collect();
+        assert_eq!(lines, [(SpanKind::Change, 0, "ord.|sul pont."), (SpanKind::Wave, 1, "")]);
     }
     #[test]
     fn clusters_and_held_lines_sound() {
