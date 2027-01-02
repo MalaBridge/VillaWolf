@@ -388,3 +388,57 @@ fn a_copied_line_goes_on_every_selected_staff() {
     a.run("edit.paste");
     assert_eq!(places(&a).iter().filter(|x| x.1 == 1).map(|x| x.0).collect::<Vec<_>>(), [0, 1, 2, 3]);
 }
+/// However a decrescendo is written, each note is softer than the one before, and a held one falls.
+#[test]
+fn a_decrescendo_is_heard_however_it_is_written() {
+    use crate::{lobo::room::Room, sound::{wav, Channel, Choice}};
+    let dynamic = |a: &mut App, bar: usize, tick: Tick, d: &str| a.edit("d", |s| crate::act::put_mark(s, 0, bar, Mark { id: new_id(), tick, kind: MarkKind::Dynamic(d.into()), dx: 0.0, dy: 0.0, look: Default::default() }));
+    let bars = |b0, b1| Sel::Range(crate::app::Range { s0: 0, s1: 0, a: (b0, 0), b: (b1, 4 * Q) });
+    let vels = |a: &App, full: bool| crate::perform::perform_as(a.s(), full).hits.iter().map(|h| h.vel).collect::<Vec<_>>();
+    let falls = |v: &[f32], what: &str| assert!(v.windows(2).all(|w| w[1] < w[0]) && v[0] - v[v.len() - 1] > 0.12, "{what}: {v:?}");
+    for full in [false, true] {
+        for who in ["violin", "piano", "guitar"] {
+            let notes = "c5:q c5:q c5:q c5:q | c5:q c5:q c5:q c5:q | c5:w";
+            for how in ["line", "niente", "dim.", "decresc.", "to p"] {
+                let mut a = open(who, notes);
+                a.select(bars(0, 0));
+                match how {
+                    "line" => drop(a.run("span.2")),
+                    "niente" => drop(a.run("niente.out")),
+                    "to p" => {
+                        a.run("span.2");
+                        dynamic(&mut a, 1, 0, "p");
+                    }
+                    w => a.add_mark(MarkKind::Text(w.into(), TextStyle::Expression)),
+                }
+                falls(&vels(&a, full)[..4], &format!("{who} {how} {full}"));
+            }
+            // After a crescendo it begins where that one ended, and comes back to where it began.
+            let mut a = open(who, notes);
+            dynamic(&mut a, 0, 0, "p");
+            a.select(bars(0, 0));
+            a.run("span.1");
+            a.select(bars(1, 1));
+            a.run("span.2");
+            dynamic(&mut a, 2, 0, "p");
+            let v = vels(&a, full);
+            assert!(v[3] > v[0] + 0.1 && v[4] > v[0] + 0.1, "{who}: no step down between them {v:?}");
+            falls(&v[4..8], who);
+        }
+        // One held note, in the sound itself.
+        for who in ["violin", "flute"] {
+            for id in ["span.2", "niente.out", "span.1"] {
+                let mut a = open(who, "c5:w");
+                a.select(Sel::Items(vec![note(&a, 0, 0)]));
+                a.run(id);
+                let p = std::sync::Arc::new(crate::perform::perform_as(a.s(), full));
+                let w = wav(p, vec![Channel { gain: 1.0, pan: 0.0 }], 0.8, Choice { lobo: full.then(Room::default), loba: None });
+                let x: Vec<f32> = w[44..].chunks(4).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32).collect();
+                let loud = |t: f32| 10.0 * (x[(t * 44100.0) as usize..((t + 0.2) * 44100.0) as usize].iter().map(|v| v * v).sum::<f32>() + 1.0).log10();
+                let fall = loud(0.3) - loud(1.6);
+                println!("{who} {id} {full}: {fall:.1} dB softer");
+                assert!(if id == "span.1" { fall < -2.0 } else { fall > 2.5 }, "{who} {id} {full}: {fall}");
+            }
+        }
+    }
+}

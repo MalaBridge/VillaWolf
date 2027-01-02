@@ -1010,6 +1010,27 @@ mod tests {
         }
     }
     /// One instrument after the other, to find how much louder or softer it is than in Lobo Sounds.
+    /// A hairpin in a score that gets softer, on one held note, all the way to the sound of the plugin.
+    #[test]
+    fn real_decrescendos_fall() {
+        use crate::model::{new_id, Bend, Span, SpanKind, TimeSig};
+        use crate::{lobo::room::Room, perform::perform_as, sound::{wav, Channel, Choice}};
+        let Ok(at) = std::env::var("LOBA") else { return };
+        for who in ["violin", "cello", "flute", "clarinet-bb", "trumpet-bb", "trombone"] {
+            let mut s = crate::edit::blank("t", "", &[who], 1, TimeSig::new(4, 4), 0, 80.0);
+            crate::sample::put_bars(&mut s, 0, 0, 0, if matches!(who, "cello" | "trombone") { "c3:w" } else { "c5:w" });
+            let staff = s.staves[0].id;
+            s.spans.push(Span { id: new_id(), kind: SpanKind::Dim, staff, b0: 0, t0: 0, b1: 0, t1: 0, voice: 0, text: String::new(), side: 0, dx: 0.0, dy: 0.0, bend: Bend::default() });
+            let p = Arc::new(perform_as(&s, true));
+            for (name, loba) in [("Lobo Sounds", None), ("Loba Cero", Some(at.clone().into()))] {
+                let w = wav(p.clone(), vec![Channel { gain: 1.0, pan: 0.0 }], 0.8, Choice { lobo: Some(Room::default()), loba });
+                let x: Vec<f32> = w[44..].chunks(4).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect();
+                let part = |t: f32| loud(&x[(t * 44100.0) as usize..((t + 0.4) * 44100.0) as usize]);
+                println!("{who} in {name}: {:.1} dB, then {:.1} dB", part(0.4), part(2.3));
+                assert!(part(0.4) - part(2.3) > 2.0, "{who} in {name}");
+            }
+        }
+    }
     /// A glissando line in a score, all the way to the sound of the plugin.
     #[test]
     fn real_glissandos_slide() {

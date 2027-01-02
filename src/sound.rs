@@ -148,6 +148,13 @@ struct Voice {
     was: f32,
     lane: u8,
     fade: i8,
+    /// Loudness next to that of the beginning: (sample, factor), and how loud it is just now.
+    swell: Vec<(f32, f32)>,
+    loud: f32,
+}
+/// How strong a note sounds, for a loudness from 0 to 1. Silence is silent.
+fn force(level: f32) -> f32 {
+    (0.15 * (level * 20.0).min(1.0) + level * 0.95).powf(1.4)
 }
 impl Voice {
     fn new(h: &Hit, tabs: &Tables, rate: f32, seed: u32) -> Voice {
@@ -167,7 +174,7 @@ impl Voice {
             t: 0,
             end: (h.dur as f32 * rate) as u32,
             env: 0.0,
-            gain: p.gain * (0.15 + h.vel * 0.95).powf(1.4),
+            gain: p.gain * force(h.vel),
             attack: 1.0 / (p.attack * rate).max(1.0),
             release: (-6.0 / (p.release * rate).max(1.0)).exp(),
             vib: p.vibrato,
@@ -183,6 +190,8 @@ impl Voice {
             was: 0.0,
             lane: h.lane,
             fade: h.fade,
+            swell: if p.kind == Kind::Hold { h.manner.swell.iter().map(|s| (s.0 * h.dur as f32 * rate, force(s.1) / force(h.vel))).collect() } else { vec![] },
+            loud: 1.0,
         };
         match p.kind {
             Kind::Hold => v.tab = Some(tabs.get(&(h.program, h.key)).cloned().unwrap_or_else(|| table(h.program, h.key, rate))),
@@ -327,8 +336,12 @@ impl Voice {
                 (self.was + (self.line[self.pos] - self.was) * self.frac) * 1.6
             }
         };
+        if !self.swell.is_empty() && t % 32 == 0 {
+            let to = bend_at(&self.swell, t as f32);
+            self.loud += (to - self.loud) * if t == 0 { 1.0 } else { 0.1 };
+        }
         let along = t as f32 / self.end.max(1) as f32;
-        let swell = match self.fade {
+        let swell = self.loud * match self.fade {
             0 => 1.0,
             1 => along.min(1.0),
             -1 => (1.0 - along).max(0.0),

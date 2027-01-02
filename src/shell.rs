@@ -769,6 +769,7 @@ impl eframe::App for Shell {
             ctx.set_zoom_factor(self.app.prefs.scale);
             self.looks = Some(looks);
         }
+        look::grab(ctx, &t, ctx.input(|i| i.pointer.primary_down()));
         for (k, chord) in self.app.midi_in.take() {
             self.app.midi_note(k, chord);
         }

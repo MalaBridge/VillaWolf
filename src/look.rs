@@ -95,6 +95,13 @@ pub fn install_fonts(ctx: &Context) {
     ctx.set_fonts(f);
 }
 
+/// While the button is down, what it holds is red: the handle of any scroll bar, like that of the score.
+pub fn grab(ctx: &Context, t: &Theme, down: bool) {
+    let ink = if down { t.red } else { t.text };
+    if ctx.style().visuals.widgets.active.fg_stroke.color != ink {
+        ctx.all_styles_mut(|s| s.visuals.widgets.active.fg_stroke.color = ink);
+    }
+}
 pub fn apply(ctx: &Context, t: &Theme) {
     let t = *t;
     ctx.all_styles_mut(move |s| {

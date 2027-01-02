@@ -148,6 +148,19 @@ pub fn dyn_level(t: &str) -> Option<f32> {
     })
 }
 
+/// Whether words ask for more (1) or less (-1) and more, and whether that begins or ends in silence.
+fn louder(words: &str) -> Option<(f32, bool)> {
+    let t = words.trim().to_lowercase();
+    let has = |l: &[&str]| t.split(|c: char| !c.is_alphabetic()).any(|w| l.iter().any(|p| w.starts_with(p)));
+    let nil = has(&["niente"]);
+    if has(&["cresc", "rinforz", "louder"]) {
+        Some((1.0, nil))
+    } else if has(&["decresc", "dimin", "morendo", "perdendo", "smorz", "calando", "softer", "fade", "fading"]) || t.split(|c: char| !c.is_alphabetic()).any(|w| w == "dim") || nil && t.contains("al ") {
+        Some((-1.0, nil || has(&["morendo", "perdendo"])))
+    } else {
+        None
+    }
+}
 /// Loudness over time for one staff, by (bar, tick).
 struct Shape {
     points: Vec<((usize, Tick), f32)>,
@@ -171,32 +184,69 @@ impl Shape {
             }
         }
         points.sort_by_key(|p| p.0);
-        let at = |p: (usize, Tick)| points.iter().rev().find(|x| x.0 <= p).map_or(0.6, |x| x.1);
-        let mut ramps = vec![];
-        for x in s.spans.iter().filter(|x| ids.iter().any(|&i| s.staves[i].id == x.staff)) {
-            let up = match x.kind {
-                SpanKind::Cresc => 1.0,
-                SpanKind::Dim => -1.0,
+        // Hairpins, and words with or without a line: from where, until where, louder or softer, and
+        // whether they come from nothing or go there.
+        type Place = (usize, Tick);
+        let mut list: Vec<(Place, Option<Place>, f32, bool, usize)> = vec![];
+        for x in &s.spans {
+            let Some(&on) = ids.iter().find(|&&i| s.staves[i].id == x.staff) else { continue };
+            let (up, nil) = match x.kind {
+                SpanKind::Cresc => (1.0, x.niente()),
+                SpanKind::Dim => (-1.0, x.niente()),
+                SpanKind::Words => match louder(&x.text) {
+                    Some(w) => w,
+                    None => continue,
+                },
                 _ => continue,
             };
-            let (a, mut z) = ((x.b0, x.t0), (x.b1, x.t1));
-            let v0 = at(a);
-            if x.niente() && (up < 0.0 || a == z) {
-                // It takes the whole last note to get there.
-                let on = s.staves.iter().position(|q| q.id == x.staff).unwrap_or(staff);
-                let ends = s.cell(on, z.0).voices.iter().filter_map(|v| v.iter().scan(0, |q, e| { let r = *q; *q += e.ticks(); Some((r, *q)) }).find(|q| q.0 == z.1).map(|q| q.1));
-                z.1 = ends.max().unwrap_or(z.1 + 1);
-            }
-            // Aim for the next mark if there is one close by, else about one step.
-            let next = points.iter().find(|p| p.0 > a && p.0 .0 <= z.0 + 1).map(|p| p.1).filter(|v| (v - v0) * up > 0.0);
-            ramps.push(match (x.niente(), up > 0.0) {
-                (true, true) => (a, z, 0.0, points.iter().find(|p| p.0 > a && p.0 .0 <= z.0 + 1).map_or(v0, |p| p.1)),
-                (true, false) => (a, z, v0, 0.0),
-                _ => (a, z, v0, next.unwrap_or((v0 + 0.16 * up).clamp(0.08, 1.0))),
-            });
+            list.push(((x.b0, x.t0), Some((x.b1, x.t1)), up, nil, on));
         }
-        ramps.sort_by_key(|r| r.0);
-        Shape { points, ramps }
+        for &i in &ids {
+            for (b, c) in s.staves[i].cells.iter().enumerate() {
+                for m in &c.marks {
+                    if let MarkKind::Text(w, _) | MarkKind::Dynamic(w) = &m.kind {
+                        // A word that stands where a hairpin begins says the same as the hairpin.
+                        if let Some((up, nil)) = louder(w).filter(|_| !list.iter().any(|x| x.0 == (b, m.tick))) {
+                            list.push(((b, m.tick), None, up, nil, i));
+                        }
+                    }
+                }
+            }
+        }
+        list.sort_by_key(|x| x.0);
+        let mut shape = Shape { points, ramps: vec![] };
+        for (k, &(a, z, up, nil, on)) in list.iter().enumerate() {
+            let mark = |from: Place, to: usize| shape.points.iter().find(|p| p.0 > from && p.0 .0 <= to).copied();
+            let other = list[k + 1..].iter().map(|x| x.0).find(|x| *x > a);
+            // A bare word holds until the next dynamic or the next word, or else for two bars.
+            let mut z = z.unwrap_or_else(|| {
+                let end = mark(a, a.0 + 8).map(|p| p.0).into_iter().chain(other.filter(|x| x.0 <= a.0 + 8)).min();
+                end.unwrap_or_else(|| { let b = (a.0 + 1).min(s.bars.len() - 1); (b, s.bar_len(b)) })
+            });
+            // It goes on from where the one before it arrived.
+            let v0 = shape.level(s, a);
+            let abs = |q: Place| s.bar_start(q.0) + q.1;
+            if !shape.points.iter().any(|p| p.0 == z && z > a) {
+                // The last note is part of it when it goes there to nothing, or when it is a long one.
+                let ends = s.cell(on, z.0).voices.iter().filter_map(|v| v.iter().scan(0, |q, e| { let r = *q; *q += e.ticks(); Some((r, *q)) }).find(|q| q.0 == z.1).map(|q| q.1));
+                if let Some(end) = ends.max().filter(|e| a == z || nil && up < 0.0 || (e - z.1) * 2 > abs(z) - abs(a)) {
+                    z.1 = end;
+                } else if a == z || nil && up < 0.0 {
+                    z.1 += 1;
+                }
+            }
+            // Aim for the next mark if there is one close by and nothing else comes first, else
+            // about two steps, such as from mf to p, and more when it is long.
+            let next = mark(a, z.0 + 1).filter(|p| other.is_none_or(|o| o < z || o >= p.0)).map(|p| p.1);
+            let step = (0.27 + 0.04 * (z.0 - a.0).saturating_sub(1) as f32).min(0.42);
+            let ramp = match (nil, up > 0.0) {
+                (true, true) => (a, z, 0.0, next.unwrap_or(v0)),
+                (true, false) => (a, z, v0, 0.0),
+                _ => (a, z, v0, next.filter(|v| (v - v0) * up > 0.0).unwrap_or((v0 + step * up).clamp(0.1, 1.0))),
+            };
+            shape.ramps.push(ramp);
+        }
+        shape
     }
     /// Whether loudness changes gradually somewhere in a stretch.
     fn moves(&self, s: &Score, a: Tick, z: Tick) -> bool {
@@ -534,7 +584,7 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
                         _ if n.harm.kind != HarmKind::No => Tone::Harmonic,
                         _ => around,
                     };
-                    let swell: Vec<(f64, f32)> = if full && inst.sustains() { swell(s, &shape, si, b, abs, (t, end), a, &sec) } else { vec![] };
+                    let swell: Vec<(f64, f32)> = if inst.sustains() { swell(s, &shape, si, b, abs, (t, end), a, &sec) } else { vec![] };
                     let frets = tab.as_ref().map(|(open, ..)| crate::staffdraw::tab_frets(&e.notes, open)).unwrap_or_default();
                     let push = |p: &mut Performance, at: f64, dur: f64, key: u8, vel: f32, tk: Tick, tks: Tick| {
                         p.hits.push(Hit { at: at.max(0.0), dur: dur.max(0.02), tick: pass.tick + tk, ticks: tks.max(Q / 64), key, vel, player: pi, program, manner: manner.clone(), ..Default::default() });
@@ -716,11 +766,11 @@ pub fn perform_as(s: &Score, full: bool) -> Performance {
                         if tied {
                             open.insert(same, h);
                         }
+                        if !swell.is_empty() {
+                            swells.insert(h, swell.clone());
+                        }
                         if full {
                             p.hits[h].manner.line += ord as u16;
-                            if !swell.is_empty() {
-                                swells.insert(h, swell.clone());
-                            }
                             if tab.is_none() {
                                 p.hits[h].curve = lean(e.art, p.hits[h].dur as f32);
                             }
