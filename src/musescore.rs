@@ -181,6 +181,10 @@ struct Tone {
     head: &'static str,
     paren: bool,
     acc: &'static str,
+    /// Hundredths of a half step from the plain letter, where a sign asks for a microtone.
+    fine: Option<i32>,
+    /// It has a sign of its own in front of it.
+    signed: bool,
     tie: bool,
     hidden: bool,
     string: Option<u8>,
@@ -391,6 +395,36 @@ fn spelled(midi: i32, fifths: i32) -> Pitch {
     Pitch::new(step as i8, alter as i8, octave as i8)
 }
 
+/// What a microtone sign means, in hundredths of a half step from the plain letter, and whether it
+/// is a quarter tone drawn with an arrow. Version 1 and 2 had their own names, later ones use SMuFL's.
+fn microtone(name: &str) -> Option<(i32, bool)> {
+    let old = match name {
+        "sharp-slash" => 50,
+        "sharp-slash4" => 150,
+        "mirrored-flat" => -50,
+        "mirrored-flat2" => -150,
+        "flat-slash" | "accidentalBakiyeFlat" => -44,
+        "flat-slash2" | "accidentalBuyukMucennebFlat" => -89,
+        "sharp-slash2" | "accidentalBuyukMucennebSharp" => 89,
+        "sharp-slash3" | "accidentalKucukMucennebSharp" => 56,
+        "sori" | "accidentalSori" => 33,
+        "koron" | "accidentalKoron" => -67,
+        "sharp arrow up" => return Some((150, true)),
+        "sharp arrow down" | "natural arrow up" => return Some((50, true)),
+        "flat arrow up" | "natural arrow down" => return Some((-50, true)),
+        "flat arrow down" => return Some((-150, true)),
+        _ => 0,
+    };
+    if old != 0 {
+        return Some((old, false));
+    }
+    // accidentalQuarterToneSharpStein, accidentalThreeQuarterTonesFlatArrowDown …
+    let t = name.strip_prefix("accidental")?;
+    let (size, t) = [("QuarterTone", 50), ("ThreeQuarterTones", 150), ("FiveQuarterTones", 250)].iter().find_map(|(p, n)| Some((*n, t.strip_prefix(p)?)))?;
+    let up = t.starts_with("Sharp");
+    (up || t.starts_with("Flat")).then_some((if up { size } else { -size }, t.contains("Arrow")))
+}
+
 // ---------------------------------------------------------------- reading
 
 struct Reader<'a> {
@@ -401,6 +435,8 @@ struct Reader<'a> {
     bars: Vec<BarInfo>,
     parts: Vec<PartInfo>,
     f: Found,
+    /// Quarter-tone signs: how many without an arrow and how many with one.
+    quarters: [usize; 2],
     /// Lines of versions 1 and 2, from where they begin until their end comes.
     open: HashMap<String, (N<'a>, usize, i64, usize)>,
 }
@@ -844,6 +880,7 @@ impl<'a> Reader<'a> {
             t.string = num::<u8>(n, "string").filter(|s| *s < 12);
             t.fret = num(n, "fret");
             t.paren = n.descendants().any(|x| x.has_tag_name("Symbol") && txt(x, "name").is_some_and(|t| t.starts_with("noteheadParenthesis"))) || txt(n, "ghost") == Some("1") || txt(n, "headHasParentheses") == Some("1");
+            let tuning = num::<f32>(n, "tuning").map(|c| c.round() as i32).filter(|c| *c != 0 && c.abs() <= 200);
             if let Some(a) = kid(n, "Accidental") {
                 let s = txt(a, "subtype").unwrap_or("");
                 if matches!(txt(a, "bracket"), Some("1" | "2")) || s.starts_with('(') {
@@ -852,9 +889,23 @@ impl<'a> Reader<'a> {
                     t.acc = "cautionary";
                 }
                 let usual = ["", "sharp", "flat", "natural", "double sharp", "double flat", "accidentalSharp", "accidentalFlat", "accidentalNatural", "accidentalDoubleSharp", "accidentalDoubleFlat"];
-                if s.parse::<i32>().is_err() && !usual.contains(&s.trim_matches(['(', ')'])) {
-                    say(&mut self.said, "Quarter tones were rounded to the nearest semitone");
+                let s = s.trim_matches(['(', ')']);
+                t.signed = true;
+                if let Some((cents, arrow)) = microtone(s) {
+                    t.fine = Some(cents);
+                    if cents % 50 == 0 {
+                        self.quarters[arrow as usize] += 1;
+                    }
+                } else if s.parse::<i32>().is_err() && !usual.contains(&s) {
+                    // Only the tuning typed for the note can say what an unknown sign means.
+                    match (tuning, t.spell) {
+                        (Some(c), Some(f)) => t.fine = Some((f + 1).div_euclid(7) * 100 + c),
+                        _ => say(&mut self.said, "Microtone signs that VillaWolf doesn't know were left out"),
+                    }
                 }
+            }
+            if tuning.is_some() && t.fine.is_none() {
+                say(&mut self.said, "Tuning that was heard but not written at the notes was left out");
             }
             for x in n.children().filter(|x| x.is_element()) {
                 match x.tag_name().name() {
@@ -1391,6 +1442,52 @@ impl Reader<'_> {
             _ => 0,
         }).sum()
     }
+    /// A microtone sign holds for the same note until the barline, and over a tie, as on paper.
+    /// The file only has it at the note where it is drawn.
+    fn settle_signs(&mut self) {
+        let mut order: Vec<usize> = (0..self.f.items.len()).collect();
+        order.sort_by_key(|x| (self.f.items[*x].shown, self.f.items[*x].at));
+        type Name = (i32, Option<i32>);
+        let mut here = (usize::MAX, 0);
+        let mut bar: HashMap<Name, i32> = HashMap::new();
+        let mut held: HashMap<(usize, usize, Name), i32> = HashMap::new();
+        let tab: Vec<bool> = self.parts.iter().flat_map(|p| p.staves.iter().enumerate().map(|(k, s)| k > 0 && s.clef.starts_with("TAB"))).collect();
+        // What each staff holds, for the tablature under it: that has no signs of its own.
+        let mut drawn: HashMap<(usize, i64, i32), i32> = HashMap::new();
+        for x in order {
+            let i = &mut self.f.items[x];
+            let (shown, at) = (i.shown, i.at);
+            if here != (i.shown, i.bar) {
+                here = (i.shown, i.bar);
+                bar.clear();
+            }
+            let (st, voice) = (i.st, i.voice);
+            for t in i.grace.iter_mut().flat_map(|g| g.0.iter_mut()).chain(i.tones.iter_mut()) {
+                let name = (t.midi, t.spell);
+                let tied = held.remove(&(st, voice, name));
+                if tab.get(shown) == Some(&true) {
+                    t.fine = drawn.get(&(shown - 1, at, t.midi)).copied();
+                } else if t.signed {
+                    // A sign that only repeats what holds already was asked for.
+                    if t.fine.is_some() && t.acc == "cautionary" && bar.get(&name) != t.fine.as_ref() {
+                        t.acc = "";
+                    }
+                    match t.fine {
+                        Some(c) => bar.insert(name, c),
+                        None => bar.remove(&name),
+                    };
+                } else {
+                    t.fine = tied.or(bar.get(&name).copied());
+                }
+                if let Some(c) = t.fine {
+                    drawn.insert((shown, at, t.midi), c);
+                }
+                if let Some(c) = t.fine.filter(|_| t.tie) {
+                    held.insert((st, voice, name), c);
+                }
+            }
+        }
+    }
     fn note(&self, o: &mut String, t: &Tone, i: &Item, part: &PartInfo, first: bool, grace: Option<(&str, bool)>) {
         let local = i.shown - part.first;
         let clef = part.staves[local].clef.as_str();
@@ -1411,7 +1508,8 @@ impl Reader<'_> {
                 Some(f) => spelled(low, f),
                 None => Pitch::from_midi(low, 0),
             };
-            let _ = write!(o, "<pitch><step>{}</step><alter>{}</alter><octave>{}</octave></pitch>", STEP_NAMES[p.step as usize], p.alter, p.octave as i32 + self.octaves(i.st, i.at));
+            let alter = t.fine.map_or(p.alter as f32, |c| c as f32 / 100.0);
+            let _ = write!(o, "<pitch><step>{}</step><alter>{}</alter><octave>{}</octave></pitch>", STEP_NAMES[p.step as usize], alter, p.octave as i32 + self.octaves(i.st, i.at));
         }
         if grace.is_none() {
             let _ = write!(o, "<duration>{}</duration>", i.dur);
@@ -1873,7 +1971,7 @@ pub fn import(data: &[u8]) -> Result<(Score, Vec<String>), String> {
     let score = kid(root, "Score").unwrap_or(root);
     let styles = style.as_ref().and_then(|d| d.root_element().children().find(|c| c.has_tag_name("Style")));
     let setting = |t: &str| styles.into_iter().chain(kid(score, "Style")).any(|s| txt(s, t) == Some("1"));
-    let mut r = Reader { said: Said::new(), version, division: num(score, "Division").filter(|d| (1..100_000).contains(d)).unwrap_or(480), concert: setting("concertPitch"), bars: vec![], parts: vec![], f: Found::default(), open: HashMap::new() };
+    let mut r = Reader { said: Said::new(), version, division: num(score, "Division").filter(|d| (1..100_000).contains(d)).unwrap_or(480), concert: setting("concertPitch"), bars: vec![], parts: vec![], f: Found::default(), quarters: [0; 2], open: HashMap::new() };
     let staves: Vec<N> = kids(score, "Staff").collect();
     let Some(first) = staves.first() else { return Err("This MuseScore file has no music in it.".into()) };
     r.measure(*first);
@@ -1907,6 +2005,7 @@ pub fn import(data: &[u8]) -> Result<(Score, Vec<String>), String> {
         r.staff(x, part, st);
     }
     r.settle_late();
+    r.settle_signs();
     if let Some(m) = kid(score, "SpannerMap") {
         r.lines_apart(m, false);
     }
@@ -1931,6 +2030,7 @@ pub fn import(data: &[u8]) -> Result<(Score, Vec<String>), String> {
 
     let xml = r.to_xml(&title, &page);
     let (mut s, mut report) = crate::musicxml::import(xml.as_bytes())?;
+    s.style.quarter_arrows = r.quarters[1] > r.quarters[0];
     s.meta.subtitle = subtitle;
     s.meta.composer = match arranger {
         Some(a) if composer.is_empty() => format!("arr. {a}"),
@@ -2162,6 +2262,51 @@ mod tests {
         assert_eq!(metronome(&format!("Fast ({q}. = 92.5)")), Some(("Fast".into(), Dur::new(2, 1), 92.5)));
         assert_eq!(metronome(&format!("{q} = 80 dolce")).unwrap().0, "dolce");
         assert_eq!(metronome("Lento"), None);
+    }
+    #[test]
+    fn quarter_tones_are_kept() {
+        let n = |p: i32, t: i32, sign: &str, more: &str| {
+            let a = if sign.is_empty() { String::new() } else { format!("<Accidental><role>1</role><subtype>{sign}</subtype></Accidental>") };
+            format!("<Chord><durationType>quarter</durationType><Note>{a}<pitch>{p}</pitch><tpc>{t}</tpc>{more}</Note></Chord>")
+        };
+        let tie = "<Spanner type=\"Tie\"><Tie/><next><location><fractions>1/4</fractions></location></next></Spanner>";
+        let (half, three, low) = ("accidentalQuarterToneSharpStein", "accidentalThreeQuarterTonesSharpStein", "accidentalThreeQuarterTonesFlatZimmermann");
+        let bars = [
+            // The second C stands under the sign of the first; the one an octave higher doesn't.
+            n(60, 14, half, "") + &n(60, 14, "", "") + &n(72, 14, "", "") + &n(60, 14, "accidentalNatural", ""),
+            n(65, 13, three, "") + &n(71, 19, low, "") + &n(69, 17, "accidentalKoron", "") + &n(60, 14, half, tie),
+            // Tied over the barline, and then plain again.
+            n(60, 14, "", "") + &n(60, 14, "", "") + &n(67, 15, "accidentalOdd", "<tuning>-20</tuning>") + &n(67, 15, "accidentalNatural", ""),
+        ];
+        let score = |ins: &str, bars: &[String]| {
+            let m: String = bars.iter().map(|b| format!("<Measure><voice>{b}</voice></Measure>")).collect();
+            wrap("4.20", &format!("{}<Staff id=\"1\">{m}</Staff>", part(1, ins)))
+        };
+        let tones = |s: &Score| -> Vec<Vec<i32>> { s.staves[0].cells.iter().map(|c| c.voices[0].iter().flat_map(|e| &e.notes).map(|n| n.pitch.tone()).collect()).collect() };
+        let ins = "<Instrument><longName>Flute</longName><clef>G</clef></Instrument>";
+        let (s, l) = open(&score(ins, &bars));
+        assert_eq!(tones(&s), [[6050, 6050, 7200, 6000], [6650, 6950, 6833, 6050], [6050, 6000, 6680, 6700]]);
+        assert!(!s.style.quarter_arrows && l.is_empty(), "{l:?}");
+        // The letters stay as written.
+        assert_eq!(s.staves[0].cells[1].voices[0].iter().map(|e| e.notes[0].pitch.step).collect::<Vec<_>>(), [3, 6, 5, 0]);
+
+        // A clarinet in B flat: the written D sounds a tone lower, the quarter tone included.
+        let b = "<Instrument><longName>Clarinet</longName><transposeDiatonic>-1</transposeDiatonic><transposeChromatic>-2</transposeChromatic></Instrument>";
+        let (s, _) = open(&score(b, &[n(60, 14, half, "<tpc2>16</tpc2>") + &n(60, 14, "", "<tpc2>16</tpc2>")]));
+        assert_eq!(tones(&s)[0][..2], [6050, 6050]);
+
+        // Tablature under a staff takes the signs from it, and stays linked.
+        let g = "<Part><Staff id=\"1\"><StaffType group=\"pitched\"><name>stdNormal</name></StaffType></Staff><Staff id=\"2\"><StaffType group=\"tablature\"><name>tab6StrCommon</name><lines>6</lines></StaffType></Staff><Instrument><longName>Guitar</longName><instrumentId>pluck.guitar</instrumentId><StringData><frets>24</frets><string>40</string><string>45</string><string>50</string><string>55</string><string>59</string><string>64</string></StringData></Instrument></Part>";
+        let m = |sign: &str| format!("<Measure><voice>{}{}</voice></Measure>", n(65, 13, sign, ""), n(67, 15, "", ""));
+        let (s, _) = open(&wrap("4.20", &format!("{g}<Staff id=\"1\">{}</Staff><Staff id=\"2\">{}</Staff>", m(three), m(""))));
+        assert_eq!(tones(&s)[0], [6650, 6700]);
+        assert!(s.staves[1].mirror.is_some());
+
+        // The names of version 2, with arrows, and tuning that no sign shows.
+        let (s, l) = open(&score(ins, &[n(60, 14, "natural arrow up", "") + &n(62, 16, "flat arrow down", "") + &n(64, 18, "", "<tuning>50</tuning>")]));
+        assert_eq!(tones(&s)[0][..3], [6050, 6050, 6400]);
+        assert!(s.style.quarter_arrows && l.iter().any(|x| x.starts_with("Tuning")), "{l:?}");
+        assert_eq!([microtone("accidentalFiveQuarterTonesFlatArrowDown"), microtone("accidentalSharp"), microtone("accidentalWrong")], [Some((-250, true)), None, None]);
     }
     #[test]
     fn what_real_lead_sheets_taught() {
