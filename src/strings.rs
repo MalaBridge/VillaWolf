@@ -198,7 +198,8 @@ pub fn play(hits: &mut [Hit], list: &mut [Touch], stops: &[f64]) {
             if t.note.slide != Slide::No {
                 if t.note.slide != Slide::Finger {
                     b.push((n.a - glide, level));
-                    b.push((n.a, gap(n)));
+                    // A glissando has arrived a moment before the next note.
+                    b.push((if t.long { n.a - (t.z - t.a) * 0.03 } else { n.a }, gap(n)));
                 }
                 join = if t.note.slide == Slide::Shift { Join::No } else { Join::Slide };
                 stop = Some(n.a);

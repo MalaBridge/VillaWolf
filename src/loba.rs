@@ -270,15 +270,16 @@ impl Library {
     }
     pub fn lane(&self, seat: Seat, rate: f32) -> Result<Box<Lane>, String> {
         let mut l = Lane::new(Plug::new(self.module.as_ref().ok_or("it isn't open")?, &self.state(seat), rate as f64)?);
-        l.trim = 10f32.powf(trim(&self.cards[seat.0].folder) / 20.0);
+        l.trim = 10f32.powf(trim(&self.code(seat)) / 20.0);
         Ok(Box::new(l))
     }
 }
 
 /// Decibels that bring an instrument to the loudness of the same one in Lobo Sounds, where the
 /// difference is easy to hear. Measured with `real_loudness_of_instruments`.
-fn trim(folder: &str) -> f32 {
-    match folder {
+fn trim(code: &str) -> f32 {
+    match code.split('|').next().unwrap_or(code) {
+        _ if code == "small-bird|Piccolo" => -10.0,
         "tine-piano" => 9.0,
         "reed-piano" => 10.0,
         "finger-bass-yr" => 3.0,
@@ -992,13 +993,20 @@ mod tests {
         let t = std::time::Instant::now();
         let mix = || vec![Channel { gain: 1.0, pan: 0.0 }; s.players.len()];
         for (name, with) in [("lobo", Choice { lobo: Some(Room::default()), loba: None }), ("loba", Choice { lobo: Some(Room::default()), loba: Some(at.into()) })] {
-            let w = wav(p.clone(), mix(), 0.8, with);
+            let w = wav(p.clone(), mix(), 0.8, with.clone());
             let x: Vec<f32> = w[44..].chunks(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect();
             println!("{name}: {:?}, {:.1} dB, {:.1} s of music, {:?}", s.players.iter().map(|p| p.instr.name.clone()).collect::<Vec<_>>(), loud(&x), p.len, t.elapsed());
             if let Ok(d) = std::env::var("LOBA_OUT") {
                 std::fs::write(Path::new(&d).join(format!("{name}.wav")), &w).unwrap();
             }
             assert!(loud(&x) > -50.0);
+            // Each player alone: where a difference comes from.
+            for (i, q) in s.players.iter().enumerate() {
+                let solo = (0..s.players.len()).map(|k| Channel { gain: (k == i) as u8 as f32, pan: 0.0 }).collect();
+                let w = wav(p.clone(), solo, 0.8, with.clone());
+                let x: Vec<f32> = w[44..].chunks(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect();
+                println!("  {} alone: {:.1} dB", q.instr.name, loud(&x));
+            }
         }
     }
     /// One instrument after the other, to find how much louder or softer it is than in Lobo Sounds.
@@ -1033,7 +1041,7 @@ mod tests {
     fn real_loudness_of_instruments() {
         use crate::{lobo::room::Room, sound::{wav, Channel, Choice}};
         let Ok(at) = std::env::var("LOBA") else { return };
-        let list = [(Inst::Violin, 69u8, "pack-of-four|Violin 1"), (Inst::Viola, 60, "pack-of-four|Viola"), (Inst::Cello, 50, "pack-of-four|Cello"), (Inst::Horn, 60, "wolf-call|Solo horn"), (Inst::Clarinet, 65, ""), (Inst::BassClarinet, 50, ""), (Inst::Flute, 74, ""), (Inst::Oboe, 69, ""), (Inst::Bassoon, 48, ""), (Inst::Trumpet, 65, ""), (Inst::Trombone, 50, ""), (Inst::Tuba, 36, ""), (Inst::Piccolo, 81, ""), (Inst::CorAnglais, 60, ""), (Inst::ElectricBass, 40, "pick-of-the-litter"), (Inst::ElectricBass, 40, "finger-bass-yr"), (Inst::Organ, 60, "drawbar-organ"), (Inst::Drums, 38, "big-bad-boom"), (Inst::ElectricPiano, 60, "tine-piano"), (Inst::ElectricPiano, 60, "reed-piano")];
+        let list = [(Inst::Violin, 69u8, "pack-of-four|Violin 1"), (Inst::Viola, 60, "pack-of-four|Viola"), (Inst::Cello, 50, "pack-of-four|Cello"), (Inst::Horn, 60, "wolf-call|Solo horn"), (Inst::Clarinet, 65, ""), (Inst::BassClarinet, 50, ""), (Inst::Flute, 74, ""), (Inst::Oboe, 69, ""), (Inst::Bassoon, 48, ""), (Inst::Trumpet, 65, ""), (Inst::Trombone, 50, ""), (Inst::Tuba, 36, ""), (Inst::Piccolo, 81, ""), (Inst::CorAnglais, 60, ""), (Inst::ElectricBass, 40, "pick-of-the-litter"), (Inst::ElectricBass, 40, "finger-bass-yr"), (Inst::Organ, 60, "drawbar-organ"), (Inst::Drums, 38, "big-bad-boom"), (Inst::Drums, 38, "howlitzer"), (Inst::Drums, 36, "howlitzer"), (Inst::Piano, 60, ""), (Inst::SteelGuitar, 52, ""), (Inst::NylonGuitar, 52, ""), (Inst::ElectricGuitar, 52, ""), (Inst::Violins, 69, ""), (Inst::Cellos, 50, ""), (Inst::Harp, 60, ""), (Inst::Vibraphone, 65, ""), (Inst::ElectricPiano, 60, "tine-piano"), (Inst::ElectricPiano, 60, "reed-piano")];
         for (inst, key, choice) in list {
             let hits: Vec<Hit> = (0..4).map(|i| Hit { at: i as f64, dur: 0.9, key: key + [0, 2, 4, 0][if inst == Inst::Drums { 0 } else { i }], vel: 0.55, manner: Manner { inst, vib: 1.0, ..Default::default() }, ..Default::default() }).collect();
             let p = Arc::new(Performance { hits, parts: part(inst, choice), len: 4.0, ..Default::default() });
