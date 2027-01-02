@@ -1305,28 +1305,90 @@ impl App {
 
     // ------------------------------------------------------------ marks and bars
 
-    /// Where a mark goes when several staves are selected: on the first note chosen on each.
-    fn each_staff(&self) -> Vec<(usize, usize, Tick)> {
-        if self.caret.is_some() {
-            return vec![];
-        }
+    /// Everywhere a mark goes, over the whole selection. What was chosen one by one gets one each.
+    /// In a passage it is every note that is struck, or, with `bars`, the first note of every bar.
+    /// Rests and empty bars only count when nothing else is selected.
+    pub fn places(&self, bars: bool) -> Vec<(usize, usize, Tick)> {
         let (s, shown) = (self.s(), self.view().staves);
         let mut out: Vec<(usize, usize, Tick)> = vec![];
-        for x in self.targets() {
-            let st = s.source(x.0);
-            let seen = shown.iter().any(|&i| s.source(i) == st);
-            if seen && !out.iter().any(|o| o.0 == st) && s.find_event(x.0, x.1, x.2, x.3).is_some_and(|e| !e.1.is_rest()) {
-                out.push((st, x.1, x.4));
+        let mut put = |staff: usize, bar: usize, tick: Tick| {
+            let p = (s.source(staff), bar, tick);
+            if !out.contains(&p) && shown.iter().any(|&i| s.source(i) == p.0) {
+                out.push(p);
             }
+        };
+        let t = self.targets();
+        match &self.sel {
+            _ if self.caret.is_some() => {}
+            Sel::None => {}
+            Sel::Items(v) => {
+                t.iter().for_each(|x| put(x.0, x.1, x.4));
+                for e in v {
+                    match *e {
+                        Elem::BarRest { staff, bar } => put(staff, bar, 0),
+                        Elem::Mark { staff, bar, id } => {
+                            if let Some(m) = s.cell(staff, bar).marks.iter().find(|m| m.id == id) {
+                                put(staff, bar, m.tick);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Sel::Range(r) => {
+                let (mut last, mut held) = (None, false);
+                let mut struck: Vec<Target> = vec![];
+                let mut by_voice = t.clone();
+                by_voice.sort_by_key(|x| (x.0, x.2, x.1, x.4));
+                for x in by_voice {
+                    let Some((_, e)) = s.find_event(x.0, x.1, x.2, x.3) else { continue };
+                    let joined = last == Some((x.0, x.2)) && held;
+                    last = Some((x.0, x.2));
+                    held = !e.is_rest() && e.notes.iter().all(|n| n.tie);
+                    if !e.is_rest() && (bars || !joined) {
+                        struck.push(x);
+                    }
+                }
+                struck.sort_by_key(|x| (x.0, x.1, x.4));
+                if bars {
+                    struck.dedup_by_key(|x| (x.0, x.1));
+                }
+                struck.iter().for_each(|x| put(x.0, x.1, x.4));
+                if struck.is_empty() {
+                    for staff in r.s0..=r.s1 {
+                        for bar in (r.a.0..=r.b.0.min(s.bars.len() - 1)).filter(|b| (*b, 0) < r.b) {
+                            put(staff, bar, if bar == r.a.0 { r.a.1 } else { 0 });
+                        }
+                    }
+                }
+            }
+        }
+        if out.is_empty() {
+            out.extend(self.anchor());
         }
         out
     }
-    pub fn add_mark(&mut self, kind: MarkKind) {
-        let at = self.each_staff();
-        if at.len() > 1 && matches!(kind, MarkKind::Dynamic(_)) {
-            return self.edit("Add dynamics", |s| put_marks(s, &at, &kind));
+    /// Where a mark of this kind goes. Words stand in every bar of a passage. A dynamic, and the
+    /// word that ends a way of playing, hold for all of it: one on each staff.
+    fn places_for(&self, kind: &MarkKind) -> Vec<(usize, usize, Tick)> {
+        let mut at = self.places(true);
+        let holds = match kind {
+            MarkKind::Dynamic(_) => true,
+            MarkKind::Text(w, _) => matches!(w.trim().trim_end_matches('.').to_lowercase().as_str(), "ord" | "nat" | "norm"),
+            _ => return self.anchor().into_iter().collect(),
+        };
+        if holds && matches!(self.sel, Sel::Range(_)) {
+            at.dedup_by_key(|p| p.0);
         }
-        let Some((st, bar, tick)) = self.need_anchor() else { return };
+        at
+    }
+    pub fn add_mark(&mut self, kind: MarkKind) {
+        let Some((st, bar, _)) = self.need_anchor() else { return };
+        let at = self.places_for(&kind);
+        if at.len() > 1 {
+            return self.edit(if matches!(kind, MarkKind::Dynamic(_)) { "Add dynamics" } else { "Add text" }, |s| put_marks(s, &at, &kind));
+        }
+        let (st, bar, tick) = at.first().copied().unwrap_or((st, bar, 0));
         let id = new_id();
         self.edit("Add mark", |s| put_mark(s, st, bar, Mark { id, tick, kind, dx: 0.0, dy: 0.0, look: Default::default() }));
         if self.caret.is_none() && self.targets().is_empty() && !matches!(self.sel, Sel::Range(_)) {
@@ -1353,7 +1415,7 @@ impl App {
         for st in staves {
             let mine: Vec<&Target> = t.iter().filter(|x| x.0 == st && s.find_event(x.0, x.1, x.2, x.3).map_or(false, |e| !e.1.is_rest())).collect();
             let voice = mine.first().map_or(0, |x| x.2);
-            let a = mine.first().map_or(r.a, |x| (x.1, x.4));
+            let mut a = mine.first().map_or(r.a, |x| (x.1, x.4));
             if reach && mine.is_empty() {
                 return self.warn("Select the notes the line should join first.");
             }
@@ -1368,7 +1430,26 @@ impl App {
                     b = (a.0, e.0.max(a.1));
                 }
             } else if kind != SpanKind::Slur && reach {
-                b = (mine[1].1, mine[1].4);
+                // From each note to the next, unless a rest or a tie is between them.
+                let mut from: Option<&Target> = None;
+                let mut pairs = vec![];
+                for x in t.iter().filter(|x| x.0 == st && x.2 == voice) {
+                    let Some((_, e)) = s.find_event(x.0, x.1, x.2, x.3) else { continue };
+                    if let (Some(f), false) = (from, e.is_rest()) {
+                        let tied = s.find_event(f.0, f.1, f.2, f.3).is_some_and(|q| q.1.notes.iter().all(|n| n.tie));
+                        if !tied || mine.len() == 2 {
+                            pairs.push(((f.1, f.4), (x.1, x.4)));
+                        }
+                    }
+                    from = (!e.is_rest()).then_some(x);
+                }
+                if let Some((last, rest)) = pairs.split_last() {
+                    new.extend(rest.iter().map(|p| make(s.staves[s.source(st)].id, p.0, p.1, voice)));
+                    a = last.0;
+                    b = last.1;
+                } else {
+                    b = (mine[1].1, mine[1].4);
+                }
             }
             new.push(make(s.staves[s.source(st)].id, a, b, voice));
             if kind.system() {
@@ -1680,7 +1761,7 @@ impl App {
                         }
                     }
                 };
-                let at = if matches!(t.what, Words::Dynamic | Words::Text(TextStyle::Expression)) { self.each_staff() } else { vec![] };
+                let at = if t.edit.is_none() { self.places_for(&kind) } else { vec![] };
                 match t.edit {
                     // Going past a chord without changing it is no step.
                     Some(Elem::Mark { staff, bar, id }) if self.s().cell(staff, bar).marks.iter().any(|m| m.id == id && m.kind == kind) => {}

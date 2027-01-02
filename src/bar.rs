@@ -31,7 +31,7 @@ pub fn show(ui: &mut Ui, t: &Theme, r: Rect, upright: bool, pan: f32, view: f32,
         return None;
     }
     let p = ui.painter().clone();
-    p.rect_filled(r, 0.0, t.pane);
+    p.rect_filled(r, 0.0, t.track());
     let mid = pan + view / 2.0;
     let now = pages.iter().rposition(|x| *x <= mid).unwrap_or(0);
     let mut go = None;
@@ -46,7 +46,7 @@ pub fn show(ui: &mut Ui, t: &Theme, r: Rect, upright: bool, pan: f32, view: f32,
         let c = b.center();
         let d = if first { -3.5 } else { 3.5 };
         let tri = if upright { vec![c + vec2(0.0, d), c + vec2(-4.0, -d * 0.6), c + vec2(4.0, -d * 0.6)] } else { vec![c + vec2(d, 0.0), c + vec2(-d * 0.6, -4.0), c + vec2(-d * 0.6, 4.0)] };
-        p.add(Shape::convex_polygon(tri, if resp.hovered() { t.red } else { t.dim }, Stroke::NONE));
+        p.add(Shape::convex_polygon(tri, if resp.hovered() { t.red } else { t.text }, Stroke::NONE));
         if resp.clicked() {
             let to = if first {
                 pages.iter().rposition(|x| *x < pan + ROOM - 1.0).unwrap_or(0)
@@ -66,7 +66,7 @@ pub fn show(ui: &mut Ui, t: &Theme, r: Rect, upright: bool, pan: f32, view: f32,
         }
     }
     let held = resp.dragged();
-    p.rect_filled(place(a, w, 3.0), 0.0, if held { t.red } else if resp.hovered() { t.text } else { t.dim });
+    p.rect_filled(place(a, w, 3.0), 0.0, if held || resp.hovered() { t.red } else { t.text });
     // Held where it was taken; a press beside the thumb brings its middle there.
     let hold = Id::new("score bar hold");
     if let Some(at) = resp.interact_pointer_pos().map(ax) {

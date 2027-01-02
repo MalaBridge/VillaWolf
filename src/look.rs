@@ -56,6 +56,10 @@ impl Theme {
         ochre: c(0x8A5A00),
         desk: c(0xBFB298),
     };
+    /// Text fields and the tracks of scroll bars.
+    pub fn track(&self) -> Color32 {
+        if self.dark { c(0x0C0B0A) } else { c(0xFBF6EA) }
+    }
 }
 
 pub fn poster(size: f32) -> FontId {
@@ -112,7 +116,7 @@ pub fn apply(ctx: &Context, t: &Theme) {
         v.menu_corner_radius = sq;
         v.window_shadow = Shadow { offset: [8, 8], blur: 0, spread: 0, color: Color32::from_black_alpha(if t.dark { 150 } else { 70 }) };
         v.popup_shadow = Shadow { offset: [5, 5], blur: 0, spread: 0, color: Color32::from_black_alpha(if t.dark { 150 } else { 70 }) };
-        v.extreme_bg_color = if t.dark { c(0x0C0B0A) } else { c(0xFBF6EA) };
+        v.extreme_bg_color = t.track();
         v.faint_bg_color = t.raised;
         v.hyperlink_color = t.red;
         v.warn_fg_color = t.ochre;
@@ -123,9 +127,10 @@ pub fn apply(ctx: &Context, t: &Theme) {
         s.spacing.item_spacing = vec2(5.0, 5.0);
         s.spacing.button_padding = vec2(8.0, 3.0);
         s.spacing.interact_size.y = 22.0;
-        s.spacing.scroll.bar_width = 9.0;
+        // The handle has the colour of the text, on a track of its own: it must be seen at once.
+        s.spacing.scroll.bar_width = 11.0;
         s.spacing.scroll.floating = false;
-        s.spacing.scroll.foreground_color = false;
+        s.spacing.scroll.foreground_color = true;
         s.interaction.tooltip_delay = 0.35;
         s.text_styles = [(TextStyle::Body, narrow(14.5)), (TextStyle::Button, narrow(14.5)), (TextStyle::Small, narrow(12.0)), (TextStyle::Monospace, mono(12.0)), (TextStyle::Heading, poster(18.0))].into();
     });

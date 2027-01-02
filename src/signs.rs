@@ -272,6 +272,12 @@ pub const GROUPS: &[(&str, &[Sign])] = &[
 pub fn sign(id: &str) -> Option<&'static Sign> {
     GROUPS.iter().flat_map(|g| g.1).find(|s| s.id == id)
 }
+/// Whether a sign holds for a while or speaks of a moment, so that a bar needs it once: mutes,
+/// pedals, beaters, pauses, electronics and beats. The others belong to single notes.
+pub fn once(id: &str) -> bool {
+    const LAST: [&str; 4] = ["Beaters", "Pauses and breaths", "Electronics", "Conducting"];
+    ["stringsMute", "brassHarmonMute", "keyboardLeftPedal", "keyboardMiddlePedal", "keyboardRightPedal", "keyboardPedalHalf", "keyboardPedalSost"].iter().any(|p| id.starts_with(p)) || GROUPS.iter().any(|g| LAST.contains(&g.0) && g.1.iter().any(|s| s.id == id))
+}
 /// What a sign says about the sound, in words that playback understands, and whether it holds until
 /// something else is said.
 pub fn says(id: &str) -> Option<(&'static str, bool)> {

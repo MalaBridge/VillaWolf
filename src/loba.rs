@@ -282,6 +282,7 @@ fn trim(folder: &str) -> f32 {
         "tine-piano" => 9.0,
         "reed-piano" => 10.0,
         "finger-bass-yr" => 3.0,
+        "cool-cat" => -6.0,
         _ => 0.0,
     }
 }
@@ -1003,7 +1004,7 @@ mod tests {
     fn real_loudness_of_instruments() {
         use crate::{lobo::room::Room, sound::{wav, Channel, Choice}};
         let Ok(at) = std::env::var("LOBA") else { return };
-        let list = [(Inst::Violin, 69u8, "pack-of-four|Violin 1"), (Inst::Viola, 60, "pack-of-four|Viola"), (Inst::Cello, 50, "pack-of-four|Cello"), (Inst::Horn, 60, "wolf-call|Solo horn"), (Inst::ElectricBass, 40, "pick-of-the-litter"), (Inst::ElectricBass, 40, "finger-bass-yr"), (Inst::Organ, 60, "drawbar-organ"), (Inst::Drums, 38, "big-bad-boom"), (Inst::ElectricPiano, 60, "tine-piano"), (Inst::ElectricPiano, 60, "reed-piano")];
+        let list = [(Inst::Violin, 69u8, "pack-of-four|Violin 1"), (Inst::Viola, 60, "pack-of-four|Viola"), (Inst::Cello, 50, "pack-of-four|Cello"), (Inst::Horn, 60, "wolf-call|Solo horn"), (Inst::Clarinet, 65, ""), (Inst::BassClarinet, 50, ""), (Inst::Flute, 74, ""), (Inst::Oboe, 69, ""), (Inst::Bassoon, 48, ""), (Inst::Trumpet, 65, ""), (Inst::Trombone, 50, ""), (Inst::ElectricBass, 40, "pick-of-the-litter"), (Inst::ElectricBass, 40, "finger-bass-yr"), (Inst::Organ, 60, "drawbar-organ"), (Inst::Drums, 38, "big-bad-boom"), (Inst::ElectricPiano, 60, "tine-piano"), (Inst::ElectricPiano, 60, "reed-piano")];
         for (inst, key, choice) in list {
             let hits: Vec<Hit> = (0..4).map(|i| Hit { at: i as f64, dur: 0.9, key: key + [0, 2, 4, 0][if inst == Inst::Drums { 0 } else { i }], vel: 0.55, manner: Manner { inst, vib: 1.0, ..Default::default() }, ..Default::default() }).collect();
             let p = Arc::new(Performance { hits, parts: part(inst, choice), len: 4.0, ..Default::default() });
@@ -1011,7 +1012,7 @@ mod tests {
                 let w = wav(p.clone(), vec![Channel { gain: 1.0, pan: 0.0 }], 0.8, Choice { lobo: Some(Room::default()), loba });
                 loud(&w[44..44 + 4 * 176400].chunks(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect::<Vec<_>>())
             }).collect();
-            println!("{choice}: {:.1} dB, in Lobo Sounds {:.1} dB, {:+.1}", db[1], db[0], db[1] - db[0]);
+            println!("{inst:?} {choice}: {:.1} dB, in Lobo Sounds {:.1} dB, {:+.1}", db[1], db[0], db[1] - db[0]);
         }
     }
 }

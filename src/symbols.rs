@@ -319,23 +319,14 @@ impl Shelf {
 }
 
 impl App {
-    /// Put a symbol on every note chosen one by one, or else on the first one of each staff.
+    /// Put a symbol on everything selected: on every note, or once in every bar where a passage of
+    /// whole bars gets a chart, a drawing or a sign that holds for a while.
     pub fn add_symbol(&mut self, x: Sym) {
-        let (s, t) = (self.s(), self.targets());
-        let mut at: Vec<(usize, usize, Tick)> = vec![];
-        if self.caret.is_none() {
-            let each = matches!(self.sel, Sel::Items(_));
-            for q in &t {
-                let p = (s.source(q.0), q.1, q.4);
-                if !at.iter().any(|a| if each { *a == p } else { a.0 == p.0 }) {
-                    at.push(p);
-                }
-            }
+        if self.need_anchor().is_none() {
+            return;
         }
-        if at.is_empty() {
-            let Some(p) = self.need_anchor() else { return };
-            at.push(p);
-        }
+        let whole = matches!(&self.sel, Sel::Range(r) if r.a.1 == 0 && (r.b.1 == 0 || r.b.1 >= self.s().bar_len(r.b.0.min(self.s().bars.len() - 1))));
+        let at = self.places(if x.svg.is_some() { whole } else { signs::once(&x.id) });
         let name = x.name().to_lowercase();
         let marks: Vec<_> = at.into_iter().map(|(st, bar, tick)| (st, bar, Mark { id: new_id(), tick, kind: MarkKind::Symbol(x.clone()), dx: 0.0, dy: 0.0, look: Default::default() })).collect();
         let now = marks.iter().map(|(staff, bar, m)| Elem::Mark { staff: *staff, bar: *bar, id: m.id }).collect();
@@ -461,6 +452,63 @@ mod tests {
         a.run("span.18");
         let p = crate::perform::perform_as(a.s(), true);
         assert_eq!(p.hits[..5].iter().map(|h| h.manner.place == Place::Bridge).collect::<Vec<_>>(), [false, false, false, true, true]);
+    }
+    /// What is placed lands on the whole selection, and one undo takes it back.
+    #[test]
+    fn everything_selected_gets_it() {
+        let mut s = crate::edit::blank("New", "", &["violin", "cello"], 4, TimeSig::new(4, 4), 0, 60.0);
+        for st in 0..2 {
+            crate::sample::put_bars(&mut s, st, 0, 0, "c4:q d4:q e4:h | r:h c4:h | r:w | d4:w");
+        }
+        // A tie into the last note of the first bar: it isn't struck again.
+        let v = &mut s.cell_mut(0, 0).voices[0];
+        v[2].notes[0].pitch = v[1].notes[0].pitch;
+        v[1].notes[0].tie = true;
+        let mut a = App::new(Prefs::default(), true);
+        a.open_score(s, None, true);
+        let all = || Sel::Range(crate::app::Range { s0: 0, s1: 1, a: (0, 0), b: (3, 4 * Q) });
+        let sign = |id: &str| Sym { id: id.into(), ..Default::default() };
+        let at = |a: &App| -> Vec<(usize, usize, Tick)> {
+            let mut v = vec![];
+            for st in 0..2 {
+                for b in 0..4 {
+                    v.extend(a.s().cell(st, b).marks.iter().map(|m| (st, b, m.tick)));
+                }
+            }
+            v
+        };
+        let bars = vec![(0, 0, 0), (0, 1, 2 * Q), (0, 3, 0), (1, 0, 0), (1, 1, 2 * Q), (1, 3, 0)];
+        let mut go = |sel: Sel, f: &dyn Fn(&mut App), want: Vec<(usize, usize, Tick)>| {
+            a.select(sel);
+            f(&mut a);
+            assert_eq!(at(&a), want);
+            a.undo();
+            assert_eq!(at(&a), []);
+        };
+        let notes = vec![(0, 0, 0), (0, 0, Q), (0, 1, 2 * Q), (0, 3, 0), (1, 0, 0), (1, 0, Q), (1, 0, 2 * Q), (1, 1, 2 * Q), (1, 3, 0)];
+        go(all(), &|a| a.add_symbol(sign("stringsBowOnBridge")), notes);
+        go(all(), &|a| a.add_symbol(sign("stringsMuteOn")), bars.clone());
+        go(all(), &|a| a.add_symbol(Sym { svg: Some(art::import(DROP).unwrap().0), ..sign("Drop") }), bars.clone());
+        let words = |w: &'static str| move |a: &mut App| {
+            a.start_typing(crate::app::Words::Text(crate::model::TextStyle::Technique));
+            a.typing.as_mut().unwrap().text = w.into();
+            a.commit_typing(None);
+        };
+        go(all(), &words("sul pont."), bars);
+        go(all(), &words("ord."), vec![(0, 0, 0), (1, 0, 0)]);
+        // Part of a bar is a choice of notes; empty bars count when there is nothing else.
+        let some = Sel::Range(crate::app::Range { s0: 1, s1: 1, a: (0, Q), b: (0, 4 * Q) });
+        go(some, &|a| a.add_symbol(Sym { svg: Some(art::import(DROP).unwrap().0), ..sign("Drop") }), vec![(1, 0, Q), (1, 0, 2 * Q)]);
+        go(Sel::Range(crate::app::Range { s0: 0, s1: 1, a: (2, 0), b: (2, 4 * Q) }), &|a| a.add_symbol(sign("stringsBowOnBridge")), vec![(0, 2, 0), (1, 2, 0)]);
+        // A second symbol goes where the first ones are.
+        a.select(all());
+        a.add_symbol(sign("stringsMuteOn"));
+        a.add_symbol(sign("stringsMuteOff"));
+        assert_eq!(at(&a).len(), 12);
+        // Slides run from note to note, and stop at a rest.
+        a.select(Sel::Range(crate::app::Range { s0: 1, s1: 1, a: (0, 0), b: (3, 4 * Q) }));
+        a.run("span.9");
+        assert_eq!(a.s().spans.iter().map(|x| (x.b0, x.t0, x.b1, x.t1)).collect::<Vec<_>>(), [(0, 0, 0, Q), (0, Q, 0, 2 * Q)]);
     }
     /// Typing finds a symbol, and Enter takes it.
     #[test]
